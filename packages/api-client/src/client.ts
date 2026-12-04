@@ -1,7 +1,7 @@
 // Minimal typed seam for the Greenfield API.
 // The web client talks to the same backend as the native app:
 // https://api.modula.digital (production, verified live 2026-12-04:
-// release 4cf287e6, migration 139_composer_panel_contributions).
+// release 6df0a003, version 1.1.0, migration 139_composer_panel_contributions).
 // No network happens here by default: every call takes the fetch
 // implementation so tests can inject a stub and the real client
 // can pass the platform fetch. Auth mirrors the iOS GreenfieldClient
@@ -227,6 +227,115 @@ export interface PasswordResetResult {
   requested: boolean;
 }
 
+// --- M2: signed-in home ---------------------------------------------------
+// Shapes mirror the server (services/greenfield-api/src):
+//   GenesisCompanion — domains/moliboo-genesis/service.ts + dna.ts
+//   (GET /v1/me/moliboo/genesis also backfills: an account born before
+//   Genesis shipped gets its companion on first read, idempotently.)
+//   ModuleInstallation — modules/module-domain.ts
+//   (GET /v1/modules/installed)
+//   RegistryModule — modules/routes/index.ts listModules
+//   (GET /v1/registry/modules, public, no auth)
+
+export interface GenesisDnaPalette {
+  name: string;
+  primary: string;
+  secondary: string;
+  accent: string;
+}
+
+export interface GenesisDna {
+  version: number;
+  appearance: {
+    body: string;
+    silhouette: string;
+    eyes: string;
+    palette: GenesisDnaPalette;
+  };
+  temperament: { curiosity: number; energy: number; sociability: number };
+  personality: { humour: string; patience: string; communication: string };
+  aptitudes: string[];
+  lineage: { family: string; origin: string; generation: number; kind: string };
+}
+
+export interface GenesisCertificate {
+  registryId: string;
+  type: string;
+  bornAt: string;
+  origin: string;
+  family: string;
+  bond: string;
+  transferStatus: string;
+  hash: string;
+  signatureState: "unsigned" | "signed";
+  issuedAt: string;
+}
+
+export interface GenesisCompanion {
+  instanceId: string;
+  registryId: string;
+  name: string | null;
+  characterId: string | null;
+  origin: string;
+  bond: string;
+  transferStatus: string;
+  bornAt: string;
+  revealedAt: string | null;
+  dna: GenesisDna;
+  certificate: GenesisCertificate;
+  /** Added by the route: whether this read just created the companion. */
+  reveal: { isNew: boolean; bornAt: string; certificateRegistryId: string };
+}
+
+export type ModuleInstallationStatus =
+  | "installedDisabled"
+  | "enabling"
+  | "enabled"
+  | "disabling"
+  | "disabled"
+  | "updating"
+  | "failed"
+  | "quarantined";
+
+export interface ModuleInstallation {
+  installationId: string;
+  accountId: string;
+  status: ModuleInstallationStatus;
+  moduleId: string;
+  version: string;
+  extensionVersionId: string;
+  grantedPermissions?: string[];
+  permissionReviewRequired?: boolean;
+  productKind?: string;
+  lifecycleState?: string;
+  updatePolicy?: "automaticStable" | "followChannel" | "lockedVersion" | "manual";
+  releaseChannel?: "stable" | "beta" | "rc" | "dev";
+  lockedVersion?: string | null;
+}
+
+export interface RegistryModule {
+  moduleId: string;
+  productKind: string;
+  name: string;
+  description: string;
+  publisherId: string;
+  publisherName: string;
+  latestVersion: string | null;
+  registryReleaseId: string | null;
+  releaseChannel: string | null;
+  releaseSizeBytes: number | null;
+  trustLevel: string;
+  licenseStatus: string;
+  status: string;
+  installable: boolean;
+  platforms: string[];
+}
+
+export interface RegistryModuleList {
+  items: RegistryModule[];
+  nextCursor?: string | null;
+}
+
 /** Access token valid when more than 30s of life remain (iOS rule). */
 export function isAccessTokenValid(tokens: SessionTokens, skewSeconds = 30): boolean {
   const expires = Date.parse(tokens.accessExpiresAt);
@@ -299,6 +408,31 @@ export function createApiClient(origin: string = GREENFIELD_API_ORIGIN, fetchFn:
         method: "POST",
         headers: jsonHeaders,
         body: JSON.stringify({ email }),
+      }),
+
+    /** GET /v1/me/moliboo/genesis with a Bearer token → the account's
+     *  Personal Moliboo (backfilled on first read, idempotently). */
+    getMyMoliboo: (accessToken: string): Promise<GenesisCompanion> =>
+      requestJson<GenesisCompanion>(fetchFn, url("/v1/me/moliboo/genesis"), {
+        method: "GET",
+        headers: { Accept: "application/json", Authorization: `Bearer ${accessToken}` },
+      }),
+
+    /** GET /v1/modules/installed with a Bearer token → the account's
+     *  installed modules (read-only in M2). */
+    listInstalledModules: (accessToken: string): Promise<ModuleInstallation[]> =>
+      requestJson<ModuleInstallation[]>(fetchFn, url("/v1/modules/installed"), {
+        method: "GET",
+        headers: { Accept: "application/json", Authorization: `Bearer ${accessToken}` },
+      }),
+
+    /** GET /v1/registry/modules → the public catalogue (no auth).
+     *  Verified live 2026-12-04: 4 items — Vault Notes 2.0.2 published
+     *  and installable; CRM, GAIA Atlas and Tasks planned, not installable. */
+    listRegistryModules: (): Promise<RegistryModuleList> =>
+      requestJson<RegistryModuleList>(fetchFn, url("/v1/registry/modules"), {
+        method: "GET",
+        headers: { Accept: "application/json" },
       }),
   };
 }

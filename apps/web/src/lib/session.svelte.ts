@@ -59,6 +59,10 @@ class SessionStore {
   authedFetch(path: string, init?: { method?: string; body?: string }): Promise<unknown> {
     return manager.authedFetch(path, init);
   }
+
+  authedJson<T>(path: string): Promise<T> {
+    return manager.authedJson<T>(path);
+  }
 }
 
 export const session = new SessionStore();

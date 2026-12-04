@@ -1,13 +1,14 @@
 # Modula Web — the browser shell app
 
-SvelteKit 2 app (M1: shell + auth). Static build via
+SvelteKit 2 app (M1: shell + auth; M2: signed-in home). Static build via
 `@sveltejs/adapter-static` — the Greenfield API is the backend, so the
 client needs no server. Served from `app.modula.digital` (D-W2 hostname
 decided; hosting platform still open). See the repo `PLAN.md`.
 
 ## Routes
 
-- `/` — home: welcome + sign-in, or the signed-in account view.
+- `/` — home: welcome + sign-in, or the signed-in home (account, Moliboo,
+  installed modules read-only, public catalogue).
 - `/sign-in` — email + password sign-in against the Greenfield API.
 - `/forgot-password` — reset-link request.
 
@@ -16,8 +17,11 @@ decided; hosting platform still open). See the repo `PLAN.md`.
 `src/lib/session-manager.ts` is the session (plain TypeScript, covered by
 `tests/session-manager.test.ts`): sign-in, refresh with single-use
 rotation and coalesced in-flight refreshes, restore on launch, sign-out
-with bounded server revocation. `src/lib/session.svelte.ts` is the thin
-Svelte runes wrapper the screens read. Tokens live in memory only in M1
+with bounded server revocation, plus `authedJson` for typed authenticated
+reads. `src/lib/session.svelte.ts` is the thin
+Svelte runes wrapper the screens read. `src/lib/home.ts` loads the
+signed-in home (Moliboo, installed modules, public catalogue — each
+section loading and failing on its own; covered by `tests/home.test.ts`). Tokens live in memory only in M1
 (D-W3 interim default — no token ever touches `localStorage`,
 `sessionStorage`, or a cookie); the `TokenStorage` seam is ready for the
 D-W3 answer. Auth copy mirrors the iOS client
