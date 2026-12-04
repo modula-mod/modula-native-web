@@ -101,7 +101,7 @@ apps/web/            the browser shell app (SvelteKit: routing, screens,
                      session store; entry is the SvelteKit app, not main.ts)
 packages/api-client/ typed Greenfield API client (auth, modules, feeds, Gubic)
 packages/module-runtime/  sandboxed iframe host + postMessage bridge (M2)
-packages/design/     shared design contracts (M2, mirrors native verify:design)
+packages/design/     shared design contracts (M3, mirrors native verify:design)
 tests/               node:test suites (tsx)
 docs/                architecture notes as they are written
 ```
@@ -110,12 +110,18 @@ M1 landed the SvelteKit app (`apps/web/`: routes `/`, `/sign-in`,
 `/forgot-password`; `src/lib/` session manager + error copy mirroring
 the iOS client), the auth client (`packages/api-client/src/client.ts`:
 envelope, `ApiError`, sign-in / refresh / me / sign-out / forgot-password),
-and 32 tests. `module-runtime` and `design` land with their milestones;
-the workflow already reserves the shape (`web-boundaries.yml` mirrors
-`native-boundaries.yml` — boundary/design verification scripts arrive
-with M2).
+and 32 tests. M2 landed the signed-in home (`src/lib/home.ts` loader +
+`src/routes/+page.svelte` sections): the account's Moliboo
+(`GET /v1/me/moliboo/genesis`), its installed modules
+(`GET /v1/modules/installed`, read-only) and the public catalogue
+(`GET /v1/registry/modules`), each section loading and failing on its own;
+the client gained the three matching typed methods and the session manager
+gained `authedJson`. `module-runtime` and `design` land with their
+milestones; the workflow already reserves the shape
+(`web-boundaries.yml` mirrors `native-boundaries.yml` — boundary/design
+verification scripts arrive with M3).
 
-## 4. Module runtime on the web (design sketch, M2)
+## 4. Module runtime on the web (design sketch, M3)
 
 The native host is a WKWebView plus a native bridge (`window.gubic` for
 games, the host bridge for modules). The web host is the same shape with
@@ -135,7 +141,7 @@ browser primitives:
   the web player is the same package executed in the browser instead of
   a WKWebView.
 
-This is a sketch, not a spec. M2 writes the spec against the real
+This is a sketch, not a spec. M3 writes the spec against the real
 native bridge and the MPS contract before any runtime code lands.
 
 ## 5. Milestones
@@ -148,16 +154,23 @@ native bridge and the MPS contract before any runtime code lands.
   session refresh, account view. First screen a user can open in a browser.
   D-W3 interim default: in-memory access token, no persistence (see below);
   the decision itself is still open.
-- **M2 — Module runtime.** Iframe host + bridge spec, then the runtime;
+- **M2 — Signed-in home (done, 2026-12-04).** The home a signed-in user
+  sees: account view, the account's Moliboo card, its installed modules
+  (read-only) and the public catalogue — all live from the API, each
+  section loading and failing on its own. No install action yet (that
+  arrives with the runtime); no fabricated modules, ratings, or data.
+  Live sign-in verification still needs a test account (same open item
+  as M1).
+- **M3 — Module runtime.** Iframe host + bridge spec, then the runtime;
   first module rendered in the browser (Vault Notes read path first —
   it is the flagship module and already published). Depends on D-W5.
-- **M3 — Feeds + home.** Feeds, composer, profile — parity with the
+- **M4 — Feeds + home.** Feeds, composer, profile — parity with the
   native home surface.
-- **M4 — Gubic on the web.** Catalogue, install, play in the browser
+- **M5 — Gubic on the web.** Catalogue, install, play in the browser
   shell; `window.gubic` over the bridge. The browser is the natural
   home for these games, so this milestone is expected to be cheaper
   than the native player work.
-- **M5 — Moliboos on the web.** Moliboo UI in the shell; model side
+- **M6 — Moliboos on the web.** Moliboo UI in the shell; model side
   via the server intelligence routes until a web Nodus story exists.
 
 ## 6. Open decisions (Andrei)
@@ -181,7 +194,7 @@ native bridge and the MPS contract before any runtime code lands.
   is inconsistent today: server MIT, Vault Notes custom first-party,
   native unlicensed. Confirm this choice, or pick MIT / none.
 - **D-W5 — Module hosting model.** Sandboxed iframes + `postMessage`
-  bridge (proposed, §4). Confirm before M2 spec work.
+  bridge (proposed, §4). Confirm before M3 spec work.
 - **D-W6 — PWA / offline scope.** Service worker and offline shell in
   v1, or later?
 - **D-W7 — Parity scope.** Which native surfaces come first after auth
@@ -207,10 +220,11 @@ native bridge and the MPS contract before any runtime code lands.
 ## 8. Next steps
 
 1. Andrei decides D-W4 (license) — cheap now and expensive later.
-2. M1 is done (2026-12-04, PR pending). M2: module runtime spec (iframe
-   host + `postMessage` bridge) against the real native bridge and the MPS
-   contract, then the runtime; first module rendered in the browser (Vault
-   Notes read path first). Depends on D-W5.
+2. M1 is done (2026-12-04, PR pending) and M2 is done (2026-12-04, PR
+   pending). M3: module runtime spec (iframe host + `postMessage` bridge)
+   against the real native bridge and the MPS contract, then the runtime;
+   first module rendered in the browser (Vault Notes read path first).
+   Depends on D-W5.
 3. D-W2 (platform) / D-W3 answered before M1 ships to a real URL — auth
    storage and hosting shape the M1 implementation (M1 runs today on the
    in-memory interim default; the deploy setup for `app.modula.digital`

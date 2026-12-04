@@ -260,6 +260,12 @@ export class SessionManager {
     }
   }
 
+  /** Typed authenticated GET: the same Bearer + refresh + retry as
+   *  authedFetch, with the response cast to the caller's shape. */
+  async authedJson<T>(path: string): Promise<T> {
+    return (await this.authedFetch(path)) as T;
+  }
+
   private async rawFetch(
     path: string,
     bearer: string,

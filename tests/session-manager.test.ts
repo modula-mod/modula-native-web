@@ -316,3 +316,23 @@ test("requestPasswordReset returns true on success, false with an error on failu
   assert.equal(await bad.manager.requestPasswordReset(""), false);
   assert.equal(bad.manager.snapshot.error, "Email required");
 });
+
+test("authedJson is the typed path over authedFetch", async () => {
+  const storage = memoryTokenStorage();
+  storage.save(makeTokens());
+  const { manager } = managerWith(
+    {
+      "/v1/accounts/me": () => ({ status: 200, body: envelope(ACCOUNT) }),
+      "/v1/me/moliboo/genesis": () => ({
+        status: 200,
+        body: envelope({ registryId: "MLB-GEN-1", name: "Pip" }),
+      }),
+    },
+    storage,
+  );
+  await manager.restore();
+  const moliboo = await manager.authedJson<{ registryId: string; name: string }>(
+    "/v1/me/moliboo/genesis",
+  );
+  assert.deepEqual(moliboo, { registryId: "MLB-GEN-1", name: "Pip" });
+});
