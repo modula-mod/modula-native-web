@@ -16,9 +16,16 @@ shell host:
   web analogue of the native host (see §4).
 - The **Greenfield backend owns product truth**. The web client talks to
   the same API as the native app — `https://api.modula.digital`
-  (production, verified live 2026-12-04: release `6f3065fd`, migration
-  `136_custom_feeds`, all components operational; server main `1b04894d`
-  after D06 merged). It never invents product state locally.
+  (production, verified live 2026-12-04: migration
+  `139_composer_panel_contributions`, all components operational; the M1
+  agent probed `/v1/status`, `/v1/version`, `/v1/accounts/me` (401
+  without a token) and `POST /v1/sessions` with bogus credentials (401
+  `INVALID_CREDENTIALS`, exact envelope) before coding the client).
+  It never invents product state locally.
+- The web app is served from **`app.modula.digital`** (D-W2: hostname
+  decided by Andrei 2026-12-04). The landing page is a separate site on
+  `modula.digital` (separate repo, separate agent) — the web app never
+  targets `modula.digital`. The hosting platform is still open.
 - A module may request platform behaviour. A module may never silently
   take ownership of the platform application.
 
@@ -63,10 +70,10 @@ shell host:
 ## 2. Stack — decided: Svelte (Andrei 2026-12-04)
 
 **Decided:** Svelte. D-W1 is DECIDED (Andrei, 2026-12-04, in reply to
-the web scaffold). SvelteKit is the natural app framework for M1 to
-confirm (routing etc.). The scaffold stays framework-free until M1,
-which builds the Svelte app + auth, verifying each endpoint against
-the API atlas.
+the web scaffold). SvelteKit is CONFIRMED in M1 (2026-12-04): the app is
+SvelteKit 2 with `@sveltejs/adapter-static` — a static build, because the
+Greenfield API is the backend and the client needs no server. Svelte 5
+runes throughout.
 
 Superseded proposal (kept for context): TypeScript + React, built
 with Vite, was proposed because the org's stack is already
@@ -90,7 +97,8 @@ Alternatives considered and set aside (reopen if Andrei disagrees):
 ## 3. What the repo will contain
 
 ```
-apps/web/            the browser shell app (entry, routing, screens)
+apps/web/            the browser shell app (SvelteKit: routing, screens,
+                     session store; entry is the SvelteKit app, not main.ts)
 packages/api-client/ typed Greenfield API client (auth, modules, feeds, Gubic)
 packages/module-runtime/  sandboxed iframe host + postMessage bridge (M2)
 packages/design/     shared design contracts (M2, mirrors native verify:design)
@@ -98,11 +106,14 @@ tests/               node:test suites (tsx)
 docs/                architecture notes as they are written
 ```
 
-Today only `apps/web/` (stub entry), `packages/api-client/` (URL seam +
-doctrine), and `tests/` exist. `module-runtime` and `design` land with
-their milestones; the workflow already reserves the shape
-(`web-boundaries.yml` mirrors `native-boundaries.yml` — boundary/design
-verification scripts arrive with M2).
+M1 landed the SvelteKit app (`apps/web/`: routes `/`, `/sign-in`,
+`/forgot-password`; `src/lib/` session manager + error copy mirroring
+the iOS client), the auth client (`packages/api-client/src/client.ts`:
+envelope, `ApiError`, sign-in / refresh / me / sign-out / forgot-password),
+and 32 tests. `module-runtime` and `design` land with their milestones;
+the workflow already reserves the shape (`web-boundaries.yml` mirrors
+`native-boundaries.yml` — boundary/design verification scripts arrive
+with M2).
 
 ## 4. Module runtime on the web (design sketch, M2)
 
@@ -132,9 +143,11 @@ native bridge and the MPS contract before any runtime code lands.
 - **M0 — Scaffold (done, 2026-12-04).** Repo created, README, LICENSE,
   doctrine as code, typed API seam, stub entry, 5 tests, CI green.
   Nothing user-facing.
-- **M1 — Shell + auth.** Svelte app (D-W1 decided; SvelteKit to confirm
-  in M1), routing, sign-in against the Greenfield API, session refresh,
-  account view. First screen a user can open in a browser. Depends on D-W3.
+- **M1 — Shell + auth (done, 2026-12-04).** SvelteKit app (D-W1 decided;
+  SvelteKit confirmed in M1), routing, sign-in against the Greenfield API,
+  session refresh, account view. First screen a user can open in a browser.
+  D-W3 interim default: in-memory access token, no persistence (see below);
+  the decision itself is still open.
 - **M2 — Module runtime.** Iframe host + bridge spec, then the runtime;
   first module rendered in the browser (Vault Notes read path first —
   it is the flagship module and already published). Depends on D-W5.
@@ -152,12 +165,17 @@ native bridge and the MPS contract before any runtime code lands.
 - **D-W1 — Stack.** DECIDED: Svelte (Andrei 2026-12-04). React + Vite
   proposal superseded; SvelteKit is the natural app framework for M1
   to confirm.
-- **D-W2 — Hosting.** Where the web client is served from
-  (`modula.digital`? `app.modula.digital`? Cloudflare Pages?). Affects
-  cookies, CSP, and the deploy story.
+- **D-W2 — Hosting.** Hostname DECIDED: `app.modula.digital` (Andrei
+  2026-12-04). The landing page lives separately on `modula.digital`
+  (separate repo, separate agent). The hosting *platform* (VPS nginx vs
+  other) is still open. Affects cookies, CSP, and the deploy story.
 - **D-W3 — Session storage.** Where tokens live in the browser
   (in-memory access token + refresh handling, `httpOnly` cookie, or
-  another shape). Security-sensitive; needs a deliberate answer.
+  another shape). Security-sensitive; needs a deliberate answer. M1's
+  interim default is in-memory only — closing the tab ends the session;
+  no token ever touches `localStorage`, `sessionStorage`, or a cookie.
+  The storage seam (`TokenStorage` in `apps/web/src/lib/session-manager.ts`)
+  is ready for the answer; M1 does not decide it.
 - **D-W4 — License.** The repo ships the Modula First-Party Web Client
   License (adapted from the Vault Notes first-party license). The org
   is inconsistent today: server MIT, Vault Notes custom first-party,
@@ -178,9 +196,10 @@ native bridge and the MPS contract before any runtime code lands.
 | API origin `https://api.modula.digital` | Decided (same backend) |
 | Toolchain pins (TS 6.0.3, tsx, Node 22) | Decided (matches native) |
 | License wording | Proposed (D-W4) |
-| Stack Svelte (SvelteKit to confirm in M1) | Decided (D-W1, Andrei 2026-12-04) |
-| Hosting | Open (D-W2) |
-| Session storage | Open (D-W3) |
+| Stack Svelte (SvelteKit confirmed in M1) | Decided (D-W1, Andrei 2026-12-04) |
+| Hosting hostname `app.modula.digital` | Decided (D-W2, Andrei 2026-12-04) |
+| Hosting platform | Open (D-W2) |
+| Session storage (M1 interim: in-memory only) | Open (D-W3) |
 | Iframe + postMessage runtime | Proposed (D-W5) |
 | PWA / offline | Open (D-W6) |
 | Parity order | Open (D-W7) |
@@ -188,8 +207,11 @@ native bridge and the MPS contract before any runtime code lands.
 ## 8. Next steps
 
 1. Andrei decides D-W4 (license) — cheap now and expensive later.
-   (D-W1 stack is decided: Svelte.)
-2. M1 agent: Svelte app + routing + auth against the Greenfield API,
-   verifying each endpoint against the API atlas before coding it.
-3. D-W2 / D-W3 answered before M1 ships to a real URL — auth storage
-   and hosting shape the M1 implementation.
+2. M1 is done (2026-12-04, PR pending). M2: module runtime spec (iframe
+   host + `postMessage` bridge) against the real native bridge and the MPS
+   contract, then the runtime; first module rendered in the browser (Vault
+   Notes read path first). Depends on D-W5.
+3. D-W2 (platform) / D-W3 answered before M1 ships to a real URL — auth
+   storage and hosting shape the M1 implementation (M1 runs today on the
+   in-memory interim default; the deploy setup for `app.modula.digital`
+   comes after M1).

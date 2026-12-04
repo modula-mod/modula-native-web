@@ -7,7 +7,6 @@ import {
   fetchJson,
   GREENFIELD_API_ORIGIN,
 } from "../packages/api-client/src/client";
-import { renderShellMarkup } from "../apps/web/src/main";
 
 test("shell doctrine is the seven shared lines", () => {
   assert.equal(SHELL_DOCTRINE.length, 7);
@@ -48,10 +47,4 @@ test("fetchJson rejects on a failed status", async () => {
     ),
     /500/,
   );
-});
-
-test("web entry renders the scaffold shell", () => {
-  const html = renderShellMarkup();
-  assert.match(html, /Modula Web/);
-  assert.match(html, /The shell owns the platform\./);
 });

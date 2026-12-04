@@ -1,0 +1,1 @@
+{"compilerOptions":{"allowJs":true,"checkJs":true,"forceConsistentCasingInFileNames":true,"module":"ESNext","moduleResolution":"Bundler","noEmit":true,"skipLibCheck":true,"strict":true},"extends":"./.svelte-kit/tsconfig.json"}

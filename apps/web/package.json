@@ -1,1 +1,1 @@
-{"description":"Modula web shell — the browser client (scaffold)","name":"@modula/web","private":true,"type":"module","version":"0.1.0"}
+{"description":"Modula web shell — SvelteKit app (M1: shell + auth)","name":"@modula/web","private":true,"scripts":{"build":"vite build","check":"svelte-kit sync && svelte-check --tsconfig ./tsconfig.json","dev":"vite dev","preview":"vite preview"},"type":"module","version":"0.1.0"}
