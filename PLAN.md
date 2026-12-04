@@ -32,9 +32,10 @@ shell host:
 - `modula-native-android` — the Android client (Jetpack Compose track),
   started in parallel with this repo.
 - The three clients share one backend, one module standard (MPS 1.0),
-  one registry, and one doctrine. They do not share UI code beyond the
-  TypeScript + React lineage (see §2). Parity is a milestone goal, not a
-  day-one requirement.
+  one registry, and one doctrine. They do not share UI code: the web
+  client is Svelte (see §2), the iOS client is React Native, the
+  Android client is Jetpack Compose. TypeScript is the shared language.
+  Parity is a milestone goal, not a day-one requirement.
 
 ### What the web client talks to (Greenfield API)
 
@@ -59,23 +60,24 @@ shell host:
   key through a ceremony; the server never signs. The web client verifies
   like the native app does. It never signs anything itself.
 
-## 2. Stack — proposed (Andrei decides)
+## 2. Stack — decided: Svelte (Andrei 2026-12-04)
 
-**Proposed:** TypeScript + React, built with Vite.
+**Decided:** Svelte. D-W1 is DECIDED (Andrei, 2026-12-04, in reply to
+the web scaffold). SvelteKit is the natural app framework for M1 to
+confirm (routing etc.). The scaffold stays framework-free until M1,
+which builds the Svelte app + auth, verifying each endpoint against
+the API atlas.
 
-Rationale:
-
-- The org's stack is already TypeScript + React — `modula-native` is
-  TypeScript 6.0.3, React 19, npm workspaces, Node `>=22.13.0 <23`.
-  The web client keeps the same language and component model, so
-  knowledge, types, and the API client shape carry across.
-- Vite, not a server framework: the Greenfield API is the backend.
-  There is no web server to render from, so a static build served as
-  files is the honest shape. React Router (or equivalent) handles
-  client-side routing.
-- The scaffold already pins the same toolchain versions as
-  `modula-native` (typescript 6.0.3, tsx 4.20.6, @types/node 22.18.6)
-  so the two repos stay in step.
+Superseded proposal (kept for context): TypeScript + React, built
+with Vite, was proposed because the org's stack is already
+TypeScript + React — `modula-native` is TypeScript 6.0.3, React 19,
+npm workspaces, Node `>=22.13.0 <23` — so the web client would have
+kept the same language and component model, and Vite (not a server
+framework, since the Greenfield API is the backend) would have served
+a static build with client-side routing. The scaffold already pins
+the same toolchain versions as `modula-native` (typescript 6.0.3,
+tsx 4.20.6, @types/node 22.18.6) so the two repos stay in step on
+tooling even though the UI framework differs.
 
 Alternatives considered and set aside (reopen if Andrei disagrees):
 
@@ -84,12 +86,6 @@ Alternatives considered and set aside (reopen if Andrei disagrees):
   layer becomes a requirement.
 - **Plain TypeScript, no React** — loses the shared component model
   with React Native for no gain at this size.
-- **SvelteKit** — used by StoryLoom in the org, but Modula's own stack
-  is React; consistency with `modula-native` wins.
-
-**Decision D-W1 (Andrei):** confirm React + Vite, or pick another stack.
-Nothing in M1 starts until this is settled — the scaffold is deliberately
-framework-free so the decision costs nothing to change now.
 
 ## 3. What the repo will contain
 
@@ -136,9 +132,9 @@ native bridge and the MPS contract before any runtime code lands.
 - **M0 — Scaffold (done, 2026-12-04).** Repo created, README, LICENSE,
   doctrine as code, typed API seam, stub entry, 5 tests, CI green.
   Nothing user-facing.
-- **M1 — Shell + auth.** Vite app (once D-W1 is settled), routing,
-  sign-in against the Greenfield API, session refresh, account view.
-  First screen a user can open in a browser. Depends on D-W1, D-W3.
+- **M1 — Shell + auth.** Svelte app (D-W1 decided; SvelteKit to confirm
+  in M1), routing, sign-in against the Greenfield API, session refresh,
+  account view. First screen a user can open in a browser. Depends on D-W3.
 - **M2 — Module runtime.** Iframe host + bridge spec, then the runtime;
   first module rendered in the browser (Vault Notes read path first —
   it is the flagship module and already published). Depends on D-W5.
@@ -153,7 +149,9 @@ native bridge and the MPS contract before any runtime code lands.
 
 ## 6. Open decisions (Andrei)
 
-- **D-W1 — Stack.** React + Vite (proposed) vs Next.js vs other.
+- **D-W1 — Stack.** DECIDED: Svelte (Andrei 2026-12-04). React + Vite
+  proposal superseded; SvelteKit is the natural app framework for M1
+  to confirm.
 - **D-W2 — Hosting.** Where the web client is served from
   (`modula.digital`? `app.modula.digital`? Cloudflare Pages?). Affects
   cookies, CSP, and the deploy story.
@@ -180,7 +178,7 @@ native bridge and the MPS contract before any runtime code lands.
 | API origin `https://api.modula.digital` | Decided (same backend) |
 | Toolchain pins (TS 6.0.3, tsx, Node 22) | Decided (matches native) |
 | License wording | Proposed (D-W4) |
-| Stack React + Vite | Proposed (D-W1) |
+| Stack Svelte (SvelteKit to confirm in M1) | Decided (D-W1, Andrei 2026-12-04) |
 | Hosting | Open (D-W2) |
 | Session storage | Open (D-W3) |
 | Iframe + postMessage runtime | Proposed (D-W5) |
@@ -189,9 +187,9 @@ native bridge and the MPS contract before any runtime code lands.
 
 ## 8. Next steps
 
-1. Andrei decides D-W1 (stack) and D-W4 (license) — both are cheap now
-   and expensive later.
-2. M1 agent: Vite app + routing + auth against the Greenfield API,
+1. Andrei decides D-W4 (license) — cheap now and expensive later.
+   (D-W1 stack is decided: Svelte.)
+2. M1 agent: Svelte app + routing + auth against the Greenfield API,
    verifying each endpoint against the API atlas before coding it.
 3. D-W2 / D-W3 answered before M1 ships to a real URL — auth storage
    and hosting shape the M1 implementation.

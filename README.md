@@ -32,14 +32,13 @@ Scaffold (M0). The repo holds the shell doctrine as code, a typed seam for
 the Greenfield API, a stub browser entry, and the plan. No UI, no auth, no
 module runtime yet — see `PLAN.md`.
 
-## Tech direction (proposed — Andrei decides)
+## Tech direction (decided: Svelte)
 
-TypeScript + React, built with Vite. Rationale: the org's stack is already
-TypeScript + React (React Native in `modula-native`), so the web client
-keeps the same language and component model; Vite is the build tool because
-the Greenfield API is the backend and no server framework is needed. This
-is a proposal, not a settled fact — see `PLAN.md` §2 for the alternatives
-and what is still open.
+Svelte — decided by Andrei 2026-12-04 (D-W1). SvelteKit is the natural
+app framework for M1 to confirm (routing etc.). The scaffold stays
+framework-free until M1 builds the Svelte app + auth. The React + Vite
+proposal is superseded — see `PLAN.md` §2 for the reasons it was
+proposed and what is still open.
 
 ## Layout
 
