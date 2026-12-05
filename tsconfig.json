@@ -1,1 +1,17 @@
-{"compilerOptions":{"forceConsistentCasingInFileNames":true,"lib":["ES2022","DOM"],"module":"ESNext","moduleResolution":"Bundler","noEmit":true,"skipLibCheck":true,"strict":true,"target":"ES2022","types":["node"]},"include":["apps/*/src","packages/*/src","tests"]}
+{
+  "compilerOptions": {
+    "forceConsistentCasingInFileNames": true,
+    "lib": ["ES2022", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "noEmit": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "target": "ES2022",
+    "types": ["node"]
+  },
+  "include": ["apps/*/src", "packages/*/src", "tests"],
+  // .svelte.ts files use Svelte 5 runes ($state), which plain tsc cannot
+  // parse; svelte-check (npm run check:web) is their type gate.
+  "exclude": ["apps/web/src/**/*.svelte.ts"]
+}

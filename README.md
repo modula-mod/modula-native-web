@@ -28,23 +28,31 @@ in the browser tab instead of on the phone — the ownership rules do not change
 
 ## Status
 
-Scaffold (M0). The repo holds the shell doctrine as code, a typed seam for
-the Greenfield API, a stub browser entry, and the plan. No UI, no auth, no
-module runtime yet — see `PLAN.md`.
+M1 done (2026-12-04). The repo holds a SvelteKit app shell with sign-in
+against the Greenfield API (session refresh, account view, forgot
+password), a typed auth client, and 32 tests — see `PLAN.md`. No module
+runtime yet — that is M2.
 
 ## Tech direction (decided: Svelte)
 
-Svelte — decided by Andrei 2026-12-04 (D-W1). SvelteKit is the natural
-app framework for M1 to confirm (routing etc.). The scaffold stays
-framework-free until M1 builds the Svelte app + auth. The React + Vite
-proposal is superseded — see `PLAN.md` §2 for the reasons it was
-proposed and what is still open.
+Svelte — decided by Andrei 2026-12-04 (D-W1). SvelteKit confirmed in M1:
+the app is SvelteKit 2 with `@sveltejs/adapter-static` (a static build —
+the Greenfield API is the backend, so the client needs no server). The
+React + Vite proposal is superseded — see `PLAN.md` §2 for the reasons it
+was proposed and what is still open.
+
+## Hosting
+
+The web app is served from `app.modula.digital` (D-W2: hostname decided
+2026-12-04; the hosting platform is still open). The landing page is a
+separate site on `modula.digital`. The app never targets `modula.digital`.
 
 ## Layout
 
-- `apps/web/` — the browser shell app (entry `src/main.ts`, `index.html`).
+- `apps/web/` — the browser shell app (SvelteKit: `src/routes/` for `/`,
+  `/sign-in`, `/forgot-password`; `src/lib/` session manager + error copy).
 - `packages/api-client/` — typed seam for the Greenfield API
-  (`src/client.ts`, `src/shell.ts`).
+  (`src/client.ts`: envelope, `ApiError`, auth; `src/shell.ts`: doctrine).
 - `tests/` — node:test suites run with `tsx`.
 - `.github/workflows/web-boundaries.yml` — CI, mirroring
   `modula-native`'s `native-boundaries.yml`.
@@ -55,6 +63,9 @@ proposed and what is still open.
 npm ci
 npm run typecheck
 npm test
+npm run check:web   # svelte-check over the SvelteKit app
+npm run build       # static build into apps/web/build
+npm run dev --workspace=@modula/web   # local dev server
 ```
 
 Node `>=22.13.0 <23` (same pin as `modula-native`).
