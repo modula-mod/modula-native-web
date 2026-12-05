@@ -173,7 +173,17 @@ export class SessionManager {
     } catch (error) {
       this.setSnapshot({ busy: false });
       if (error instanceof ApiError && error.code === "NETWORK_ERROR") {
-        this.endSession("We couldn't reach Modula. Check your connection and try again.");
+        // Keep the saved tokens: a transient offline moment must not log
+        // the user out. Only the live session is dropped; storage is
+        // untouched, so the session stays restorable once connectivity
+        // returns. The snapshot reports signed-out with the offline message.
+        this.tokens = null;
+        this.refreshPromise = null;
+        this.setSnapshot({
+          status: "signed-out",
+          account: null,
+          error: "We couldn't reach Modula. Check your connection and try again.",
+        });
       } else if (error instanceof ApiError && error.isUnauthenticated) {
         this.endSession("Your session ended. Sign in again to continue.");
       } else {

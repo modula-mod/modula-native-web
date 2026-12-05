@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from "$app/navigation";
   import { onDestroy } from "svelte";
   import { session } from "../../lib/session.svelte";
   import { looksLikeEmail } from "../../lib/auth-errors";
@@ -64,7 +65,10 @@
     password = "";
     const ok = await session.signIn(trimmedEmail, credential);
     if (ok) {
-      window.location.href = "/";
+      // Client-side navigation: a full document navigation would destroy
+      // the SessionManager singleton and the in-memory tokens with it,
+      // landing the user on a signed-out home. goto keeps the session.
+      await goto("/");
     }
   }
 </script>

@@ -140,6 +140,35 @@ test("restore with an expired refresh token ends signed out and clears storage",
   assert.equal(manager.snapshot.error, "Your session ended. Sign in again to continue.");
 });
 
+test("restore on a network error keeps the saved tokens and reports offline", async () => {
+  const storage = memoryTokenStorage();
+  const saved = makeTokens();
+  storage.save(saved);
+  const { manager } = managerWith(
+    {
+      "/v1/accounts/me": () => {
+        throw new Error("fetch failed");
+      },
+    },
+    storage,
+  );
+  await manager.restore();
+  assert.equal(manager.snapshot.status, "signed-out");
+  assert.equal(
+    manager.snapshot.error,
+    "We couldn't reach Modula. Check your connection and try again.",
+  );
+  assert.deepEqual(storage.load(), saved);
+  // Once connectivity returns, the kept tokens still restore the session.
+  const { manager: retry } = managerWith(
+    { "/v1/accounts/me": () => ({ status: 200, body: envelope(ACCOUNT) }) },
+    storage,
+  );
+  await retry.restore();
+  assert.equal(retry.snapshot.status, "signed-in");
+  assert.deepEqual(retry.snapshot.account, ACCOUNT);
+});
+
 test("signIn saves tokens and adopts the account", async () => {
   const storage = memoryTokenStorage();
   const { manager, calls } = managerWith(

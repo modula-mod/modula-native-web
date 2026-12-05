@@ -18,13 +18,13 @@ yet — that is M2.
 
 - TypeScript strict, `moduleResolution: Bundler` (the app will be bundled;
   extensionless relative imports are fine).
-- Node `>=22.13.0 <23`, npm workspaces (`apps/*`, `packages/*`) — same
+- Node `>=22.13.0 <25`, npm workspaces (`apps/*`, `packages/*`) — same
   pins as `modula-native` (typescript 6.0.3, tsx 4.20.6, @types/node
   22.18.6). Keep the pins in step with `modula-native` unless there is a
   reason to diverge; note the reason in the PR. (M1 note: SvelteKit 2.70
   needs Vite 8 — Vite 6's peer range no longer resolves against the
-  current Kit; Vite 8 supports Node 22. Local builds ran on Node 24,
-  which only warns on the engines range; CI pins Node 22.)
+  current Kit; Vite 8 supports Node 22. Local builds ran on Node 24, so
+  the engines range covers 22 and 24; CI pins Node 22.)
 - Tests are `node:test` suites under `tests/`, run with
   `tsx --test tests/*.test.ts`. No network in unit tests — the API client
   takes its fetch implementation as a parameter; inject a stub.
