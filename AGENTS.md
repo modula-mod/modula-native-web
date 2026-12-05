@@ -15,7 +15,7 @@ forgot password), typed auth client, 32 tests, CI green. M2 done
 (2026-12-04, branch `web/m2-signed-in-home`, base `web/m1-svelte-app-auth`):
 the signed-in home — account view, Moliboo card, installed modules
 (read-only) and the public catalogue, all live from the API, 44 tests.
-No module runtime yet — that is M3.
+M3a done (2026-12-05): module runtime spec (`docs/module-runtime.md`) + core (`packages/module-runtime`, typed bridge/host/client) with tests. Mounting + first rendered module (Vault Notes read path) are M3b.
 
 ## Conventions
 

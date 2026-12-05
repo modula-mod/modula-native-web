@@ -1,0 +1,1 @@
+{"description":"Typed postMessage bridge + sandboxed iframe host for web modules (shared by the web shell)","name":"@modula/module-runtime","private":true,"type":"module","version":"0.1.0"}

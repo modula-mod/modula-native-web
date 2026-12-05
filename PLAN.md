@@ -160,10 +160,14 @@ native bridge and the MPS contract before any runtime code lands.
   section loading and failing on its own. No install action yet (that
   arrives with the runtime); no fabricated modules, ratings, or data.
   Live sign-in verification still needs a test account (same open item
-  as M1).
-- **M3 — Module runtime.** Iframe host + bridge spec, then the runtime;
-  first module rendered in the browser (Vault Notes read path first —
-  it is the flagship module and already published). Depends on D-W5.
+  as M1) — see `docs/e2e-sign-in-proof.md` for the status and procedure.
+- **M3 — Module runtime.** M3a done (2026-12-05): spec
+  (`docs/module-runtime.md`) + runtime core (`packages/module-runtime`:
+  typed bridge, host, module client) with tests. M3b next: mount the
+  host in the app and render the first module (Vault Notes read path
+  first — it is the flagship module and already published); M3b first
+  verifies how the shell resolves a module's frontend URL from the
+  registry/install data. Depends on D-W5.
 - **M4 — Feeds + home.** Feeds, composer, profile — parity with the
   native home surface.
 - **M5 — Gubic on the web.** Catalogue, install, play in the browser
@@ -220,11 +224,9 @@ native bridge and the MPS contract before any runtime code lands.
 ## 8. Next steps
 
 1. Andrei decides D-W4 (license) — cheap now and expensive later.
-2. M1 is done (2026-12-04, PR pending) and M2 is done (2026-12-04, PR
-   pending). M3: module runtime spec (iframe host + `postMessage` bridge)
-   against the real native bridge and the MPS contract, then the runtime;
-   first module rendered in the browser (Vault Notes read path first).
-   Depends on D-W5.
+2. M1 is done (2026-12-04) and M2 is done (2026-12-04). M3a is done
+   (2026-12-05): module runtime spec + core. M3b next: mount the host
+   and render Vault Notes (read path first). Depends on D-W5.
 3. D-W2 (platform) / D-W3 answered before M1 ships to a real URL — auth
    storage and hosting shape the M1 implementation (M1 runs today on the
    in-memory interim default; the deploy setup for `app.modula.digital`

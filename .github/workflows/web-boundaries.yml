@@ -2,7 +2,7 @@ name: Web boundaries
 
 # Mirrors modula-native's native-boundaries.yml (same job shape, same Node).
 # Boundary/design verification scripts do not exist yet in this repo;
-# they land with M2 (module runtime) — see PLAN.md.
+# they arrive with a later M3 slice — see PLAN.md.
 on:
   push:
     branches: [main]
