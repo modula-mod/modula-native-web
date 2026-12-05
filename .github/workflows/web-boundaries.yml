@@ -8,6 +8,12 @@ on:
     branches: [main]
   pull_request:
 
+# A newer push to the same branch supersedes the run before it: cancel the
+# stale run instead of paying for two full runs on every stacked push.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   boundary-and-runtime:
     runs-on: ubuntu-latest
@@ -17,8 +23,20 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+      - run: npm ci --no-audit --no-fund
+      # typecheck and tests are pure readers (no generated files), so they
+      # run concurrently. check:web and build stay sequential after them:
+      # both run svelte-kit sync, which rewrites the .svelte-kit generated
+      # files on every run, so running them together risks torn reads.
+      - name: Typecheck and tests (parallel)
+        run: |
+          npm run typecheck > /tmp/typecheck.log 2>&1 & tc_pid=$!
+          npm test > /tmp/test.log 2>&1 & test_pid=$!
+          tc_status=0
+          test_status=0
+          wait $tc_pid || tc_status=$?
+          wait $test_pid || test_status=$?
+          cat /tmp/typecheck.log /tmp/test.log
+          exit $((tc_status || test_status))
       - run: npm run check:web
       - run: npm run build
