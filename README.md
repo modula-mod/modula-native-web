@@ -21,17 +21,20 @@ in the browser tab instead of on the phone — the ownership rules do not change
 - `modula-native-android` — the Android client (Jetpack Compose track).
 - `modula-latest` — the Greenfield server. It owns product truth: the API
   this client talks to is `https://api.modula.digital` (production,
-  verified live 2026-12-04: release `6f3065fd`, migration
-  `136_custom_feeds`, all components operational).
+  verified live 2026-12-04: release `6df0a003`, version `1.1.0`, migration
+  `139_composer_panel_contributions`, all components operational).
 - `modula-product-standard` — MPS 1.0, the canonical product contract for
   everything installable in Modula, including the modules this shell hosts.
 
 ## Status
 
-M1 done (2026-12-04). The repo holds a SvelteKit app shell with sign-in
-against the Greenfield API (session refresh, account view, forgot
-password), a typed auth client, and 32 tests — see `PLAN.md`. No module
-runtime yet — that is M2.
+M1 done (2026-12-04). M2 done (2026-12-04, branch `web/m2-signed-in-home`):
+the signed-in home — account view, the account's Moliboo card (live from
+`GET /v1/me/moliboo/genesis`), the account's installed modules (live from
+`GET /v1/modules/installed`, read-only) and the public catalogue (live from
+`GET /v1/registry/modules`; verified 2026-12-04: Vault Notes 2.0.2 published
+and installable, CRM / GAIA Atlas / Tasks planned). 44 tests. No module
+runtime yet — the iframe host + bridge is M3.
 
 ## Tech direction (decided: Svelte)
 
@@ -50,9 +53,11 @@ separate site on `modula.digital`. The app never targets `modula.digital`.
 ## Layout
 
 - `apps/web/` — the browser shell app (SvelteKit: `src/routes/` for `/`,
-  `/sign-in`, `/forgot-password`; `src/lib/` session manager + error copy).
+  `/sign-in`, `/forgot-password`; `src/lib/` session manager + error copy +
+  home data loader).
 - `packages/api-client/` — typed seam for the Greenfield API
-  (`src/client.ts`: envelope, `ApiError`, auth; `src/shell.ts`: doctrine).
+  (`src/client.ts`: envelope, `ApiError`, auth, Moliboo, installed modules,
+  public catalogue; `src/shell.ts`: doctrine).
 - `tests/` — node:test suites run with `tsx`.
 - `.github/workflows/web-boundaries.yml` — CI, mirroring
   `modula-native`'s `native-boundaries.yml`.

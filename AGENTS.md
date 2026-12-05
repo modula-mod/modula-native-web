@@ -11,8 +11,11 @@ and `README.md` for the repo relationships.
 
 M1 done (2026-12-04, branch `web/m1-svelte-app-auth`): SvelteKit app shell
 with sign-in against the Greenfield API (session refresh, account view,
-forgot password), typed auth client, 32 tests, CI green. No module runtime
-yet — that is M2.
+forgot password), typed auth client, 32 tests, CI green. M2 done
+(2026-12-04, branch `web/m2-signed-in-home`, base `web/m1-svelte-app-auth`):
+the signed-in home — account view, Moliboo card, installed modules
+(read-only) and the public catalogue, all live from the API, 44 tests.
+No module runtime yet — that is M3.
 
 ## Conventions
 
