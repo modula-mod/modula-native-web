@@ -78,7 +78,7 @@ nginx -t
 ln -sfn "$release_dir" "$site_root/current.next"
 mv -Tf "$site_root/current.next" "$site_root/current"
 systemctl reload nginx
-curl --fail --silent --show-error --head --resolve sign.modula.digital:443:87.106.40.136 https://sign.modula.digital/signing >/dev/null
+curl --noproxy '*' --retry 5 --retry-delay 2 --retry-all-errors --fail --silent --show-error --head --resolve sign.modula.digital:443:87.106.40.136 https://sign.modula.digital/signing >/dev/null
 trap - ERR
 rm -f "$config_new" "$previous_config"
 echo "sign.modula.digital deployed at $expected_sha"
