@@ -21,6 +21,8 @@ ops/deploy-signing-admin.sh <reviewed-exact-commit-sha>
 The script rebuilds and checks the site, generates a content security policy
 for its inline bootstrap scripts, publishes an immutable release directory,
 tests nginx, and verifies HTTPS. It keeps the previous release for rollback.
+It replaces the existing maintenance vhost in place, restores it on failure,
+and refuses duplicate sign host configurations.
 The HTTP vhost only redirects to HTTPS, apart from the ACME challenge path.
 
 Browser acceptance: open `https://sign.modula.digital`, confirm the HTTPS

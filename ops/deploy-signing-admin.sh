@@ -28,8 +28,18 @@ release_dir="$site_root/releases/$expected_sha"
 install -d -m 0755 "$site_root/releases" "$site_root/acme/.well-known/acme-challenge" "$release_dir"
 rsync -a --delete apps/web/build/ "$release_dir/"
 
-config_path=/etc/nginx/conf.d/sign.modula.digital.conf
-config_new=$(mktemp /etc/nginx/conf.d/sign.modula.digital.conf.XXXXXX)
+maintenance_config=/etc/nginx/conf.d/sign.modula.digital-acme.conf
+live_config=/etc/nginx/conf.d/sign.modula.digital.conf
+if [[ -e "$maintenance_config" && -e "$live_config" ]]; then
+  echo 'Duplicate sign.modula.digital Nginx configurations must be reconciled before deployment' >&2
+  exit 5
+fi
+if [[ -e "$maintenance_config" ]]; then
+  config_path=$maintenance_config
+else
+  config_path=$live_config
+fi
+config_new=$(mktemp "$config_path.XXXXXX")
 python3 - "$repo_root" "$config_new" <<'PY'
 from base64 import b64encode
 from hashlib import sha256
@@ -70,11 +80,18 @@ previous_target=$(readlink "$site_root/current" || true)
 rollback() {
   if [[ -s "$previous_config" ]]; then cp "$previous_config" "$config_path"; else rm -f "$config_path"; fi
   if [[ -n "$previous_target" ]]; then ln -sfn "$previous_target" "$site_root/current"; else rm -f "$site_root/current"; fi
-  nginx -t >/dev/null 2>&1 && systemctl reload nginx || true
+  if nginx -t >/dev/null 2>&1; then
+    systemctl reload nginx || true
+  fi
 }
 trap 'rollback' ERR
 install -m 0644 "$config_new" "$config_path"
-nginx -t
+nginx_check=$(nginx -t 2>&1)
+printf '%s\n' "$nginx_check"
+if [[ "$nginx_check" == *'conflicting server name "sign.modula.digital"'* ]]; then
+  echo 'Nginx would ignore the signing site because another server block owns its host name' >&2
+  false
+fi
 ln -sfn "$release_dir" "$site_root/current.next"
 mv -Tf "$site_root/current.next" "$site_root/current"
 systemctl reload nginx
