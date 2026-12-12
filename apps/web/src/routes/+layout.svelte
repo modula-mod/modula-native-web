@@ -27,6 +27,9 @@
       <nav class="shell-nav" aria-label="Shell">
         <a href="/">Home</a>
         {#if snapshot.status === "signed-in" && snapshot.account}
+          {#if ["modula.digital", "muse", "nicola"].includes(snapshot.account.primaryHandle.toLowerCase())}
+            <a href="/signing">Signing</a>
+          {/if}
           <span class="muted small">@{snapshot.account.primaryHandle}</span>
           <button type="button" onclick={signOut} disabled={snapshot.busy}>Sign out</button>
         {:else}
@@ -41,6 +44,6 @@
   </main>
 
   <footer class="shell-footer">
-    Modula on the web — hosted at app.modula.digital · API api.modula.digital
+    Modula on the web · API api.modula.digital
   </footer>
 </div>
