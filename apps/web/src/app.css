@@ -429,3 +429,24 @@ h1 {
 .stack > * + * {
   margin-top: 12px;
 }
+
+.row-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+.field-compact { flex: 1 1 230px; margin-bottom: 0; }
+.check-row { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.check-row input { accent-color: var(--accent); }
+.field textarea {
+  width: 100%; min-height: 84px; padding: 12px 14px; font: inherit;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); resize: vertical;
+}
+.setup-secret { overflow-wrap: anywhere; }
+.grant-row { flex-wrap: wrap; }
+.grant-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+pre { max-height: 320px; overflow: auto; padding: 12px; background: var(--surface-muted); border-radius: var(--radius-sm); }
+code { overflow-wrap: anywhere; }

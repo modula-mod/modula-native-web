@@ -68,7 +68,7 @@
       // Client-side navigation: a full document navigation would destroy
       // the SessionManager singleton and the in-memory tokens with it,
       // landing the user on a signed-out home. goto keeps the session.
-      await goto("/");
+      await goto(window.location.hostname === "sign.modula.digital" ? "/signing" : "/");
     }
   }
 </script>
