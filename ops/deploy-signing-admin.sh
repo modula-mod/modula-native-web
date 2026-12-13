@@ -27,6 +27,12 @@ site_root=/var/www/sign.modula.digital
 release_dir="$site_root/releases/$expected_sha"
 install -d -m 0755 "$site_root/releases" "$site_root/acme/.well-known/acme-challenge" "$release_dir"
 rsync -a --delete apps/web/build/ "$release_dir/"
+# rsync -a preserves the build tree's umask (often 0700/0600 for root).
+# This tree contains only public static assets and must be readable by Nginx.
+chmod -R a+rX "$release_dir"
+for page in signing.html signing/guide.html signing/accounts.html 200.html; do
+  runuser -u www-data -- test -r "$release_dir/$page"
+done
 
 maintenance_config=/etc/nginx/conf.d/sign.modula.digital-acme.conf
 live_config=/etc/nginx/conf.d/sign.modula.digital.conf
@@ -95,7 +101,10 @@ fi
 ln -sfn "$release_dir" "$site_root/current.next"
 mv -Tf "$site_root/current.next" "$site_root/current"
 systemctl reload nginx
-curl --noproxy '*' --retry 5 --retry-delay 2 --retry-all-errors --fail --silent --show-error --head --resolve sign.modula.digital:443:87.106.40.136 https://sign.modula.digital/signing >/dev/null
+for page in signing signing/guide signing/accounts; do
+  curl --noproxy '*' --retry 5 --retry-delay 2 --retry-all-errors --fail --silent --show-error \
+    --resolve sign.modula.digital:443:87.106.40.136 "https://sign.modula.digital/$page" >/dev/null
+done
 trap - ERR
 rm -f "$config_new" "$previous_config"
 echo "sign.modula.digital deployed at $expected_sha"
