@@ -1,5 +1,7 @@
 <script lang="ts">
   import { session } from "../../lib/session.svelte";
+  import OperatorPanel from "../../lib/OperatorPanel.svelte";
+  import PublisherPanel from "../../lib/PublisherPanel.svelte";
 
   type Grant = {
     grant_id: string;
@@ -39,6 +41,7 @@
   let handle = $derived(snapshot.account?.primaryHandle?.toLowerCase() ?? "");
   let isGrantor = $derived(handle === "modula.digital" || handle === "muse");
   let isApprover = $derived(handle === "nicola");
+  let activeTab = $state<"overview" | "builders" | "publishing" | "grants" | "approval" | "security">("overview");
   let busy = $state(false);
   let error = $state("");
   let notice = $state("");
@@ -178,30 +181,57 @@
 </script>
 
 <svelte:head>
-  <title>Signing authority — Modula</title>
+  <title>Signing workbench — Modula</title>
 </svelte:head>
 
-<div class="page-wide stack">
-  <header>
-    <h1>Signing authority</h1>
-    <p class="subtitle">Governed grant episodes and independent release review.</p>
+<div class="workbench stack">
+  <header class="workbench-heading">
+    <span class="workbench-eyebrow">MODULA · PUBLISHER OPERATIONS</span>
+    <h1>Signing workbench</h1>
+    <p class="subtitle">One place to prepare builders and products, govern signing authority, and follow a release to publication.</p>
   </header>
 
   {#if snapshot.status === "restoring"}
     <p>Restoring your session…</p>
   {:else if snapshot.status !== "signed-in"}
-    <section class="card">
+    <section class="card workbench-signin">
       <h2>Sign in required</h2>
       <p>Use your own GreenField account and strong authentication.</p>
       <a class="button-secondary button-block" href="/sign-in">Sign in</a>
     </section>
-  {:else if !isGrantor && !isApprover}
-    <p class="banner banner-error" role="status">This account has no signing administration role.</p>
   {:else}
     {#if error}<p class="banner banner-error" role="alert">{error}</p>{/if}
     {#if notice}<p class="banner banner-success" role="status">{notice}</p>{/if}
 
-    <section class="card stack" aria-label="Strong authentication">
+    <nav class="workbench-tabs" aria-label="Signing workbench sections">
+      <button type="button" class:active={activeTab === "overview"} onclick={() => (activeTab = "overview")}>Overview</button>
+      <button type="button" class:active={activeTab === "publishing"} onclick={() => (activeTab = "publishing")}>My publishing</button>
+      {#if isGrantor}
+        <button type="button" class:active={activeTab === "builders"} onclick={() => (activeTab = "builders")}>Builder governance</button>
+        <button type="button" class:active={activeTab === "grants"} onclick={() => (activeTab = "grants")}>Signing grants</button>
+      {/if}
+      {#if isApprover}<button type="button" class:active={activeTab === "approval"} onclick={() => (activeTab = "approval")}>Release approval</button>{/if}
+      <button type="button" class:active={activeTab === "security"} onclick={() => (activeTab = "security")}>Security</button>
+    </nav>
+
+    {#if activeTab === "overview"}
+      <section class="workbench-hero" aria-label="Workspace overview">
+        <div><span class="workbench-eyebrow">SIGNED IN AS @{snapshot.account?.primaryHandle}</span><h2>Bring a release from idea to verified publication.</h2><p>Your account can prepare its own builder profile and releases. Operator actions are shown when your account is configured for them.</p></div>
+        <button type="button" class="button-primary button-inline" onclick={() => (activeTab = "publishing")}>Open my publishing</button>
+      </section>
+      <div class="workbench-grid">
+        <section class="card stack"><span class="workbench-step">01 / BUILDER</span><h2>Profile and products</h2><p>Create your own developer profile, enrol, connect a source and request product activation.</p><button type="button" class="button-secondary" onclick={() => (activeTab = "publishing")}>Open publishing</button></section>
+        {#if isGrantor}<section class="card stack"><span class="workbench-step">02 / GOVERNANCE</span><h2>Membership and trust</h2><p>Decide other builders’ memberships, verify publisher ownership, namespaces, product requests and GitHub control.</p><button type="button" class="button-secondary" onclick={() => (activeTab = "builders")}>Open governance</button></section>{/if}
+        {#if isGrantor}<section class="card stack"><span class="workbench-step">03 / AUTHORITY</span><h2>Signing grants</h2><p>Issue, suspend, resume and revoke publisher-scoped grant episodes with a recorded audit reason.</p><button type="button" class="button-secondary" onclick={() => (activeTab = "grants")}>Open grants</button></section>{/if}
+        {#if isApprover}<section class="card stack"><span class="workbench-step">04 / REVIEW</span><h2>Independent approval</h2><p>Review the exact candidate digest and evidence before the builder requests an online signature.</p><button type="button" class="button-secondary" onclick={() => (activeTab = "approval")}>Open review</button></section>{/if}
+      </div>
+      <p class="workbench-footnote">The API and database enforce every permission. Grantor, release approver, signing runner and publication authority remain separate.</p>
+    {/if}
+
+    {#if activeTab === "builders" && isGrantor}<OperatorPanel accountId={snapshot.account?.accountId ?? ""} />{/if}
+    {#if activeTab === "publishing"}<PublisherPanel />{/if}
+
+    {#if activeTab === "security"}<section class="card stack" aria-label="Strong authentication">
       <h2>Strong authentication</h2>
       <p>Confirm with your own authenticator before any grant or approval. No code is stored by this page.</p>
       <form class="row-wrap" onsubmit={stepUp}>
@@ -230,9 +260,9 @@
           </div>
         {/if}
       </details>
-    </section>
+    </section>{/if}
 
-    {#if isGrantor}
+    {#if activeTab === "grants" && isGrantor}
       <section class="card stack" aria-label="Signing grants">
         <h2>Publisher grants</h2>
         <p>A grant covers one publisher. Each release still requires an active product, verified source and namespace, separate approval, and a live key identity.</p>
@@ -262,7 +292,7 @@
       </section>
     {/if}
 
-    {#if isApprover}
+    {#if activeTab === "approval" && isApprover}
       <section class="card stack" aria-label="Release approval">
         <h2>Independent release review</h2>
         <p>Review the exact candidate facts and digest before approving. You cannot approve a release you created, requested, or granted.</p>

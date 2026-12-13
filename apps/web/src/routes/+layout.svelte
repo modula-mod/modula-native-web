@@ -27,9 +27,7 @@
       <nav class="shell-nav" aria-label="Shell">
         <a href="/">Home</a>
         {#if snapshot.status === "signed-in" && snapshot.account}
-          {#if ["modula.digital", "muse", "nicola"].includes(snapshot.account.primaryHandle.toLowerCase())}
-            <a href="/signing">Signing</a>
-          {/if}
+          <a href="/signing">Signing</a>
           <span class="muted small">@{snapshot.account.primaryHandle}</span>
           <button type="button" onclick={signOut} disabled={snapshot.busy}>Sign out</button>
         {:else}
