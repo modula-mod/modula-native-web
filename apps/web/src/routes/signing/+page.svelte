@@ -29,6 +29,7 @@
     approval_candidate_sha256: string | null;
     approval_candidate_facts: unknown;
     permission_delta: unknown;
+    approval_sha256: string | null;
     approved_by_account_id: string | null;
   };
   type Enrollment = {
@@ -58,6 +59,8 @@
   let history = $state<GrantHistory | null>(null);
   let jobId = $state("");
   let evidenceReference = $state("");
+  let invalidationReason = $state("");
+  let invalidationConfirmed = $state(false);
   let candidate = $state<Candidate | null>(null);
   let reviewed = $state(false);
 
@@ -170,6 +173,7 @@
     await operation(async () => {
       candidate = await session.authedJson<Candidate>(`/v1/admin/signing/approval-candidates/${encodeURIComponent(jobId.trim())}`);
       reviewed = false;
+      invalidationConfirmed = false;
     });
   }
 
@@ -183,6 +187,21 @@
       });
       notice = "The exact release candidate was approved and audited.";
       candidate = await session.authedJson<Candidate>(`/v1/admin/signing/approval-candidates/${encodeURIComponent(jobId.trim())}`);
+      reviewed = false;
+    });
+  }
+
+  async function invalidateApproval(event: SubmitEvent) {
+    event.preventDefault();
+    if (!candidate?.approval_sha256 || candidate.state !== "ready_for_signing" || !invalidationConfirmed || invalidationReason.trim().length < 8) return;
+    await operation(async () => {
+      await session.authedFetch(`/v1/admin/signing/approval-candidates/${encodeURIComponent(candidate!.job_id)}/invalidate`, {
+        method: "POST", body: JSON.stringify({ reason: invalidationReason.trim() }),
+      });
+      notice = "Approval invalidated and audited. The builder must validate the release again before a new exact review.";
+      candidate = await session.authedJson<Candidate>(`/v1/admin/signing/approval-candidates/${encodeURIComponent(jobId.trim())}`);
+      invalidationReason = "";
+      invalidationConfirmed = false;
       reviewed = false;
     });
   }
@@ -317,6 +336,14 @@
               <div class="field"><label for="evidence-reference">Review evidence reference</label><input id="evidence-reference" bind:value={evidenceReference} placeholder="review:ticket-or-record" required /></div>
               <label class="check-row"><input type="checkbox" bind:checked={reviewed} /> I independently reviewed these exact candidate facts and digest.</label>
               <button type="submit" class="button-primary" disabled={busy || !reviewed || evidenceReference.trim().length < 3}>Approve exact candidate</button>
+            </form>
+          {/if}
+          {#if candidate.state === "ready_for_signing" && candidate.approval_sha256}
+            <form class="stack" onsubmit={invalidateApproval}>
+              <p>To replace an older approval, invalidate it first. The builder must validate the same release again and return for a fresh exact review.</p>
+              <div class="field"><label for="approval-invalidation-reason">Public audit reason</label><textarea id="approval-invalidation-reason" bind:value={invalidationReason} minlength="8" maxlength="500" required></textarea></div>
+              <label class="check-row"><input type="checkbox" bind:checked={invalidationConfirmed} /> I understand the current approval will stop signing until the builder revalidates.</label>
+              <button type="submit" class="button-secondary" disabled={busy || !invalidationConfirmed || invalidationReason.trim().length < 8}>Invalidate approval</button>
             </form>
           {/if}
         {/if}
