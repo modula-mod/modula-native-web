@@ -64,7 +64,7 @@ class InlineScripts(HTMLParser):
 
 root, output = map(Path, sys.argv[1:])
 hashes = set()
-for page in (root / 'apps/web/build').glob('*.html'):
+for page in (root / 'apps/web/build').rglob('*.html'):
     parser = InlineScripts()
     parser.feed(page.read_text())
     hashes.update("'sha256-" + b64encode(sha256(script.encode()).digest()).decode() + "'" for script in parser.scripts)
