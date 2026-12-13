@@ -10,7 +10,7 @@ jobs), Builder governance (other accounts' membership decisions, publisher
 owners, namespaces, product requests and source verification), Signing grants,
 Independent release review, and Security. The first and last are available to
 any signed-in account; governance and grants are presented to configured
-grantors, while independent review is presented to the configured approver.
+grantors, while release review is presented to a configured approver.
 The API remains the authority for every action. An operator cannot create a
 developer profile or enrol on behalf of another account; an account cannot
 activate its own membership, approve its own product request, grant itself
@@ -19,10 +19,13 @@ signing authority, or approve its own release.
 Before deployment, require an exact reviewed web commit, the reviewed backend
 issuance migration and routes, green CI, a valid certificate for the sign host,
 and `https://sign.modula.digital` in the API's allowed origins. The API must
-have the two separately bound grantor URLs. The independent approver URL and
-account ID remain unset until that person has a verified email, strong auth,
-and a separately reviewed principal binding. Do not copy any database or Vault
-credential into this static site.
+have the two separately bound grantor URLs. A founder approver principal may
+be bound to the verified, strongly authenticated `modula.digital` account
+after backend migration 187. Its exception permits Andrei to grant another
+account and approve that account's exact first-party Modula release; self-grant
+and creator/requester self-approval still fail. An independent human approver
+remains a separately bound option. Keep every database and Vault credential
+out of this static site.
 
 Run the host deployment from a clean checkout at the exact reviewed commit:
 
@@ -39,8 +42,8 @@ The HTTP vhost only redirects to HTTPS, apart from the ACME challenge path.
 
 Browser acceptance: open `https://sign.modula.digital`, confirm the HTTPS
 redirect and CSP, sign in with an operator account, enroll TOTP on that
-operator's own device, step up, then load the Builder governance queue and
-grant history. Test profile creation and enrolment with the builder's own
+operator's own device, step up, then load the account lookup, Builder governance
+queue and grant history. Test profile creation and enrolment with the builder's own
 session, and activation with another operator. Create a draft product, connect
 and verify its GitHub source, request and decide activation, then issue a
 bounded grant to an eligible non-self grantee. The human release approver must

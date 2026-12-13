@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { session } from "../../lib/session.svelte";
   import OperatorPanel from "../../lib/OperatorPanel.svelte";
   import PublisherPanel from "../../lib/PublisherPanel.svelte";
@@ -28,6 +29,7 @@
     approval_candidate_sha256: string | null;
     approval_candidate_facts: unknown;
     permission_delta: unknown;
+    approval_sha256: string | null;
     approved_by_account_id: string | null;
   };
   type Enrollment = {
@@ -40,7 +42,7 @@
   let snapshot = $derived(session.snapshot);
   let handle = $derived(snapshot.account?.primaryHandle?.toLowerCase() ?? "");
   let isGrantor = $derived(handle === "modula.digital" || handle === "muse");
-  let isApprover = $derived(handle === "nicola");
+  let isApprover = $derived(handle === "nicola" || handle === "modula.digital");
   let activeTab = $state<"overview" | "builders" | "publishing" | "grants" | "approval" | "security">("overview");
   let busy = $state(false);
   let error = $state("");
@@ -57,8 +59,17 @@
   let history = $state<GrantHistory | null>(null);
   let jobId = $state("");
   let evidenceReference = $state("");
+  let invalidationReason = $state("");
+  let invalidationConfirmed = $state(false);
   let candidate = $state<Candidate | null>(null);
   let reviewed = $state(false);
+
+  onMount(() => {
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    if (tab && ["overview", "builders", "publishing", "grants", "approval", "security"].includes(tab)) {
+      activeTab = tab as typeof activeTab;
+    }
+  });
 
   $effect(() => {
     if (snapshot.status !== "signed-in") {
@@ -162,6 +173,7 @@
     await operation(async () => {
       candidate = await session.authedJson<Candidate>(`/v1/admin/signing/approval-candidates/${encodeURIComponent(jobId.trim())}`);
       reviewed = false;
+      invalidationConfirmed = false;
     });
   }
 
@@ -178,6 +190,21 @@
       reviewed = false;
     });
   }
+
+  async function invalidateApproval(event: SubmitEvent) {
+    event.preventDefault();
+    if (!candidate?.approval_sha256 || candidate.state !== "ready_for_signing" || !invalidationConfirmed || invalidationReason.trim().length < 8) return;
+    await operation(async () => {
+      await session.authedFetch(`/v1/admin/signing/approval-candidates/${encodeURIComponent(candidate!.job_id)}/invalidate`, {
+        method: "POST", body: JSON.stringify({ reason: invalidationReason.trim() }),
+      });
+      notice = "Approval invalidated and audited. The builder must validate the release again before a new exact review.";
+      candidate = await session.authedJson<Candidate>(`/v1/admin/signing/approval-candidates/${encodeURIComponent(jobId.trim())}`);
+      invalidationReason = "";
+      invalidationConfirmed = false;
+      reviewed = false;
+    });
+  }
 </script>
 
 <svelte:head>
@@ -189,6 +216,7 @@
     <span class="workbench-eyebrow">MODULA · PUBLISHER OPERATIONS</span>
     <h1>Signing workbench</h1>
     <p class="subtitle">One place to prepare builders and products, govern signing authority, and follow a release to publication.</p>
+    <div class="row-wrap"><a class="button-secondary" href="/signing/guide">Start with the step-by-step guide</a>{#if handle === "modula.digital"}<a class="button-secondary" href="/signing/accounts">Find an account</a>{/if}</div>
   </header>
 
   {#if snapshot.status === "restoring"}
@@ -223,9 +251,9 @@
         <section class="card stack"><span class="workbench-step">01 / BUILDER</span><h2>Profile and products</h2><p>Create your own developer profile, enrol, connect a source and request product activation.</p><button type="button" class="button-secondary" onclick={() => (activeTab = "publishing")}>Open publishing</button></section>
         {#if isGrantor}<section class="card stack"><span class="workbench-step">02 / GOVERNANCE</span><h2>Membership and trust</h2><p>Decide other builders’ memberships, verify publisher ownership, namespaces, product requests and GitHub control.</p><button type="button" class="button-secondary" onclick={() => (activeTab = "builders")}>Open governance</button></section>{/if}
         {#if isGrantor}<section class="card stack"><span class="workbench-step">03 / AUTHORITY</span><h2>Signing grants</h2><p>Issue, suspend, resume and revoke publisher-scoped grant episodes with a recorded audit reason.</p><button type="button" class="button-secondary" onclick={() => (activeTab = "grants")}>Open grants</button></section>{/if}
-        {#if isApprover}<section class="card stack"><span class="workbench-step">04 / REVIEW</span><h2>Independent approval</h2><p>Review the exact candidate digest and evidence before the builder requests an online signature.</p><button type="button" class="button-secondary" onclick={() => (activeTab = "approval")}>Open review</button></section>{/if}
+        {#if isApprover}<section class="card stack"><span class="workbench-step">04 / REVIEW</span><h2>Release approval</h2><p>Review the exact candidate digest and evidence before the builder requests an online signature. Founder grantor approval is limited to Modula first-party releases.</p><button type="button" class="button-secondary" onclick={() => (activeTab = "approval")}>Open review</button></section>{/if}
       </div>
-      <p class="workbench-footnote">The API and database enforce every permission. Grantor, release approver, signing runner and publication authority remain separate.</p>
+      <p class="workbench-footnote">The API and database enforce every permission. Grantor and approver use separate credentials; the founder may hold both roles only for the scoped first-party policy. The runner and publication authority remain separate.</p>
     {/if}
 
     {#if activeTab === "builders" && isGrantor}<OperatorPanel accountId={snapshot.account?.accountId ?? ""} />{/if}
@@ -294,8 +322,8 @@
 
     {#if activeTab === "approval" && isApprover}
       <section class="card stack" aria-label="Release approval">
-        <h2>Independent release review</h2>
-        <p>Review the exact candidate facts and digest before approving. You cannot approve a release you created, requested, or granted.</p>
+        <h2>Exact release review</h2>
+        <p>Review the exact candidate facts and digest before approving. You cannot approve a release you created or requested. A founder who issued the grant may approve only a Modula first-party candidate through the dedicated approval principal.</p>
         <form class="row-wrap" onsubmit={loadCandidate}>
           <div class="field field-compact"><label for="job-id">Release job ID</label><input id="job-id" bind:value={jobId} required /></div>
           <button type="submit" class="button-secondary" disabled={busy || !jobId.trim()}>Load candidate</button>
@@ -308,6 +336,14 @@
               <div class="field"><label for="evidence-reference">Review evidence reference</label><input id="evidence-reference" bind:value={evidenceReference} placeholder="review:ticket-or-record" required /></div>
               <label class="check-row"><input type="checkbox" bind:checked={reviewed} /> I independently reviewed these exact candidate facts and digest.</label>
               <button type="submit" class="button-primary" disabled={busy || !reviewed || evidenceReference.trim().length < 3}>Approve exact candidate</button>
+            </form>
+          {/if}
+          {#if candidate.state === "ready_for_signing" && candidate.approval_sha256}
+            <form class="stack" onsubmit={invalidateApproval}>
+              <p>To replace an older approval, invalidate it first. The builder must validate the same release again and return for a fresh exact review.</p>
+              <div class="field"><label for="approval-invalidation-reason">Public audit reason</label><textarea id="approval-invalidation-reason" bind:value={invalidationReason} minlength="8" maxlength="500" required></textarea></div>
+              <label class="check-row"><input type="checkbox" bind:checked={invalidationConfirmed} /> I understand the current approval will stop signing until the builder revalidates.</label>
+              <button type="submit" class="button-secondary" disabled={busy || !invalidationConfirmed || invalidationReason.trim().length < 8}>Invalidate approval</button>
             </form>
           {/if}
         {/if}
