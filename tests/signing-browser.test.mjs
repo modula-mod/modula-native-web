@@ -49,7 +49,16 @@ async function openSite(t, width, operator = true) {
       case "/v1/accounts/me":
         return ok({ accountId: "signed-in", primaryHandle: operator ? "modula.digital" : "member", status: "active" });
       case "/v1/developer/board":
-        return ok({ profile: null, programme: null, products: [], counts: { products: 0, builds: 0, releases: 0, pendingReviews: 0 } });
+        return ok({ profile: null, programme: null, products: [product], counts: { products: 1, builds: 0, releases: 0, pendingReviews: 0 } });
+      case "/v1/developer/publishers":
+        return ok([{ publisherId: "example", displayName: "Example", namespaces: [] }]);
+      case "/v1/developer/signing-grants": return ok([]);
+      case "/v1/developer/products/test.sample": return ok({ product, sources: [] });
+      case "/v1/publisher/modules/test.sample/github-releases":
+        return ok([
+          { releaseTag: "draft-v1", repository: "example/sample", draft: true, valid: false, invalidReason: "Draft releases cannot be ingested" },
+          { releaseTag: "test.sample-v1.0.0", repository: "example/sample", draft: false, valid: true, packageAssetName: "sample.tgz" },
+        ]);
       case "/v1/auth/step-up/totp":
         confirmed = request.postDataJSON().code === "123456";
         return ok({ stepUp: confirmed });
@@ -141,5 +150,31 @@ test("ordinary account receives no operator actions on direct navigation", async
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByText(/Only the configured founder/).waitFor();
   assert.equal(lookups(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test("import a game manifest locally and select only a non-draft GitHub release", async t => {
+  const { page, open, button, writes, errors } = await openSite(t, 390, false);
+  await open("My publishing");
+  await page.locator("#import-product").setInputFiles({
+    name: "modula.product.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({
+      schema: "modula.product.1.0", publisher: { id: "example" },
+      identity: { id: "org.example.game", kind: "game", displayName: "My Game", version: "2.0.1" },
+      source: { provider: "github", repository: "example/my-game" },
+    })),
+  });
+  await page.getByText(/Last import/).waitFor();
+  assert.equal(await page.inputValue("#new-product-kind"), "game");
+  assert.equal(await page.inputValue("#new-product-id"), "org.example.game");
+  assert.equal(await page.inputValue("#new-product-visibility"), "PRIVATE");
+  await button("Find GitHub releases").click();
+  await page.getByText("Draft releases cannot be ingested").waitFor();
+  assert.equal(await button("Use release").count(), 1);
+  await button("Use release").click();
+  assert.equal(await page.inputValue("#release-tag"), "test.sample-v1.0.0");
+  assert.equal(await page.inputValue("#release-repository"), "example/sample");
+  assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth));
+  assert.deepEqual(writes, []);
   assert.deepEqual(errors, []);
 });

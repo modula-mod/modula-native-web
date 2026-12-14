@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { kinds, readProductManifest, repositoryName, type SourceRelease } from "./package-intake";
   import { session } from "./session.svelte";
 
   type Product = { description: string; productId: string; publisherId: string; displayName: string; state: string; visibility: string; ownerAccountId: string | null };
@@ -23,6 +24,8 @@
   let productId = $state("");
   let listingName = $state("");
   let description = $state("");
+  let imported = $state<ReturnType<typeof readProductManifest> | null>(null);
+  let releases = $state<SourceRelease[] | null>(null);
   let newProductId = $state("");
   let newProductName = $state("");
   let newProductKind = $state("module");
@@ -78,6 +81,45 @@
       await loadBoard(); notice = "Enrolment submitted. Another operator must activate it.";
     });
   }
+  async function importDetails(file?: File) {
+    if (!file || busy) return;
+    await operation(async () => {
+      if (file.size > 512 * 1024) throw new Error("Select modula.product.json up to 512 KB.");
+      const hint = readProductManifest(await file.text());
+      if (!ownPublishers.some(owner => owner.publisherId === hint.publisher)) {
+        throw new Error("This publisher is not linked to your account. Ask an operator to check ownership.");
+      }
+      const existing = board?.products.find(product => product.productId === hint.id);
+      if (existing && existing.publisherId !== hint.publisher) throw new Error("Publisher mismatch. Check the product ID.");
+      imported = hint;
+      if (existing) {
+        productId = hint.id;
+        await loadProduct();
+        notice = "Existing product selected. Check the source below.";
+      } else {
+        newPublisherId = hint.publisher;
+        newProductId = hint.id;
+        newProductKind = hint.kind;
+        newProductName = hint.displayName;
+        newProductVisibility = "PRIVATE";
+        notice = "Review the proposed private draft. Nothing has been saved.";
+      }
+    });
+  }
+  async function loadReleases() {
+    if (!productId) return;
+    await operation(async () => {
+      releases = null;
+      releases = await session.authedJson<SourceRelease[]>("/v1/publisher/modules/" + encodeURIComponent(productId) + "/github-releases");
+    });
+  }
+  function selectRelease(item: SourceRelease) {
+    if (busy || !item.valid || item.draft || item.existingJobId) return;
+    releaseRepository = item.repository;
+    releaseTag = item.releaseTag;
+    job = null; jobId = ""; acknowledged = false;
+    notice = "Release details selected. Review the repository and tag, then create the job.";
+  }
   async function createProduct(event: SubmitEvent) {
     event.preventDefault();
     await operation(async () => {
@@ -88,7 +130,7 @@
   }
   async function loadProduct() {
     if (productId !== detail?.product.productId) {
-      jobs = []; jobId = ""; job = null; acknowledged = false;
+      releases = null; jobs = []; jobId = ""; job = null; acknowledged = false;
       repository = ""; releaseTag = ""; governanceReason = ""; recipientAccountId = "";
       governanceAction = "ACTIVATE";
     }
@@ -99,6 +141,9 @@
     description = detail.product.description ?? "";
     const source = detail.sources.find(item => item.state === "ACTIVE") ?? detail.sources[0];
     if (source) releaseRepository = source.repository;
+    if (imported?.id === productId && !detail.sources.some(s => s.repository.toLowerCase() === imported?.repository.toLowerCase())) {
+      repository = imported.repository;
+    }
   }
   async function selectProduct(value = productId) {
     if (busy) return;
@@ -124,7 +169,7 @@
     event.preventDefault();
     if (!productId) return;
     await operation(async () => {
-      const source = await session.authedFetch(`/v1/developer/products/${encodeURIComponent(productId)}/sources`, { method: "POST", body: JSON.stringify({ provider: "github", repository: repository.trim(), defaultBranch: defaultBranch.trim() }) }) as Source;
+      const source = await session.authedFetch(`/v1/developer/products/${encodeURIComponent(productId)}/sources`, { method: "POST", body: JSON.stringify({ provider: "github", repository: repositoryName(repository), defaultBranch: defaultBranch.trim() }) }) as Source;
       await loadProduct();
       showProof(source); notice = "Source connection created. Commit its control proof and ask another operator to verify it.";
     });
@@ -152,7 +197,7 @@
     event.preventDefault();
     if (!productId) return;
     await operation(async () => {
-      job = await session.authedFetch(`/v1/publisher/modules/${encodeURIComponent(productId)}/release-jobs`, { method: "POST", body: JSON.stringify({ sourceRepository: releaseRepository.trim(), releaseTag: releaseTag.trim() }) }) as Job;
+      job = await session.authedFetch(`/v1/publisher/modules/${encodeURIComponent(productId)}/release-jobs`, { method: "POST", body: JSON.stringify({ sourceRepository: repositoryName(releaseRepository), releaseTag: releaseTag.trim() }) }) as Job;
       jobId = job.jobId; acknowledged = false; notice = "Release job created. Validate the immutable GitHub release next.";
     });
   }
@@ -210,11 +255,22 @@
 <section class="card stack" aria-label="Products and sources">
   <h2>Products and source control</h2>
   <p>Create a draft under a publisher you own. A GitHub source needs a committed control proof and an independent verification before signing.</p>
+  <div class="field">
+    <label for="import-product">Fill from modula.product.json (optional)</label>
+    <input id="import-product" type="file" accept=".json,application/json" disabled={busy || !board}
+      onchange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        void importDetails(file);
+      }} />
+    <p>Read the manifest in this tab, or enter details below. Review the draft before saving. Repository verification and release approval happen separately.</p>
+    {#if imported}<p role="status">Last import · {imported.id} · {imported.version} · {imported.repository}</p>{/if}
+  </div>
   <form class="workbench-form-grid" onsubmit={createProduct}>
     <div class="field"><label for="new-publisher-id">Publisher</label><select id="new-publisher-id" bind:value={newPublisherId} required>{#each ownPublishers as publisher (publisher.publisherId)}<option value={publisher.publisherId}>{publisher.displayName} · {publisher.publisherId}</option>{/each}</select></div>
     <div class="field"><label for="new-product-id">Product ID</label><input id="new-product-id" bind:value={newProductId} placeholder="digital.modula.example" required /></div>
     <div class="field"><label for="new-product-name">Display name</label><input id="new-product-name" bind:value={newProductName} required /></div>
-    <div class="field"><label for="new-product-kind">Kind</label><select id="new-product-kind" bind:value={newProductKind}><option value="module">Module</option><option value="panel">Panel</option><option value="widget">Widget</option><option value="addon">Add-on</option><option value="plugin">Plugin</option><option value="function">Function</option><option value="tool">Tool</option><option value="connector">Connector</option><option value="theme">Theme</option><option value="extension">Extension</option></select></div>
+    <div class="field"><label for="new-product-kind">Kind</label><select id="new-product-kind" bind:value={newProductKind}>{#each Object.entries(kinds) as [kind, label]}<option value={kind}>{label}</option>{/each}</select></div>
     <div class="field"><label for="new-product-visibility">Visibility</label><select id="new-product-visibility" bind:value={newProductVisibility}><option value="PRIVATE">Private</option><option value="INTERNAL">Internal</option><option value="UNLISTED">Unlisted</option><option value="BETA">Beta</option><option value="PUBLIC">Public</option></select></div>
     <button type="submit" class="button-secondary" disabled={busy || !newPublisherId || !newProductId.trim() || !newProductName.trim()}>Create draft product</button>
   </form>
@@ -248,7 +304,31 @@
   <h2>Release jobs</h2>
   <p>Submit an immutable GitHub release, validate its bytes, obtain independent approval, then request the Vault runner and publication. A grant and all product checks are still required.</p>
   {#if productId}
-    <button type="button" class="button-secondary" onclick={loadJobs} disabled={busy}>Load jobs for {productId}</button>
+    <div class="row-wrap">
+      <button type="button" class="button-secondary" onclick={loadReleases} disabled={busy}>Find GitHub releases</button>
+      <button type="button" class="button-secondary" onclick={loadJobs} disabled={busy}>Load jobs for {productId}</button>
+    </div>
+    {#if releases}
+      <ul class="list" aria-label="GitHub releases">
+        {#each releases as item}
+          <li class="list-row">
+            <div class="min-width-zero">
+              <strong>{item.releaseTag}</strong> · {item.draft ? "Draft" : item.prerelease ? "Pre-release" : "Release"}
+              <div class="small muted">{item.repository} · {item.packageAssetName ?? "Package missing"}</div>
+              {#if item.invalidReason}<div class="small muted">{item.invalidReason}</div>{/if}
+            </div>
+            {#if item.existingJobId}
+              <button type="button" class="button-secondary" disabled={busy} onclick={() => { jobId = item.existingJobId!; void loadJob(); }}>Open job</button>
+            {:else if item.valid && !item.draft}
+              <button type="button" class="button-secondary" disabled={busy} onclick={() => selectRelease(item)}>Use release</button>
+            {/if}
+          </li>
+        {:else}
+          <li>No releases found. Check the connected repository and GitHub release assets.</li>
+        {/each}
+      </ul>
+      <p class="small muted">This list checks for package and provenance files. Validate a release job to verify their contents before review.</p>
+    {/if}
     {#if jobs.length}<ul class="list">{#each jobs as item (item.jobId)}<li class="list-row"><div><strong>{item.releaseTag}</strong><div class="small muted">{item.state} · {item.jobId}</div></div><button type="button" class="button-secondary" onclick={() => { jobId = item.jobId; void loadJob(); }} disabled={busy}>Open</button></li>{/each}</ul>{/if}
     <form class="workbench-form-grid" onsubmit={createJob}><div class="field"><label for="release-repository">Registered GitHub repository</label><input id="release-repository" bind:value={releaseRepository} required /></div><div class="field"><label for="release-tag">Immutable release tag</label><input id="release-tag" bind:value={releaseTag} required /></div><button type="submit" class="button-secondary" disabled={busy || !releaseRepository.trim() || !releaseTag.trim()}>Create release job</button></form>
   {/if}
