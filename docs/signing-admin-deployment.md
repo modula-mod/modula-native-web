@@ -26,6 +26,23 @@ developer release. A code is shown once and can be redeemed by 1–1,000
 accounts within 1–90 days. Expiration and revocation stop new redemptions.
 Existing install grants remain in effect. Codes cannot authorize signing.
 
+## Prepare a product from GitHub
+
+1. In **My publishing**, choose the product's `modula.product.json` in
+   **Products and source control**. The browser reads it locally and fills
+   the draft form for a publisher you own. Review the ID, kind, name and
+   private visibility before creating a draft. If the ID already exists,
+   check the selected product instead.
+2. Check the repository and branch, then connect the source. Commit the
+   displayed control proof to the selected branch. A separate operator
+   must verify it and decide the owner's activation request.
+3. Use **Find GitHub releases** for the selected product. A private draft
+   can stay in GitHub during testing. The console only offers to use a
+   non-draft release with a package and matching provenance filename.
+4. Choose **Use release**, confirm the tag and create a release job. The
+   server independently verifies package bytes and release metadata before
+   approval. An imported file alone has no authority to sign or publish.
+
 ## Verification
 
 Run the following from the repository root with Chrome available. Set
