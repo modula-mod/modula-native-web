@@ -1,97 +1,244 @@
 <script lang="ts">
   import { session } from "../../../lib/session.svelte";
-
-  type Overview = {
-    account: { accountId: string; handle: string; status: string; strongAuthenticationAvailable: boolean };
-    profile: { displayName: string; status: string } | null;
-    programme: { state: string; reason: string | null; startedAt: string | null } | null;
-    organisations: { organisationId: string; displayName: string; role: string; state: string }[];
-    publisherOwnership: { publisherId: string; ownerType: string; organisationId: string | null }[];
-    signingGrants: { grantId: string; publisherId: string; state: string; firstPartyAuthorized: boolean; validUntil: string }[];
-    products: { productId: string; publisherId: string; displayName: string; kind: string; state: string }[];
-    installedModules: { installationId: string; moduleId: string; version: string; kind: string; status: string }[];
-    modulePermissions: { moduleId: string; permission: string; state: string; required: boolean; policyMode: string }[];
-    entitlements: { productId: string; state: string; source: string; capabilities: string[] }[];
-    truncated: Record<string, boolean>;
-  };
+  import { home, link, signingSite } from "../../../lib/studio.svelte";
+  import type { Overview } from "../../../lib/access";
+  import ConfirmIdentity from "../../../lib/ConfirmIdentity.svelte";
+  import SigningWelcome from "../../../lib/SigningWelcome.svelte";
+  import Icon from "../../../lib/StudioIcon.svelte";
+  import AccountInventory from "../../../lib/AccountInventory.svelte";
 
   let snapshot = $derived(session.snapshot);
-  let isOperator = $derived(snapshot.account?.primaryHandle?.toLowerCase() === "modula.digital");
+  let operator = $derived(snapshot.account?.primaryHandle?.toLowerCase() === "modula.digital");
   let handle = $state("");
   let result = $state<Overview | null>(null);
+  let displayName = $state("");
   let reason = $state("");
-  let publisherId = $state("modula");
+  let publisher = $state("");
   let firstPartyAuthorized = $state(false);
   let probationary = $state(false);
   let busy = $state(false);
   let error = $state("");
   let notice = $state("");
+  let tab = $state("Profile");
+  let exact = $derived(handle.trim().replace(/^@/, "").toLowerCase());
+  let self = $derived(result?.account.accountId === snapshot.account?.accountId);
+  let canManage = $derived(!self && result?.account.status === "active" && exact === result.account.handle);
+  let ready = $derived(canManage && !busy && reason.trim().length >= 8);
+  let eligible = $derived(result?.profile?.status === "ACTIVE" && result?.programme?.state === "ACTIVE");
+  let publishers = $derived([...new Set(result?.publisherOwnership.map(item => item.publisherId))]);
+  const tabs = ["Profile", "Membership", "Publisher access", "Signing grants", "Inventory"];
 
-  async function lookup(event?: SubmitEvent) {
-    event?.preventDefault();
-    if (busy) return;
-    busy = true; error = ""; notice = "";
-    try {
-      result = await session.authedFetch("/v1/admin/developer/accounts/lookup", {
-        method: "POST", body: JSON.stringify({ handle: handle.trim() }),
-      }) as Overview;
-    } catch (caught) { result = null; error = caught instanceof Error ? caught.message : "Lookup failed."; }
-    finally { busy = false; }
+  function clearAction() {
+    reason = "";
+    publisher = "";
+    firstPartyAuthorized = false;
+    probationary = false;
+    error = "";
+    notice = "";
   }
-
-  async function changeMembership(state: "ACTIVE" | "SUSPENDED" | "TERMINATED") {
-    if (!result || busy || reason.trim().length < 8) return;
-    busy = true; error = ""; notice = "";
-    try {
-      await session.authedFetch(`/v1/admin/developer/programme/${encodeURIComponent(result.account.accountId)}`, {
-        method: "PATCH", body: JSON.stringify({ state, reason: reason.trim() }),
-      });
-      reason = ""; notice = `Membership moved to ${state}.`;
-      result = await session.authedFetch("/v1/admin/developer/accounts/lookup", {
-        method: "POST", body: JSON.stringify({ handle: result.account.handle }),
-      }) as Overview;
-    } catch (caught) { error = caught instanceof Error ? caught.message : "Membership change failed."; }
-    finally { busy = false; }
+  function reset() {
+    result = null;
+    displayName = "";
+    tab = "Profile";
+    clearAction();
   }
-
-  async function issueGrant(event: SubmitEvent) {
+  async function fetchAccount(expected?: string) {
+    const data = await session.authedFetch("/v1/admin/developer/accounts/lookup", {
+      method: "POST", body: JSON.stringify({ handle: exact }),
+    }) as Overview;
+    if (expected && data.account.accountId !== expected) throw new Error("The handle changed. Find the account again.");
+    result = data;
+    displayName = data.profile?.displayName ?? data.account.handle;
+  }
+  async function lookup(event: SubmitEvent) {
     event.preventDefault();
-    if (!result || busy || reason.trim().length < 8) return;
+    if (busy) return;
+    reset();
+    busy = true;
+    try { await fetchAccount(); }
+    catch (e) { error = e instanceof Error ? e.message : "Account lookup failed."; }
+    finally { busy = false; }
+  }
+  async function change(path: string, body: Record<string, unknown>, summary: string, method = "POST") {
+    if (!result || !ready) return;
+    const target = result.account;
+    if (!window.confirm(summary + " for @" + target.handle + "?\n\nReason: " + reason.trim())) return;
     busy = true; error = ""; notice = "";
     try {
-      await session.authedFetch("/v1/admin/signing/grants", {
-        method: "POST", body: JSON.stringify({ publisherId: publisherId.trim(), accountId: result.account.accountId,
-          firstPartyAuthorized, probationary, reason: reason.trim() }),
-      });
-      reason = ""; notice = "A bounded grant episode was recorded.";
-      result = await session.authedFetch("/v1/admin/developer/accounts/lookup", {
-        method: "POST", body: JSON.stringify({ handle: result.account.handle }),
-      }) as Overview;
-    } catch (caught) { error = caught instanceof Error ? caught.message : "Grant issuance failed."; }
-    finally { busy = false; }
+      await session.authedFetch(path, { method, body: JSON.stringify({ ...body, reason: reason.trim() }) });
+      clearAction();
+      notice = "Saved for @" + target.handle + ".";
+      result = null;
+      await fetchAccount(target.accountId);
+    } catch (e) {
+      error = notice ? "The change succeeded. Look up the account again to refresh its details." :
+        e instanceof Error ? e.message : "Could not save this change.";
+    } finally { busy = false; }
+  }
+  async function assign(event: SubmitEvent) {
+    event.preventDefault();
+    if (!result || result.profile || !displayName.trim()) return;
+    await change("/v1/admin/developer/accounts/" + encodeURIComponent(result.account.accountId) + "/profile",
+      { handle: result.account.handle, displayName: displayName.trim() }, "Create developer profile “" + displayName.trim() + "”");
+  }
+  function membership(state: string) {
+    if (!result?.programme) return;
+    return change("/v1/admin/developer/programme/" + encodeURIComponent(result.account.accountId),
+      { state }, "Change programme membership to " + state, "PATCH");
+  }
+  function addOwner(event: SubmitEvent) {
+    event.preventDefault();
+    if (!result || !publisher.trim()) return;
+    return change("/v1/admin/developer/publishers/" + encodeURIComponent(publisher.trim()) + "/owners",
+      { accountId: result.account.accountId }, "Add owner access to " + publisher.trim());
+  }
+  function grant(event: SubmitEvent) {
+    event.preventDefault();
+    if (!result || !eligible || !publishers.includes(publisher)) return;
+    const scope = firstPartyAuthorized ? "first-party" : probationary ? "probationary" : "publisher";
+    return change("/v1/admin/signing/grants", { accountId: result.account.accountId, firstPartyAuthorized, probationary, publisherId: publisher },
+      "Issue a " + (probationary ? "30" : "365") + "-day " + scope + " grant covering " + publisher);
+  }
+  function transition(id: string, action: string, publisherId: string) {
+    return change("/v1/admin/signing/grants/" + encodeURIComponent(id) + "/" + action, {},
+      "Confirm " + action + " on the " + publisherId + " grant");
   }
 </script>
 
-<svelte:head><title>Account access — Modula</title></svelte:head>
-<div class="workbench stack">
-  <header class="workbench-heading"><span class="workbench-eyebrow">MODULA · OPERATOR ACCESS</span><h1>Find an account</h1><p class="subtitle">Inspect one exact handle, then use a specific governed action. This view hides email addresses, credentials and module configuration.</p><div class="row-wrap"><a class="button-secondary" href="/signing">Signing workbench</a><a class="button-secondary" href="/signing/guide">Step-by-step guide</a></div></header>
-  {#if snapshot.status === "restoring"}<p>Restoring your session…</p>
-  {:else if snapshot.status !== "signed-in"}<section class="card stack"><h2>Sign in required</h2><a class="button-primary" href="/sign-in">Sign in</a></section>
-  {:else if !isOperator}<section class="card stack"><h2>Operator access required</h2><p>Account inventory is available only to configured operators with a recent strong-authentication confirmation.</p></section>
-  {:else}
-    <section class="card stack"><h2>Exact handle lookup</h2><p>First confirm your authenticator code in <a href="/signing?tab=security">Security</a>. Then enter a full handle, such as <code>muse</code>.</p><form class="row-wrap" onsubmit={lookup}><div class="field field-compact"><label for="account-handle">Account handle</label><input id="account-handle" bind:value={handle} autocomplete="off" required /></div><button class="button-primary" type="submit" disabled={busy || handle.trim().length < 2}>Find account</button></form></section>
+<svelte:head><title>Accounts · Modula Signing</title></svelte:head>
+{#snippet auditReason()}
+  <div class="field">
+    <label for="access-reason">Audit reason</label>
+    <textarea id="access-reason" bind:value={reason} placeholder="Explain this change in at least 8 characters. Leave out private information." minlength="8" maxlength="500" required disabled={busy}></textarea>
+  </div>
+{/snippet}
+
+{#if snapshot.status === "restoring"}<p>Restoring your session…</p>
+{:else if snapshot.status !== "signed-in"}
+  {#if signingSite}<SigningWelcome embedded />{:else}<a href="/sign-in">Sign in</a>{/if}
+{:else if !operator}
+  <section class="card stack"><h1>Account access</h1><p>Only the configured founder can manage other accounts here.</p><a href={link("publishing")}>Manage my own developer profile</a></section>
+{:else}
+  <div class="workbench stack">
+    <header class="workbench-heading">
+      <h1>Accounts</h1>
+      <p class="subtitle">Confirm your identity, then find a developer by their exact handle.</p>
+      {#if !signingSite}<a href={home}>Signing overview</a>{/if}
+    </header>
+    <ConfirmIdentity onconfirmed={() => (error = "")} />
+    <form class="card row-wrap" onsubmit={lookup}>
+      <div class="field field-compact">
+        <label for="account-handle">Account handle</label>
+        <input id="account-handle" bind:value={handle} oninput={reset} autocomplete="off" disabled={busy} placeholder="@handle" required maxlength="65" />
+      </div>
+      <button class="button-primary button-inline" disabled={busy || exact.length < 2}><Icon name="search"/>Find account</button>
+    </form>
     {#if error}<p class="banner banner-error" role="alert">{error}</p>{/if}
     {#if notice}<p class="banner banner-success" role="status">{notice}</p>{/if}
     {#if result}
-      <section class="card stack"><div class="row-between"><h2>@{result.account.handle}</h2><span class="pill">{result.account.status}</span></div><p class="small muted">Account ID: <code>{result.account.accountId}</code> · Strong method: {result.account.strongAuthenticationAvailable ? "available" : "none active"}</p><p>Developer profile: {result.profile ? `${result.profile.displayName} · ${result.profile.status}` : "not created"}. Builder Programme: {result.programme?.state ?? "not enrolled"}.</p></section>
-      <div class="workbench-grid">
-        <section class="card stack"><h2>Builder membership</h2><p>Only another operator may decide this account's enrolment. The account must submit its own enrolment first.</p><div class="field"><label for="access-reason">Public audit reason for actions</label><textarea id="access-reason" bind:value={reason} minlength="8" maxlength="1000"></textarea></div><div class="row-wrap"><button class="button-secondary" onclick={() => changeMembership("ACTIVE")} disabled={busy || reason.trim().length < 8 || result.account.accountId === snapshot.account?.accountId || !result.programme}>Activate</button><button class="button-secondary" onclick={() => changeMembership("SUSPENDED")} disabled={busy || reason.trim().length < 8 || result.account.accountId === snapshot.account?.accountId || result.programme?.state !== "ACTIVE"}>Suspend</button><button class="button-secondary" onclick={() => changeMembership("TERMINATED")} disabled={busy || reason.trim().length < 8 || result.account.accountId === snapshot.account?.accountId || !result.programme}>Terminate</button></div></section>
-        <section class="card stack"><h2>Publisher signing grant</h2><p>A grant covers one publisher for a bounded period. Product, source, namespace and approval checks still apply. A third party's first grant is probationary for 30 days.</p><form class="stack" onsubmit={issueGrant}><div class="field"><label for="account-publisher">Publisher ID</label><input id="account-publisher" bind:value={publisherId} required /></div><label class="check-row"><input type="checkbox" bind:checked={firstPartyAuthorized} /> Explicit first-party authority</label><label class="check-row"><input type="checkbox" bind:checked={probationary} /> First 30-day probationary grant</label><button class="button-primary" type="submit" disabled={busy || reason.trim().length < 8 || result.account.accountId === snapshot.account?.accountId}>Issue grant</button></form><a href="/signing?tab=grants">Open grant history and suspension controls</a></section>
-        <section class="card stack"><h2>Products held</h2>{#if result.products.length}<ul class="list">{#each result.products as item}<li class="list-row"><div><strong>{item.displayName}</strong><div class="small muted">{item.productId} · {item.publisherId} · {item.kind}</div></div><span class="pill">{item.state}</span></li>{/each}</ul>{:else}<p>None recorded.</p>{/if}{#if result.truncated.products}<p class="small muted">Showing first 200. Narrower inventory requires a dedicated paginated view.</p>{/if}</section>
-        <section class="card stack"><h2>Installed modules</h2>{#if result.installedModules.length}<ul class="list">{#each result.installedModules as item}<li class="list-row"><div><strong>{item.moduleId}</strong><div class="small muted">{item.kind} · {item.version}</div></div><span class="pill">{item.status}</span></li>{/each}</ul>{:else}<p>None recorded.</p>{/if}</section>
-        <section class="card stack"><h2>Module permissions</h2>{#if result.modulePermissions.length}<ul class="list">{#each result.modulePermissions as item}<li class="list-row"><div><strong>{item.moduleId}</strong><div class="small muted">{item.permission} · {item.policyMode}</div></div><span class="pill">{item.state}</span></li>{/each}</ul>{:else}<p>None recorded.</p>{/if}<p class="small muted">These are per-installation decisions. This page does not override them.</p></section>
-        <section class="card stack"><h2>Other access</h2><h3>Publisher ownership</h3>{#each result.publisherOwnership as item}<p>{item.publisherId} · {item.ownerType}</p>{:else}<p>None.</p>{/each}<h3>Organisations</h3>{#each result.organisations as item}<p>{item.displayName} · {item.role} · {item.state}</p>{:else}<p>None.</p>{/each}<h3>Entitlements</h3>{#each result.entitlements as item}<p>{item.productId} · {item.state} · {item.capabilities.join(", ")}</p>{:else}<p>None.</p>{/each}</section>
-      </div>
+      <section class="card stack" aria-label="Account summary">
+        <div class="row-between">
+          <h2>@{result.account.handle}</h2><span class="pill">{result.account.status}</span>
+        </div>
+        <div class="small muted"><code>{result.account.accountId}</code> · Strong sign-in {result.account.strongAuthenticationAvailable ? "available" : "not set up"}</div>
+        <div class="row-wrap">
+          <span class="pill">Profile · {result.profile?.status ?? "Missing"}</span>
+          <span class="pill">Programme · {result.programme?.state ?? "Not enrolled"}</span>
+          <span class="pill">{result.products.length} products</span>
+          <span class="pill">{result.installedModules.length} installs</span>
+        </div>
+        {#if self}<p>Manage your own profile in <a href={link("publishing")}>My publishing</a>. Another operator must review your membership and grants.</p>
+        {:else if !canManage}<p>Changes are unavailable for this account.</p>{/if}
+      </section>
+      <nav class="tabs" aria-label="Account details">
+        {#each tabs as item}
+          <button type="button" disabled={busy} aria-pressed={tab === item} onclick={() => { if (item !== tab) { tab = item; clearAction(); } }}>{item}</button>
+        {/each}
+      </nav>
+      {#if tab === "Profile"}
+        <section class="card stack">
+          <h2>Developer profile</h2>
+          {#if result.profile}
+            <p><strong>{result.profile.displayName}</strong> · {result.profile.status}</p>
+            <p>The developer can edit their own display name, biography and website in My publishing.</p>
+          {:else if canManage}
+            <p>Create a developer profile for <strong>@{result.account.handle}</strong>. They still need to enrol in the Builder Programme themselves. Signing access requires a separate grant.</p>
+            <form class="stack" onsubmit={assign}>
+              <div class="field"><label for="display-name">Developer display name</label><input id="display-name" bind:value={displayName} required maxlength="120" disabled={busy}/></div>
+              {@render auditReason()}
+              <button class="button-primary button-inline" disabled={!ready || !displayName.trim()}>Create developer profile</button>
+            </form>
+          {:else}<p>This account has no developer profile yet.</p>{/if}
+        </section>
+      {:else if tab === "Membership"}
+        <section class="card stack">
+          <h2>Builder Programme</h2>
+          {#if result.programme}
+            <p>{result.programme.state} · {result.programme.reason ?? "No reason recorded"}</p>
+            {#if canManage}
+              {@render auditReason()}
+              <div class="row-wrap">
+                {#if result.programme.state !== "ACTIVE"}<button class="button-primary button-inline" disabled={!ready} onclick={() => membership("ACTIVE")}>Activate</button>{/if}
+                {#if result.programme.state === "ACTIVE"}<button class="button-secondary" disabled={!ready} onclick={() => membership("SUSPENDED")}>Suspend</button>{/if}
+                {#if result.programme.state !== "TERMINATED"}<button class="button-secondary danger" disabled={!ready} onclick={() => membership("TERMINATED")}>Terminate</button>{/if}
+              </div>
+            {/if}
+          {:else}<p>Ask @{result.account.handle} to open My publishing and select Enrol. Return here to review their request.</p>{/if}
+        </section>
+      {:else if tab === "Publisher access"}
+        <section class="card stack">
+          <h2>Publisher ownership</h2>
+          {#each result.publisherOwnership as item}<p>{item.publisherId} · {item.ownerType} {item.organisationId ?? ""}</p>{:else}<p>No publisher links.</p>{/each}
+          {#if canManage}
+            <form class="stack" onsubmit={addOwner}>
+              <div class="field"><label for="publisher">Add as owner of publisher ID</label><input id="publisher" bind:value={publisher} disabled={busy} required maxlength="120"/></div>
+              {@render auditReason()}
+              <button class="button-secondary" disabled={!ready || !publisher.trim()}>Add publisher owner</button>
+            </form>
+          {/if}
+        </section>
+      {:else if tab === "Signing grants"}
+        <section class="card stack">
+          <div class="row-between"><h2>Signing grants</h2><a href={link("grants")}>Publisher history</a></div>
+          {#if canManage}{@render auditReason()}{/if}
+          <ul class="list">
+            {#each result.signingGrants as item (item.grantId)}
+              <li class="list-row">
+                <div>
+                  <strong>{item.publisherId} · {item.state}</strong>
+                  <div class="small muted">{item.firstPartyAuthorized ? "First-party" : item.kind} · Until {new Date(item.validUntil).toLocaleString()}</div>
+                  <code>{item.grantId}</code>
+                </div>
+                {#if canManage && ["ACTIVE","SUSPENDED"].includes(item.state)}
+                  <div class="row-wrap">
+                    {#if item.state === "ACTIVE"}<button class="button-secondary" disabled={!ready} onclick={() => transition(item.grantId, "suspend", item.publisherId)}>Suspend</button>
+                    {:else}<button class="button-secondary" disabled={!ready} onclick={() => transition(item.grantId, "resume", item.publisherId)}>Resume</button>{/if}
+                    <button class="button-secondary danger" disabled={!ready} onclick={() => transition(item.grantId, "revoke", item.publisherId)}>Revoke</button>
+                  </div>
+                {/if}
+              </li>
+            {:else}<li>No grants for this account.</li>{/each}
+          </ul>
+          {#if canManage && eligible && publishers.length}
+            <form class="stack" onsubmit={grant}>
+              <h3>Issue a grant</h3>
+              <p>A grant covers eligible products under one publisher. Start third-party builders on 30-day probation.</p>
+              <div class="field">
+                <label for="grant-publisher">Publisher</label>
+                <select id="grant-publisher" bind:value={publisher} disabled={busy} onchange={() => { firstPartyAuthorized = false; probationary = false; }} required>
+                  <option value="">Select a publisher</option>
+                  {#each publishers as id}<option value={id}>{id}</option>{/each}
+                </select>
+              </div>
+              <label class="check-row"><input type="checkbox" disabled={busy || probationary} bind:checked={firstPartyAuthorized} />First-party authority</label>
+              <label class="check-row"><input type="checkbox" disabled={busy || firstPartyAuthorized} bind:checked={probationary} />30-day probation</label>
+              <button class="button-primary button-inline" disabled={!ready || !publisher}>Issue {probationary ? "30" : "365"}-day grant</button>
+            </form>
+          {:else if canManage}<p>To issue a grant, check the active profile, membership and publisher ownership first.</p>{/if}
+        </section>
+      {:else}
+        <AccountInventory account={result} />
+      {/if}
     {/if}
-  {/if}
-</div>
+  </div>
+{/if}

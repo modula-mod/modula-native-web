@@ -13,6 +13,7 @@
   let error = $state("");
   let notice = $state("");
   let auditReason = $state("");
+  let directoryFilter = $state("");
   let membershipFilter = $state("PENDING");
   let memberships = $state<Page<Membership> | null>(null);
   let publishers = $state<Page<Publisher> | null>(null);
@@ -54,6 +55,7 @@
   onMount(() => { void refresh(); });
   async function changeMembership(entry: Membership, state: "ACTIVE" | "SUSPENDED" | "TERMINATED") {
     if (!entry.accountId || entry.accountId === accountId || !reasonReady()) return;
+    if (state === "TERMINATED" && !window.confirm("Terminate programme membership for " + entry.accountId + "?")) return;
     await operation(async () => {
       await session.authedFetch(`/v1/admin/developer/programme/${encodeURIComponent(entry.accountId!)}`, {
         method: "PATCH", body: JSON.stringify({ state, reason: auditReason.trim() }),
@@ -113,7 +115,7 @@
 </script>
 
 <section class="workbench-intro">
-  <h2>Builder governance</h2>
+
   <p>Review programme membership, publisher ownership, namespaces, product transitions and GitHub source control. Every write is checked by the API and recorded with a reason.</p>
   <button type="button" class="button-secondary" onclick={refresh} disabled={busy}>Refresh work queue</button>
 </section>
@@ -123,7 +125,7 @@
 <div class="workbench-grid">
   <section class="card stack" aria-label="Builder memberships">
     <div class="row-between"><h2>Programme memberships</h2><span class="pill">{memberships?.items.length ?? 0} shown</span></div>
-    <p>Builders create their own profile and submit enrolment. An operator can then decide another account’s membership.</p>
+    <p>Review self-submitted applications. Enter your audit reason before making a decision.</p>
     <div class="row-wrap">
       <div class="field field-compact"><label for="membership-filter">State</label><select id="membership-filter" bind:value={membershipFilter}><option value="PENDING">Pending</option><option value="ACTIVE">Active</option><option value="SUSPENDED">Suspended</option><option value="PAST_DUE">Past due</option><option value="TERMINATED">Terminated</option><option value="">All</option></select></div>
       <button type="button" class="button-secondary" onclick={() => operation(() => loadMemberships())} disabled={busy}>Load</button>
@@ -182,6 +184,21 @@
 
 <section class="card stack" aria-label="Publisher and product directory">
   <h2>Publisher and product directory</h2>
-  <div class="workbench-grid compact-grid"><div><h3>Publishers</h3>{#if publishers}<ul class="list">{#each publishers.items as publisher (publisher.publisherId)}<li class="list-row"><div><strong>{publisher.displayName}</strong><div class="small muted">{publisher.publisherId} · {publisher.trustLevel} · {publisher.status}</div><div class="small muted">{publisher.namespaces.map(item => `${item.namespace} ${item.verified ? "verified" : "pending"}`).join(" · ") || "No namespace"}</div></div></li>{/each}</ul>{/if}</div><div><h3>Products</h3>{#if products}<ul class="list">{#each products.items as product (product.productId)}<li class="list-row"><div><strong>{product.displayName}</strong><div class="small muted">{product.productId} · {product.state} · {product.publisherId}</div></div></li>{/each}</ul>{/if}</div></div>
-  <p class="small muted">The directory shows the newest 50 rows. Profile details belong to the account that owns them; this console does not create profiles for someone else.</p>
+  <div class="field"><label for="directory-filter">Filter by name or ID</label><input id="directory-filter" type="search" bind:value={directoryFilter}/></div>
+  <div class="workbench-grid compact-grid"><div><h3>Publishers</h3>{#if publishers}<ul class="list">{#each publishers.items.filter(item => [item.displayName,item.publisherId].join(" ").toLowerCase().includes(directoryFilter.trim().toLowerCase())) as publisher (publisher.publisherId)}<li class="list-row"><div><strong>{publisher.displayName}</strong><div class="small muted">{publisher.publisherId} · {publisher.trustLevel} · {publisher.status}</div><div class="small muted">{publisher.namespaces.map(item => `${item.namespace} ${item.verified ? "verified" : "pending"}`).join(" · ") || "No namespace"}</div></div></li>{/each}</ul>{/if}</div><div><h3>Products</h3>{#if products}<ul class="list">{#each products.items.filter(item => [item.displayName,item.publisherId,item.productId].join(" ").toLowerCase().includes(directoryFilter.trim().toLowerCase())) as product (product.productId)}<li class="list-row"><div><strong>{product.displayName}</strong><div class="small muted">{product.productId} · {product.state} · {product.publisherId}</div></div></li>{/each}</ul>{/if}</div></div>
+  <div class="row-wrap">
+    {#if publishers?.nextCursor}
+      <button class="button-secondary" disabled={busy} onclick={() => operation(async () => {
+        const batch = await session.authedJson<Page<Publisher>>(query("/v1/admin/developer/publishers", { limit: "50", cursor: publishers!.nextCursor! }));
+        publishers = { ...batch, items: [...publishers!.items, ...batch.items] };
+      })}>More publishers</button>
+    {/if}
+    {#if products?.nextCursor}
+      <button class="button-secondary" disabled={busy} onclick={() => operation(async () => {
+        const batch = await session.authedJson<Page<Product>>(query("/v1/admin/developer/products", { limit: "50", cursor: products!.nextCursor! }));
+        products = { ...batch, items: [...products!.items, ...batch.items] };
+      })}>More products</button>
+    {/if}
+  </div>
+  <p class="small muted">Filters apply to the publishers and products loaded here.</p>
 </section>

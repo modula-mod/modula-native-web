@@ -1,20 +1,53 @@
 # Signing administration host
 
-`sign.modula.digital` serves the static web shell's `/signing` route. The
-GreenField API owns every authorization decision. The page holds access tokens
-and TOTP setup material only in tab memory.
+The signing build serves `https://sign.modula.digital/` directly. Use
+`/accounts` to manage a handle and `/guide` for the step-by-step instructions.
+Old `/signing` bookmarks redirect and preserve the selected tab. The default
+build keeps the platform homepage on the main web app.
 
-The signing workbench has five operator-facing areas: My publishing (the
-signed-in account's profile, enrolment, products, source proofs and release
-jobs), Builder governance (other accounts' membership decisions, publisher
-owners, namespaces, product requests and source verification), Signing grants,
-Independent release review, and Security. The first and last are available to
-any signed-in account; governance and grants are presented to configured
-grantors, while release review is presented to a configured approver.
-The API remains the authority for every action. An operator cannot create a
-developer profile or enrol on behalf of another account; an account cannot
-activate its own membership, approve its own product request, grant itself
-signing authority, or approve its own release.
+## Create a developer profile
+
+1. Sign in with the configured founder account and open **Accounts**.
+2. Enter a fresh authenticator code and press **Confirm identity**.
+3. Enter the full handle, press **Find account** and check the returned account ID.
+4. Open **Profile**, choose a display name and enter an audit reason of 8–500
+   characters. Confirm **Create developer profile** for the selected handle.
+5. The developer can edit this profile under **My publishing**. They must
+   submit their own programme enrolment. An operator can then review it under
+   **Membership**. Publisher ownership and signing grants are separate actions.
+
+The API requires recent strong authentication and checks the configured
+founder ID, active handle and target. The creation action cannot replace an
+existing profile. The founder can view installed modules and permissions in
+**Inventory**. The account holder controls per-installation decisions.
+
+**Install codes** lets developers invite testers for a product or a specific
+developer release. A code is shown once and can be redeemed by 1–1,000
+accounts within 1–90 days. Expiration and revocation stop new redemptions.
+Existing install grants remain in effect. Codes cannot authorize signing.
+
+## Verification
+
+Run the following from the repository root with Chrome available. Set
+`CHROME_BIN` if it is outside `/usr/bin/google-chrome`. Run the Svelte checks
+and builds sequentially because they share generated files.
+
+```bash
+npm ci
+npm run typecheck
+npm test
+npm run check:web
+npm run build
+VITE_SIGNING_SITE=true npm run build
+npm run test:signing
+```
+
+The Chrome tests load the static bundle and intercept the API inside the
+browser. Backend authorization is covered separately by the GreenField
+signing lifecycle integration tests. Production requires the account lookup
+and `POST /v1/admin/developer/accounts/:accountId/profile` routes.
+
+## Deployment
 
 Before deployment, require an exact reviewed web commit, the reviewed backend
 issuance migration and routes, green CI, a valid certificate for the sign host,
@@ -22,7 +55,7 @@ and `https://sign.modula.digital` in the API's allowed origins. The API must
 have the two separately bound grantor URLs. A founder approver principal may
 be bound to the verified, strongly authenticated `modula.digital` account
 after backend migration 187. Its exception permits Andrei to grant another
-account and approve that account's exact first-party Modula release; self-grant
+account and approve that account's exact first-party Modula release. Self-grant
 and creator/requester self-approval still fail. An independent human approver
 remains a separately bound option. Keep every database and Vault credential
 out of this static site.
@@ -40,8 +73,8 @@ It replaces the existing maintenance vhost in place, restores it on failure,
 and refuses duplicate sign host configurations.
 The HTTP vhost only redirects to HTTPS, apart from the ACME challenge path.
 
-Browser acceptance: open `https://sign.modula.digital`, confirm the HTTPS
-redirect and CSP, sign in with an operator account, enroll TOTP on that
+For browser acceptance, open `https://sign.modula.digital`, verify that HTTPS serves the homepage
+with status 200 and a content security policy, sign in with an operator account, enroll TOTP on that
 operator's own device, step up, then load the account lookup, Builder governance
 queue and grant history. Test profile creation and enrolment with the builder's own
 session, and activation with another operator. Create a draft product, connect
@@ -49,5 +82,4 @@ and verify its GitHub source, request and decide activation, then issue a
 bounded grant to an eligible non-self grantee. The human release approver must
 review the exact candidate facts and digest, step up, and record their own
 decision. Verify the release job, Vault runner receipt, independent
-verification, publication and Product Hub installation separately. The static
-workbench itself is not evidence that these production prerequisites exist.
+verification, publication and Product Hub installation separately. Record evidence for each production step separately.

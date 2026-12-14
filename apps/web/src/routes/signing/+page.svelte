@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { browser } from "$app/environment";
+  import { page } from "$app/state";
+  import { signingSite, links, link } from "../../lib/studio.svelte";
+  import SigningWelcome from "../../lib/SigningWelcome.svelte";
+  import SigningOverview from "../../lib/SigningOverview.svelte";
+  import InstallCodes from "../../lib/InstallCodes.svelte";
+  import ConfirmIdentity from "../../lib/ConfirmIdentity.svelte";
   import { session } from "../../lib/session.svelte";
   import OperatorPanel from "../../lib/OperatorPanel.svelte";
   import PublisherPanel from "../../lib/PublisherPanel.svelte";
@@ -10,7 +16,8 @@
     account_id: string;
     state: string;
     first_party_authorized: boolean;
-    probationary: boolean;
+    grant_kind: string;
+    closed_at: string | null;
     valid_until: string;
     created_at: string;
   };
@@ -43,7 +50,10 @@
   let handle = $derived(snapshot.account?.primaryHandle?.toLowerCase() ?? "");
   let isGrantor = $derived(handle === "modula.digital" || handle === "muse");
   let isApprover = $derived(handle === "nicola" || handle === "modula.digital");
-  let activeTab = $state<"overview" | "builders" | "publishing" | "grants" | "approval" | "security">("overview");
+  let active = $derived(links(handle).find(item => item.id !== "accounts" &&
+    browser && item.id === page.url.searchParams.get("tab")) ?? links(handle)[0]!);
+  let activeTab = $derived(active.id);
+  let filter = $state("");
   let busy = $state(false);
   let error = $state("");
   let notice = $state("");
@@ -64,11 +74,15 @@
   let candidate = $state<Candidate | null>(null);
   let reviewed = $state(false);
 
-  onMount(() => {
-    const tab = new URLSearchParams(window.location.search).get("tab");
-    if (tab && ["overview", "builders", "publishing", "grants", "approval", "security"].includes(tab)) {
-      activeTab = tab as typeof activeTab;
+  $effect(() => {
+    const current = activeTab;
+    if (current !== "security") {
+      enrollment = null;
+      enrollmentCode = "";
+      recoveryCodes = [];
+      totpCode = "";
     }
+    error = ""; notice = "";
   });
 
   $effect(() => {
@@ -116,7 +130,7 @@
       }) as EnrollmentVerified;
       enrollment = null;
       recoveryCodes = Array.isArray(result.recoveryCodes) ? result.recoveryCodes : result.recoveryCodes.codes;
-      notice = "Authenticator enabled. Save the recovery codes securely; they are shown once.";
+      notice = "Authenticator enabled. Save the recovery codes now. They are shown once.";
     });
   }
 
@@ -156,6 +170,7 @@
   }
 
   async function transitionGrant(grant: Grant, action: "suspend" | "resume" | "revoke") {
+    if (action === "revoke" && !window.confirm("Permanently revoke grant " + grant.grant_id + " for " + grant.account_id + "?")) return;
     const why = reason.trim();
     if (why.length < 8) { error = "Enter a public reason of at least eight characters."; return; }
     await operation(async () => {
@@ -179,7 +194,7 @@
 
   async function approve(event: SubmitEvent) {
     event.preventDefault();
-    if (!candidate?.approval_candidate_sha256 || !reviewed || candidate.state !== "awaiting_approval") return;
+    if (candidate?.job_id !== jobId.trim() || !candidate?.approval_candidate_sha256 || !reviewed || candidate.state !== "awaiting_approval") return;
     await operation(async () => {
       await session.authedFetch(`/v1/admin/signing/approval-candidates/${encodeURIComponent(candidate!.job_id)}/approve`, {
         method: "POST",
@@ -193,7 +208,7 @@
 
   async function invalidateApproval(event: SubmitEvent) {
     event.preventDefault();
-    if (!candidate?.approval_sha256 || candidate.state !== "ready_for_signing" || !invalidationConfirmed || invalidationReason.trim().length < 8) return;
+    if (candidate?.job_id !== jobId.trim() || !candidate?.approval_sha256 || candidate.state !== "ready_for_signing" || !invalidationConfirmed || invalidationReason.trim().length < 8) return;
     await operation(async () => {
       await session.authedFetch(`/v1/admin/signing/approval-candidates/${encodeURIComponent(candidate!.job_id)}/invalidate`, {
         method: "POST", body: JSON.stringify({ reason: invalidationReason.trim() }),
@@ -207,55 +222,32 @@
   }
 </script>
 
-<svelte:head>
-  <title>Signing workbench — Modula</title>
-</svelte:head>
+<svelte:head><title>{snapshot.status === "signed-in" ? active.label + " · " : ""}Modula Signing</title></svelte:head>
 
-<div class="workbench stack">
-  <header class="workbench-heading">
-    <span class="workbench-eyebrow">MODULA · PUBLISHER OPERATIONS</span>
-    <h1>Signing workbench</h1>
-    <p class="subtitle">One place to prepare builders and products, govern signing authority, and follow a release to publication.</p>
-    <div class="row-wrap"><a class="button-secondary" href="/signing/guide">Start with the step-by-step guide</a>{#if handle === "modula.digital"}<a class="button-secondary" href="/signing/accounts">Find an account</a>{/if}</div>
-  </header>
-
-  {#if snapshot.status === "restoring"}
-    <p>Restoring your session…</p>
-  {:else if snapshot.status !== "signed-in"}
-    <section class="card workbench-signin">
-      <h2>Sign in required</h2>
-      <p>Use your own GreenField account and strong authentication.</p>
-      <a class="button-secondary button-block" href="/sign-in">Sign in</a>
-    </section>
-  {:else}
+{#if snapshot.status === "restoring"}
+  <p role="status">Restoring your session…</p>
+{:else if snapshot.status !== "signed-in"}
+  {#if signingSite}<SigningWelcome embedded />
+  {:else}<section class="card stack"><h1>Modula Signing</h1><a class="button-secondary" href="/sign-in">Sign in</a></section>{/if}
+{:else}
+  <div class="workbench stack">
+    <header class="workbench-heading">
+      <h1>{active.label}</h1>
+      <p class="subtitle">{active.hint}</p>
+    </header>
+    {#if !signingSite}
+      <nav class="workbench-tabs" aria-label="Signing sections">
+        {#each links(handle) as item}<a href={link(item.id)}>{item.label}</a>{/each}
+        <a href="/signing/guide">Guide</a>
+      </nav>
+    {/if}
+    {#if ["builders", "grants", "approval"].includes(activeTab)}
+      <ConfirmIdentity onconfirmed={() => (error = "")} />
+    {/if}
     {#if error}<p class="banner banner-error" role="alert">{error}</p>{/if}
     {#if notice}<p class="banner banner-success" role="status">{notice}</p>{/if}
-
-    <nav class="workbench-tabs" aria-label="Signing workbench sections">
-      <button type="button" class:active={activeTab === "overview"} onclick={() => (activeTab = "overview")}>Overview</button>
-      <button type="button" class:active={activeTab === "publishing"} onclick={() => (activeTab = "publishing")}>My publishing</button>
-      {#if isGrantor}
-        <button type="button" class:active={activeTab === "builders"} onclick={() => (activeTab = "builders")}>Builder governance</button>
-        <button type="button" class:active={activeTab === "grants"} onclick={() => (activeTab = "grants")}>Signing grants</button>
-      {/if}
-      {#if isApprover}<button type="button" class:active={activeTab === "approval"} onclick={() => (activeTab = "approval")}>Release approval</button>{/if}
-      <button type="button" class:active={activeTab === "security"} onclick={() => (activeTab = "security")}>Security</button>
-    </nav>
-
-    {#if activeTab === "overview"}
-      <section class="workbench-hero" aria-label="Workspace overview">
-        <div><span class="workbench-eyebrow">SIGNED IN AS @{snapshot.account?.primaryHandle}</span><h2>Bring a release from idea to verified publication.</h2><p>Your account can prepare its own builder profile and releases. Operator actions are shown when your account is configured for them.</p></div>
-        <button type="button" class="button-primary button-inline" onclick={() => (activeTab = "publishing")}>Open my publishing</button>
-      </section>
-      <div class="workbench-grid">
-        <section class="card stack"><span class="workbench-step">01 / BUILDER</span><h2>Profile and products</h2><p>Create your own developer profile, enrol, connect a source and request product activation.</p><button type="button" class="button-secondary" onclick={() => (activeTab = "publishing")}>Open publishing</button></section>
-        {#if isGrantor}<section class="card stack"><span class="workbench-step">02 / GOVERNANCE</span><h2>Membership and trust</h2><p>Decide other builders’ memberships, verify publisher ownership, namespaces, product requests and GitHub control.</p><button type="button" class="button-secondary" onclick={() => (activeTab = "builders")}>Open governance</button></section>{/if}
-        {#if isGrantor}<section class="card stack"><span class="workbench-step">03 / AUTHORITY</span><h2>Signing grants</h2><p>Issue, suspend, resume and revoke publisher-scoped grant episodes with a recorded audit reason.</p><button type="button" class="button-secondary" onclick={() => (activeTab = "grants")}>Open grants</button></section>{/if}
-        {#if isApprover}<section class="card stack"><span class="workbench-step">04 / REVIEW</span><h2>Release approval</h2><p>Review the exact candidate digest and evidence before the builder requests an online signature. Founder grantor approval is limited to Modula first-party releases.</p><button type="button" class="button-secondary" onclick={() => (activeTab = "approval")}>Open review</button></section>{/if}
-      </div>
-      <p class="workbench-footnote">The API and database enforce every permission. Grantor and approver use separate credentials; the founder may hold both roles only for the scoped first-party policy. The runner and publication authority remain separate.</p>
-    {/if}
-
+    {#if activeTab === "overview"}<SigningOverview {handle} />{/if}
+    {#if activeTab === "codes"}<InstallCodes />{/if}
     {#if activeTab === "builders" && isGrantor}<OperatorPanel accountId={snapshot.account?.accountId ?? ""} />{/if}
     {#if activeTab === "publishing"}<PublisherPanel />{/if}
 
@@ -294,7 +286,7 @@
       <section class="card stack" aria-label="Signing grants">
         <h2>Publisher grants</h2>
         <p>A grant covers one publisher. Each release still requires an active product, verified source and namespace, separate approval, and a live key identity.</p>
-        <div class="field"><label for="publisher-id">Publisher ID</label><input id="publisher-id" bind:value={publisherId} /></div>
+        <div class="field"><label for="publisher-id">Publisher ID</label><input id="publisher-id" bind:value={publisherId} disabled={busy} oninput={() => { history = null; filter = ""; }} /></div>
         <button type="button" class="button-secondary" onclick={loadGrants} disabled={busy || !publisherId.trim()}>Load grant history</button>
         <form class="stack" onsubmit={issueGrant}>
           <div class="field"><label for="grantee-id">Grantee account ID</label><input id="grantee-id" bind:value={granteeAccountId} required /></div>
@@ -304,13 +296,16 @@
           <button type="submit" class="button-primary" disabled={busy || !publisherId.trim() || !granteeAccountId.trim() || reason.trim().length < 8}>Issue bounded grant</button>
         </form>
         {#if history}
-          <h3>Episodes</h3>
+          <h3>Grant history</h3>
+          <div class="field"><label for="grant-search">Filter by account, grant ID or state</label><input id="grant-search" type="search" bind:value={filter} /></div>
           {#if history.grants.length === 0}<p>No grant episodes for this publisher.</p>{/if}
           <ul class="list">
-            {#each history.grants as grant (grant.grant_id)}
+            {#each history.grants.filter(g => [g.account_id, g.grant_id, g.closed_at ? "closed" : g.state].join(" ").toLowerCase().includes(filter.trim().toLowerCase())) as grant (grant.grant_id)}
               <li class="list-row grant-row">
-                <div><strong>{grant.account_id}</strong><div class="small muted">{grant.grant_id} · expires {new Date(grant.valid_until).toLocaleString()}</div><div class="small muted">{grant.first_party_authorized ? "First-party" : "Publisher"}{grant.probationary ? " · probationary" : ""}</div></div>
-                <div class="grant-actions"><span class="pill">{grant.state}</span>{#if grant.state === "ACTIVE"}<button type="button" class="button-secondary" onclick={() => transitionGrant(grant, "suspend")} disabled={busy}>Suspend</button>{/if}{#if grant.state === "SUSPENDED"}<button type="button" class="button-secondary" onclick={() => transitionGrant(grant, "resume")} disabled={busy}>Resume</button>{/if}{#if grant.state === "ACTIVE" || grant.state === "SUSPENDED"}<button type="button" class="button-secondary" onclick={() => transitionGrant(grant, "revoke")} disabled={busy}>Revoke</button>{/if}</div>
+                <div><strong>{grant.account_id}</strong><div class="small muted">{grant.grant_id} · expires {new Date(grant.valid_until).toLocaleString()}</div><div class="small muted">{grant.first_party_authorized ? "First-party" : "Publisher"}{grant.grant_kind === "PROBATIONARY" ? " · probationary" : ""}</div></div>
+                <div class="grant-actions"><span class="pill">{grant.closed_at ? "CLOSED" : grant.state}</span>
+                {#if !grant.closed_at && new Date(grant.valid_until).getTime() > Date.now() && snapshot.account?.accountId !== grant.account_id}
+                {#if grant.state === "ACTIVE"}<button type="button" class="button-secondary" onclick={() => transitionGrant(grant, "suspend")} disabled={busy}>Suspend</button>{/if}{#if grant.state === "SUSPENDED"}<button type="button" class="button-secondary" onclick={() => transitionGrant(grant, "resume")} disabled={busy}>Resume</button>{/if}{#if grant.state === "ACTIVE" || grant.state === "SUSPENDED"}<button type="button" class="button-secondary" onclick={() => transitionGrant(grant, "revoke")} disabled={busy}>Revoke</button>{/if}{/if}</div>
               </li>
             {/each}
           </ul>
@@ -325,7 +320,7 @@
         <h2>Exact release review</h2>
         <p>Review the exact candidate facts and digest before approving. You cannot approve a release you created or requested. A founder who issued the grant may approve only a Modula first-party candidate through the dedicated approval principal.</p>
         <form class="row-wrap" onsubmit={loadCandidate}>
-          <div class="field field-compact"><label for="job-id">Release job ID</label><input id="job-id" bind:value={jobId} required /></div>
+          <div class="field field-compact"><label for="job-id">Release job ID</label><input id="job-id" bind:value={jobId} disabled={busy} oninput={() => { candidate = null; reviewed = false; evidenceReference = ""; invalidationConfirmed = false; invalidationReason = ""; }} required /></div>
           <button type="submit" class="button-secondary" disabled={busy || !jobId.trim()}>Load candidate</button>
         </form>
         {#if candidate}
@@ -349,5 +344,5 @@
         {/if}
       </section>
     {/if}
-  {/if}
-</div>
+  </div>
+{/if}

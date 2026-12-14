@@ -2,13 +2,13 @@
   import { onMount } from "svelte";
   import { session } from "./session.svelte";
 
-  type Product = { productId: string; publisherId: string; displayName: string; state: string; visibility: string; ownerAccountId: string | null };
+  type Product = { description: string; productId: string; publisherId: string; displayName: string; state: string; visibility: string; ownerAccountId: string | null };
   type Board = { profile: { displayName: string; biography: string; website: string | null; status: string } | null; programme: { state: string; stateReason: string | null } | null; products: Product[]; counts: { products: number; builds: number; releases: number; pendingReviews: number } };
   type Source = { source_connection_id: string; product_id: string; repository: string; state: string; default_branch: string; signing_verified_at: string | null; signing_challenge?: string | null };
   type ProductDetail = { product: Product; sources: Source[] };
   type OwnPublisher = { publisherId: string; displayName: string; namespaces: { namespace: string; verified: boolean }[] };
   type OwnGrant = { grantId: string; publisherId: string; state: string; firstPartyAuthorized: boolean; validUntil: string };
-  type Job = { jobId: string; moduleId: string; state: string; releaseTag: string; sourceRepository: string; sourceCommit: string | null; artifactSha256: string | null; validation: { passed: boolean }; signature: { state: string }; signing: { approval: { sha256: string } | null; receipt: { provider: string; identityId: string; statementSha256: string; verifiedAt: string } | null }; permissionDelta: { reviewRequired?: boolean } | null; actions: { canValidate: boolean; canRequestSigning: boolean; canPublish: boolean }; error: { code: string; message: string } | null; logSummary: { message: string; at: string; level: string }[] };
+  type Job = { jobId: string; moduleId: string; state: string; releaseTag: string; sourceRepository: string; sourceCommit: string | null; artifactSha256: string | null; validation: { passed: boolean }; signature: { state: string }; signing: { approval: { sha256: string } | null; receipt: { provider: string; identityId: string; statementSha256: string; verifiedAt: string } | null }; permissionDelta: { reviewRequired?: boolean } | null; actions: { canValidate: boolean; canRequestSigning: boolean; canPublish: boolean; canCancel: boolean; canResume: boolean }; error: { code: string; message: string } | null; logSummary: { message: string; at: string; level: string }[] };
 
   let busy = $state(false);
   let error = $state("");
@@ -21,6 +21,8 @@
   let biography = $state("");
   let website = $state("");
   let productId = $state("");
+  let listingName = $state("");
+  let description = $state("");
   let newProductId = $state("");
   let newProductName = $state("");
   let newProductKind = $state("module");
@@ -80,24 +82,51 @@
     event.preventDefault();
     await operation(async () => {
       await session.authedFetch("/v1/developer/products", { method: "POST", body: JSON.stringify({ productId: newProductId.trim(), publisherId: newPublisherId, kind: newProductKind, displayName: newProductName.trim(), visibility: newProductVisibility }) });
-      productId = newProductId.trim(); newProductId = ""; newProductName = "";
+      productId = newProductId.trim().toLowerCase(); newProductId = ""; newProductName = "";
       await loadBoard(); notice = "Product created as a draft. Connect and verify its source, then request activation.";
     });
   }
   async function loadProduct() {
-    if (!productId) { detail = null; return; }
+    if (productId !== detail?.product.productId) {
+      jobs = []; jobId = ""; job = null; acknowledged = false;
+      repository = ""; releaseTag = ""; governanceReason = ""; recipientAccountId = "";
+      governanceAction = "ACTIVATE";
+    }
+    sourceProof = null; releaseRepository = ""; detail = null;
+    if (!productId) return;
     detail = await session.authedJson<ProductDetail>(`/v1/developer/products/${encodeURIComponent(productId)}`);
+    listingName = detail.product.displayName;
+    description = detail.product.description ?? "";
     const source = detail.sources.find(item => item.state === "ACTIVE") ?? detail.sources[0];
     if (source) releaseRepository = source.repository;
   }
-  async function selectProduct() { await operation(loadProduct); }
+  async function selectProduct(value = productId) {
+    if (busy) return;
+    productId = value;
+    await operation(loadProduct);
+  }
+  async function saveListing(event: SubmitEvent) {
+    event.preventDefault();
+    if (!detail || detail.product.productId !== productId) return;
+    await operation(async () => {
+      const updated = await session.authedFetch("/v1/developer/products/" + encodeURIComponent(productId), {
+        method: "PATCH", body: JSON.stringify({ displayName: listingName.trim(), description: description.trim() }),
+      }) as Product;
+      if (detail) detail.product = updated;
+      if (board) board.products = board.products.map(item => item.productId === updated.productId ? updated : item);
+      notice = "Product listing saved.";
+    });
+  }
+  function showProof(source: Source) {
+    sourceProof = source.signing_challenge ? { productId, sourceConnectionId: source.source_connection_id, challenge: source.signing_challenge } : null;
+  }
   async function addSource(event: SubmitEvent) {
     event.preventDefault();
     if (!productId) return;
     await operation(async () => {
       const source = await session.authedFetch(`/v1/developer/products/${encodeURIComponent(productId)}/sources`, { method: "POST", body: JSON.stringify({ provider: "github", repository: repository.trim(), defaultBranch: defaultBranch.trim() }) }) as Source;
-      sourceProof = source.signing_challenge ? { productId, sourceConnectionId: source.source_connection_id, challenge: source.signing_challenge } : null;
-      await loadProduct(); notice = "Source connection created. Commit its control proof and ask another operator to verify it.";
+      await loadProduct();
+      showProof(source); notice = "Source connection created. Commit its control proof and ask another operator to verify it.";
     });
   }
   async function requestGovernance(event: SubmitEvent) {
@@ -128,14 +157,27 @@
     });
   }
   async function loadJob() {
-    if (!jobId.trim()) return;
+    if (!jobId.trim() || busy) return;
+    job = null; acknowledged = false;
     await operation(async () => {
       job = await session.authedJson<Job>(`/v1/publisher/release-jobs/${encodeURIComponent(jobId.trim())}`);
       acknowledged = false;
     });
   }
+  async function changeJob(action: "cancel" | "resume") {
+    if (!job || job.jobId !== jobId.trim()) return;
+    const id = job.jobId;
+    if (!window.confirm("Confirm " + action + " for " + job.moduleId + " · " + job.releaseTag + "?")) return;
+    await operation(async () => {
+      job = await session.authedFetch("/v1/publisher/release-jobs/" + encodeURIComponent(id) + "/" + action, {
+        method: "POST", body: JSON.stringify({}),
+      }) as Job;
+      acknowledged = false;
+      notice = action === "cancel" ? "Job cancelled." : "Job resumed. Refresh to see the latest state.";
+    });
+  }
   async function runJobAction(action: "validate" | "sign" | "publish") {
-    if (!job || (action !== "validate" && !acknowledged)) return;
+    if (!job || job.jobId !== jobId.trim() || (action !== "validate" && !acknowledged)) return;
     await operation(async () => {
       const body = action === "validate" ? {} : { permissionChangeAcknowledged: acknowledged };
       job = await session.authedFetch(`/v1/publisher/release-jobs/${encodeURIComponent(job!.jobId)}/${action}`, { method: "POST", body: JSON.stringify(body) }) as Job;
@@ -145,19 +187,19 @@
   }
 </script>
 
-<section class="workbench-intro"><h2>My publishing</h2><p>Set up your own builder profile, product and verified source. Your session can submit jobs and request signing only for products you own and grants you hold.</p><button type="button" class="button-secondary" onclick={refresh} disabled={busy}>Refresh workspace</button></section>
+<section class="workbench-intro"><p>Use your own account to request signing for eligible products you own.</p><button type="button" class="button-secondary" onclick={refresh} disabled={busy}>Refresh workspace</button></section>
 {#if error}<p class="banner banner-error" role="alert">{error}</p>{/if}
 {#if notice}<p class="banner banner-success" role="status">{notice}</p>{/if}
 
 <div class="workbench-grid">
   <section class="card stack" aria-label="Developer profile">
     <div class="row-between"><h2>Developer profile</h2><span class="pill">{board?.profile?.status ?? "Not set up"}</span></div>
-    <p>Each account creates and edits its own profile. This is separate from programme membership and signing grants.</p>
+    <p>Edit the public name, biography and website on your developer profile.</p>
     <form class="stack" onsubmit={saveProfile}><div class="field"><label for="profile-name">Display name</label><input id="profile-name" bind:value={displayName} maxlength="120" required /></div><div class="field"><label for="profile-bio">Biography</label><textarea id="profile-bio" bind:value={biography} maxlength="2000"></textarea></div><div class="field"><label for="profile-site">Website</label><input id="profile-site" type="url" bind:value={website} placeholder="https://" /></div><button type="submit" class="button-secondary" disabled={busy || !displayName.trim()}>Save my profile</button></form>
   </section>
   <section class="card stack" aria-label="Builder Programme">
     <div class="row-between"><h2>Builder Programme</h2><span class="pill">{board?.programme?.state ?? "Not enrolled"}</span></div>
-    <p>Submit your own enrolment. A different operator decides activation; programme membership does not issue a signing grant.</p>
+    <p>Submit your own enrolment. A different operator decides activation. Signing permissions are managed separately.</p>
     {#if board?.programme?.stateReason}<p class="small muted">{board.programme.stateReason}</p>{/if}
     <button type="button" class="button-secondary" onclick={enrol} disabled={busy || !board?.profile || board.programme?.state === "PENDING" || board.programme?.state === "ACTIVE"}>Submit enrolment</button>
     <dl class="kv"><dt>Products</dt><dd>{board?.counts.products ?? 0}</dd><dt>Builds</dt><dd>{board?.counts.builds ?? 0}</dd><dt>Releases</dt><dd>{board?.counts.releases ?? 0}</dd><dt>Signing grants</dt><dd>{ownGrants.filter(grant => grant.state === "ACTIVE").length} active</dd></dl>
@@ -178,11 +220,23 @@
   </form>
   {#if ownPublishers.length === 0}<p class="small muted">No publisher ownership is linked to this account yet. An operator can add an owner link in Builder governance.</p>{/if}
   {#if board?.products.length}
-    <div class="row-wrap"><div class="field field-compact"><label for="product-select">Selected product</label><select id="product-select" bind:value={productId} onchange={selectProduct}>{#each board.products as product (product.productId)}<option value={product.productId}>{product.displayName} · {product.state}</option>{/each}</select></div><button type="button" class="button-secondary" onclick={selectProduct} disabled={busy}>Reload product</button></div>
+    <div class="row-wrap"><div class="field field-compact"><label for="product-select">Selected product</label><select id="product-select" value={productId} disabled={busy} onchange={event => selectProduct(event.currentTarget.value)}>{#each board.products as product (product.productId)}<option value={product.productId}>{product.displayName} · {product.state}</option>{/each}</select></div><button type="button" class="button-secondary" onclick={() => selectProduct()} disabled={busy}>Reload product</button></div>
   {/if}
   {#if detail}
     <p class="small muted">{detail.product.productId} · {detail.product.state} · {detail.product.visibility}</p>
-    {#if detail.sources.length}<ul class="list">{#each detail.sources as source (source.source_connection_id)}<li class="list-row"><div><strong>{source.repository}</strong><div class="small muted">{source.source_connection_id} · {source.state} · {source.signing_verified_at ? "verified for signing" : "proof pending"}</div></div></li>{/each}</ul>{/if}
+    <details>
+      <summary>Edit product listing</summary>
+      <form class="stack" onsubmit={saveListing}>
+        <div class="field"><label for="listing-name">Display name</label><input id="listing-name" bind:value={listingName} required maxlength="120"/></div>
+        <div class="field"><label for="listing-description">Description</label><textarea id="listing-description" bind:value={description} maxlength="2000"></textarea></div>
+        <button class="button-secondary" disabled={busy || !listingName.trim()}>Save listing</button>
+      </form>
+    </details>
+    {#if detail.sources.length}<ul class="list">{#each detail.sources as source (source.source_connection_id)}<li class="list-row"><div><strong>{source.repository}</strong><div class="small muted">{source.source_connection_id} · {source.state} · {source.signing_verified_at ? "verified for signing" : "proof pending"}</div></div>
+        {#if source.state === "ACTIVE" && !source.signing_verified_at && source.signing_challenge}
+          <button type="button" class="button-secondary" onclick={() => showProof(source)}>Show proof</button>
+        {/if}
+      </li>{/each}</ul>{/if}
     <form class="workbench-form-grid" onsubmit={addSource}><div class="field"><label for="source-repo">GitHub repository</label><input id="source-repo" bind:value={repository} placeholder="owner/repository" required /></div><div class="field"><label for="source-branch">Default branch</label><input id="source-branch" bind:value={defaultBranch} required /></div><button type="submit" class="button-secondary" disabled={busy || !repository.trim()}>Connect source</button></form>
     {#if sourceProof}<div class="banner banner-notice"><strong>Commit the control proof</strong><p>At <code>.well-known/modula-signing-source.json</code> on the selected branch, commit these exact fields, then ask a different operator to verify the source.</p><pre>{JSON.stringify(sourceProof, null, 2)}</pre></div>{/if}
     <form class="workbench-form-grid" onsubmit={requestGovernance}><div class="field"><label for="product-action">Product request</label><select id="product-action" bind:value={governanceAction}><option value="ACTIVATE">Activate</option><option value="SUSPEND">Suspend</option><option value="TRANSFER">Transfer ownership</option></select></div>{#if governanceAction === "TRANSFER"}<div class="field"><label for="recipient-account">Recipient account ID</label><input id="recipient-account" bind:value={recipientAccountId} required /></div>{/if}<div class="field wide-field"><label for="product-reason">Public reason</label><textarea id="product-reason" bind:value={governanceReason} minlength="8" maxlength="1000" required></textarea></div><button type="submit" class="button-secondary" disabled={busy || governanceReason.trim().length < 8}>Submit owner request</button></form>
@@ -198,12 +252,16 @@
     {#if jobs.length}<ul class="list">{#each jobs as item (item.jobId)}<li class="list-row"><div><strong>{item.releaseTag}</strong><div class="small muted">{item.state} · {item.jobId}</div></div><button type="button" class="button-secondary" onclick={() => { jobId = item.jobId; void loadJob(); }} disabled={busy}>Open</button></li>{/each}</ul>{/if}
     <form class="workbench-form-grid" onsubmit={createJob}><div class="field"><label for="release-repository">Registered GitHub repository</label><input id="release-repository" bind:value={releaseRepository} required /></div><div class="field"><label for="release-tag">Immutable release tag</label><input id="release-tag" bind:value={releaseTag} required /></div><button type="submit" class="button-secondary" disabled={busy || !releaseRepository.trim() || !releaseTag.trim()}>Create release job</button></form>
   {/if}
-  <div class="row-wrap"><div class="field field-compact"><label for="job-id-input">Job ID</label><input id="job-id-input" bind:value={jobId} placeholder="prj_…" /></div><button type="button" class="button-secondary" onclick={loadJob} disabled={busy || !jobId.trim()}>Refresh job</button></div>
+  <div class="row-wrap"><div class="field field-compact"><label for="job-id-input">Job ID</label><input id="job-id-input" bind:value={jobId} disabled={busy} oninput={() => { job = null; acknowledged = false; }} placeholder="prj_…" /></div><button type="button" class="button-secondary" onclick={loadJob} disabled={busy || !jobId.trim()}>Refresh job</button></div>
   {#if job}
     <div class="workbench-detail"><div class="row-between"><h3>{job.moduleId} · {job.releaseTag}</h3><span class="pill">{job.state}</span></div><dl class="kv"><dt>Repository</dt><dd>{job.sourceRepository}</dd><dt>Source commit</dt><dd><code>{job.sourceCommit ?? "Pending"}</code></dd><dt>Artifact SHA-256</dt><dd><code>{job.artifactSha256 ?? "Pending"}</code></dd><dt>Validation</dt><dd>{job.validation.passed ? "Passed" : "Pending or failed"}</dd><dt>Signature</dt><dd>{job.signature.state}</dd><dt>Approval</dt><dd><code>{job.signing.approval?.sha256 ?? "Pending independent review"}</code></dd></dl>
       {#if job.signing.receipt}<p class="banner banner-success">Verified receipt: {job.signing.receipt.provider} · {job.signing.receipt.identityId} · <code>{job.signing.receipt.statementSha256}</code></p>{/if}
       {#if job.error}<p class="banner banner-error" role="alert">{job.error.code}: {job.error.message}</p>{/if}
       {#if job.logSummary.length}<details><summary>Recent job events</summary><ul class="list">{#each job.logSummary as entry}<li class="list-row"><span>{entry.message}</span><small>{new Date(entry.at).toLocaleString()}</small></li>{/each}</ul></details>{/if}
+      <div class="row-wrap">
+        {#if job.actions.canCancel}<button type="button" class="button-secondary danger" disabled={busy} onclick={() => changeJob("cancel")}>Cancel job</button>{/if}
+        {#if job.actions.canResume}<button type="button" class="button-secondary" disabled={busy} onclick={() => changeJob("resume")}>Resume job</button>{/if}
+      </div>
       {#if job.actions.canValidate}<button type="button" class="button-secondary" onclick={() => runJobAction("validate")} disabled={busy}>Validate release</button>{/if}
       {#if job.actions.canRequestSigning || job.actions.canPublish}
         <label class="check-row"><input type="checkbox" bind:checked={acknowledged} /> I reviewed this exact release, its permission changes and the action below.</label>

@@ -240,6 +240,23 @@ test("concurrent authed calls share one refresh", async () => {
   assert.equal(refreshCalls, 1);
 });
 
+test("step-up challenges keep the session and never replay a write", async () => {
+  const storage = memoryTokenStorage();
+  storage.save(makeTokens());
+  let attempts = 0;
+  const { manager } = managerWith({
+    "/v1/accounts/me": () => ({ status: 200, body: envelope(ACCOUNT) }),
+    "/v1/admin/developer/accounts/lookup": () => {
+      attempts++;
+      return { status: 401, body: errorEnvelope("STEP_UP_REQUIRED", "Confirm your identity") };
+    },
+  }, storage);
+  await manager.restore();
+  await assert.rejects(manager.authedFetch("/v1/admin/developer/accounts/lookup", { method: "POST" }), { code: "STEP_UP_REQUIRED" });
+  assert.equal(attempts, 1);
+  assert.equal(manager.snapshot.status, "signed-in");
+});
+
 test("authedFetch retries once after a 401 refresh", async () => {
   const storage = memoryTokenStorage();
   storage.save(makeTokens());

@@ -22,3 +22,6 @@ jobs:
       - run: npm test
       - run: npm run check:web
       - run: npm run build
+      - run: VITE_SIGNING_SITE=true npm run build
+      - run: grep -q 'data-signing-home' apps/web/build/index.html
+      - run: npm run test:signing
