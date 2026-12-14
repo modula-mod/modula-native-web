@@ -2,13 +2,13 @@
   import { onMount } from "svelte";
   import { kinds, readProductManifest, repositoryName, type SourceRelease } from "./package-intake";
   import { session } from "./session.svelte";
+  import { link } from "./studio.svelte";
 
   type Product = { description: string; productId: string; publisherId: string; displayName: string; state: string; visibility: string; ownerAccountId: string | null };
-  type Board = { profile: { displayName: string; biography: string; website: string | null; status: string } | null; programme: { state: string; stateReason: string | null } | null; products: Product[]; counts: { products: number; builds: number; releases: number; pendingReviews: number } };
+  type Board = { products: Product[] };
   type Source = { source_connection_id: string; product_id: string; repository: string; state: string; default_branch: string; signing_verified_at: string | null; signing_challenge?: string | null };
   type ProductDetail = { product: Product; sources: Source[] };
   type OwnPublisher = { publisherId: string; displayName: string; namespaces: { namespace: string; verified: boolean }[] };
-  type OwnGrant = { grantId: string; publisherId: string; state: string; firstPartyAuthorized: boolean; validUntil: string };
   type Job = { jobId: string; moduleId: string; state: string; releaseTag: string; sourceRepository: string; sourceCommit: string | null; artifactSha256: string | null; validation: { passed: boolean }; signature: { state: string }; signing: { approval: { sha256: string } | null; receipt: { provider: string; identityId: string; statementSha256: string; verifiedAt: string } | null }; permissionDelta: { reviewRequired?: boolean } | null; actions: { canValidate: boolean; canRequestSigning: boolean; canPublish: boolean; canCancel: boolean; canResume: boolean }; error: { code: string; message: string } | null; logSummary: { message: string; at: string; level: string }[] };
 
   let busy = $state(false);
@@ -16,11 +16,7 @@
   let notice = $state("");
   let board = $state<Board | null>(null);
   let ownPublishers = $state<OwnPublisher[]>([]);
-  let ownGrants = $state<OwnGrant[]>([]);
   let newPublisherId = $state("");
-  let displayName = $state("");
-  let biography = $state("");
-  let website = $state("");
   let productId = $state("");
   let listingName = $state("");
   let description = $state("");
@@ -53,34 +49,17 @@
     finally { busy = false; }
   }
   async function loadBoard() {
-    const [currentBoard, publishers, grants] = await Promise.all([
+    const [currentBoard, publishers] = await Promise.all([
       session.authedJson<Board>("/v1/developer/board"),
       session.authedJson<OwnPublisher[]>("/v1/developer/publishers"),
-      session.authedJson<OwnGrant[]>("/v1/developer/signing-grants"),
     ]);
-    board = currentBoard; ownPublishers = publishers; ownGrants = grants;
+    board = currentBoard; ownPublishers = publishers;
     if (!newPublisherId && publishers.length) newPublisherId = publishers[0]!.publisherId;
-    displayName = board.profile?.displayName ?? "";
-    biography = board.profile?.biography ?? "";
-    website = board.profile?.website ?? "";
     if (!productId && board.products.length) productId = board.products[0]!.productId;
     if (productId) await loadProduct();
   }
   async function refresh() { await operation(loadBoard); }
   onMount(() => { void refresh(); });
-  async function saveProfile(event: SubmitEvent) {
-    event.preventDefault();
-    await operation(async () => {
-      await session.authedFetch("/v1/developer/profile", { method: "PUT", body: JSON.stringify({ displayName: displayName.trim(), biography: biography.trim(), website: website.trim() }) });
-      await loadBoard(); notice = "Your developer profile was saved.";
-    });
-  }
-  async function enrol() {
-    await operation(async () => {
-      await session.authedFetch("/v1/developer/programme/enrol", { method: "POST", body: JSON.stringify({}) });
-      await loadBoard(); notice = "Enrolment submitted. Another operator must activate it.";
-    });
-  }
   async function importDetails(file?: File) {
     if (!file || busy) return;
     await operation(async () => {
@@ -232,25 +211,12 @@
   }
 </script>
 
-<section class="workbench-intro"><p>Use your own account to request signing for eligible products you own.</p><button type="button" class="button-secondary" onclick={refresh} disabled={busy}>Refresh workspace</button></section>
+<div class="row-between">
+  <div class="row-wrap"><a href={link("programme")}>Developer profile and enrolment</a><a href="#release-jobs">Jump to release jobs</a></div>
+  <button type="button" class="button-secondary" onclick={refresh} disabled={busy}>Refresh workspace</button>
+</div>
 {#if error}<p class="banner banner-error" role="alert">{error}</p>{/if}
 {#if notice}<p class="banner banner-success" role="status">{notice}</p>{/if}
-
-<div class="workbench-grid">
-  <section class="card stack" aria-label="Developer profile">
-    <div class="row-between"><h2>Developer profile</h2><span class="pill">{board?.profile?.status ?? "Not set up"}</span></div>
-    <p>Edit the public name, biography and website on your developer profile.</p>
-    <form class="stack" onsubmit={saveProfile}><div class="field"><label for="profile-name">Display name</label><input id="profile-name" bind:value={displayName} maxlength="120" required /></div><div class="field"><label for="profile-bio">Biography</label><textarea id="profile-bio" bind:value={biography} maxlength="2000"></textarea></div><div class="field"><label for="profile-site">Website</label><input id="profile-site" type="url" bind:value={website} placeholder="https://" /></div><button type="submit" class="button-secondary" disabled={busy || !displayName.trim()}>Save my profile</button></form>
-  </section>
-  <section class="card stack" aria-label="Builder Programme">
-    <div class="row-between"><h2>Builder Programme</h2><span class="pill">{board?.programme?.state ?? "Not enrolled"}</span></div>
-    <p>Submit your own enrolment. A different operator decides activation. Signing permissions are managed separately.</p>
-    {#if board?.programme?.stateReason}<p class="small muted">{board.programme.stateReason}</p>{/if}
-    <button type="button" class="button-secondary" onclick={enrol} disabled={busy || !board?.profile || board.programme?.state === "PENDING" || board.programme?.state === "ACTIVE"}>Submit enrolment</button>
-    <dl class="kv"><dt>Products</dt><dd>{board?.counts.products ?? 0}</dd><dt>Builds</dt><dd>{board?.counts.builds ?? 0}</dd><dt>Releases</dt><dd>{board?.counts.releases ?? 0}</dd><dt>Signing grants</dt><dd>{ownGrants.filter(grant => grant.state === "ACTIVE").length} active</dd></dl>
-    {#if ownGrants.length}<details><summary>My grant episodes</summary><ul class="list">{#each ownGrants as grant (grant.grantId)}<li class="list-row"><span>{grant.publisherId} · {grant.state}{grant.firstPartyAuthorized ? " · first-party" : ""}</span><small>Expires {new Date(grant.validUntil).toLocaleDateString()}</small></li>{/each}</ul></details>{/if}
-  </section>
-</div>
 
 <section class="card stack" aria-label="Products and sources">
   <h2>Products and source control</h2>
@@ -274,7 +240,7 @@
     <div class="field"><label for="new-product-visibility">Visibility</label><select id="new-product-visibility" bind:value={newProductVisibility}><option value="PRIVATE">Private</option><option value="INTERNAL">Internal</option><option value="UNLISTED">Unlisted</option><option value="BETA">Beta</option><option value="PUBLIC">Public</option></select></div>
     <button type="submit" class="button-secondary" disabled={busy || !newPublisherId || !newProductId.trim() || !newProductName.trim()}>Create draft product</button>
   </form>
-  {#if ownPublishers.length === 0}<p class="small muted">No publisher ownership is linked to this account yet. An operator can add an owner link in Builder governance.</p>{/if}
+  {#if ownPublishers.length === 0}<p class="small muted">No publisher is linked yet. <a href={link("programme")}>Register a publisher</a> or ask an operator to check ownership.</p>{/if}
   {#if board?.products.length}
     <div class="row-wrap"><div class="field field-compact"><label for="product-select">Selected product</label><select id="product-select" value={productId} disabled={busy} onchange={event => selectProduct(event.currentTarget.value)}>{#each board.products as product (product.productId)}<option value={product.productId}>{product.displayName} · {product.state}</option>{/each}</select></div><button type="button" class="button-secondary" onclick={() => selectProduct()} disabled={busy}>Reload product</button></div>
   {/if}
@@ -300,7 +266,7 @@
   <form class="row-wrap" onsubmit={acceptTransfer}><div class="field field-compact"><label for="transfer-id">Transfer request ID to accept</label><input id="transfer-id" bind:value={transferRequestId} required /></div><button type="submit" class="button-secondary" disabled={busy || !transferRequestId.trim()}>Accept transfer</button></form>
 </section>
 
-<section class="card stack" aria-label="Release jobs">
+<section class="card stack" id="release-jobs" aria-label="Release jobs">
   <h2>Release jobs</h2>
   <p>Submit an immutable GitHub release, validate its bytes, obtain independent approval, then request the Vault runner and publication. A grant and all product checks are still required.</p>
   {#if productId}

@@ -12,7 +12,7 @@ build keeps the platform homepage on the main web app.
 3. Enter the full handle, press **Find account** and check the returned account ID.
 4. Open **Profile**, choose a display name and enter an audit reason of 8–500
    characters. Confirm **Create developer profile** for the selected handle.
-5. The developer can edit this profile under **My publishing**. They must
+5. The developer can edit this profile under [Builder Programme](https://sign.modula.digital/?tab=programme). They must
    submit their own programme enrolment. An operator can then review it under
    **Membership**. Publisher ownership and signing grants are separate actions.
 
@@ -25,6 +25,18 @@ existing profile. The founder can view installed modules and permissions in
 developer release. A code is shown once and can be redeemed by 1–1,000
 accounts within 1–90 days. Expiration and revocation stop new redemptions.
 Existing install grants remain in effect. Codes cannot authorize signing.
+
+## Enrol and prepare a publisher
+
+Open **Join the Builder Programme** on the sign-in page or **Builder Programme**
+in the workspace. Save a display name and choose **Enrol in Builder Programme**.
+Pending applicants can refresh their status. Active builders see **Manage products
+and releases**. Operators review other accounts in **Builder governance**.
+
+Check **Publishers** for an existing link before registering a publisher.
+Request a namespace for that publisher and wait for independent verification.
+**Organisations** shows roles, pending invitations and organisation creation.
+These actions do not issue signing grants.
 
 ## Prepare a product from GitHub
 

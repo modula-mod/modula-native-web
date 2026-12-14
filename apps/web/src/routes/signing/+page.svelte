@@ -8,6 +8,7 @@
   import ConfirmIdentity from "../../lib/ConfirmIdentity.svelte";
   import { session } from "../../lib/session.svelte";
   import OperatorPanel from "../../lib/OperatorPanel.svelte";
+  import BuilderProgramme from "../../lib/BuilderProgramme.svelte";
   import PublisherPanel from "../../lib/PublisherPanel.svelte";
 
   type Grant = {
@@ -227,7 +228,7 @@
 {#if snapshot.status === "restoring"}
   <p role="status">Restoring your session…</p>
 {:else if snapshot.status !== "signed-in"}
-  {#if signingSite}<SigningWelcome embedded />
+  {#if signingSite}<SigningWelcome embedded programme={activeTab === "programme"} />
   {:else}<section class="card stack"><h1>Modula Signing</h1><a class="button-secondary" href="/sign-in">Sign in</a></section>{/if}
 {:else}
   <div class="workbench stack">
@@ -250,6 +251,7 @@
     {#if activeTab === "codes"}<InstallCodes />{/if}
     {#if activeTab === "builders" && isGrantor}<OperatorPanel accountId={snapshot.account?.accountId ?? ""} />{/if}
     {#if activeTab === "publishing"}<PublisherPanel />{/if}
+    {#if activeTab === "programme"}<BuilderProgramme {handle} />{/if}
 
     {#if activeTab === "security"}<section class="card stack" aria-label="Strong authentication">
       <h2>Strong authentication</h2>

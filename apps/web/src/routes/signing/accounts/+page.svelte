@@ -147,7 +147,7 @@
           <span class="pill">{result.products.length} products</span>
           <span class="pill">{result.installedModules.length} installs</span>
         </div>
-        {#if self}<p>Manage your own profile in <a href={link("publishing")}>My publishing</a>. Another operator must review your membership and grants.</p>
+        {#if self}<p>Manage your own profile in <a href={link("programme")}>Builder Programme</a>. Another operator must review your membership and grants.</p>
         {:else if !canManage}<p>Changes are unavailable for this account.</p>{/if}
       </section>
       <nav class="tabs" aria-label="Account details">
@@ -160,7 +160,7 @@
           <h2>Developer profile</h2>
           {#if result.profile}
             <p><strong>{result.profile.displayName}</strong> · {result.profile.status}</p>
-            <p>The developer can edit their own display name, biography and website in My publishing.</p>
+            <p>The developer can edit their own display name, biography and website in Builder Programme.</p>
           {:else if canManage}
             <p>Create a developer profile for <strong>@{result.account.handle}</strong>. They still need to enrol in the Builder Programme themselves. Signing access requires a separate grant.</p>
             <form class="stack" onsubmit={assign}>
@@ -183,7 +183,7 @@
                 {#if result.programme.state !== "TERMINATED"}<button class="button-secondary danger" disabled={!ready} onclick={() => membership("TERMINATED")}>Terminate</button>{/if}
               </div>
             {/if}
-          {:else}<p>Ask @{result.account.handle} to open My publishing and select Enrol. Return here to review their request.</p>{/if}
+          {:else}<p>Ask @{result.account.handle} to open Builder Programme and select Enrol in Builder Programme. Return here to review their request.</p>{/if}
         </section>
       {:else if tab === "Publisher access"}
         <section class="card stack">
