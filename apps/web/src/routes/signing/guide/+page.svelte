@@ -1,33 +1,71 @@
 <script lang="ts">
+  import { link, home, links } from "../../../lib/studio.svelte";
+  import { session } from "../../../lib/session.svelte";
+  import Icon from "../../../lib/StudioIcon.svelte";
+
   const steps = [
-    { title: "Sign in as yourself", role: "Everyone", detail: "Use your own GreenField account. The person who builds, the person who grants authority, and the release approver must use their own sign-ins.", href: "/sign-in", action: "Sign in" },
-    { title: "Set up strong authentication", role: "Operator or approver", detail: "Enable a passkey or authenticator in Security. Before a sensitive action, enter a fresh authenticator code. The confirmation lasts 15 minutes.", href: "/signing?tab=security", action: "Open Security" },
-    { title: "Create a developer profile", role: "Builder", detail: "In My publishing, enter your display name and save. This creates your own profile under your own account.", href: "/signing?tab=publishing", action: "Open My publishing" },
-    { title: "Join the Builder Programme", role: "Builder, then another operator", detail: "The builder clicks Enrol. A different operator checks the request and activates membership in Builder governance. An operator cannot approve their own enrolment.", href: "/signing?tab=builders", action: "Open governance" },
-    { title: "Set up a publisher and product", role: "Builder", detail: "Select your publisher. Create a draft module, panel, or other supported product. Record the exact product ID and the GitHub repository that will hold its source.", href: "/signing?tab=publishing", action: "Open products" },
-    { title: "Prove repository and namespace control", role: "Builder, then another operator", detail: "Connect the GitHub source, commit the displayed control proof on its selected branch, and ask an operator to verify it. The operator also verifies the reserved namespace and publisher ownership.", href: "/signing?tab=builders", action: "Open verification" },
-    { title: "Request product activation", role: "Builder, then another operator", detail: "The owner requests activation and explains why. Another operator reviews and approves it. The product must be ACTIVE before an online signature is requested.", href: "/signing?tab=publishing", action: "Open product requests" },
-    { title: "Issue a bounded signing grant", role: "Grantor", detail: "A grantor opens Signing grants, enters the builder's account ID and publisher, chooses explicit first-party authority only when eligible, and records an audit reason. A third party's first grant is probationary for 30 days. Nobody may grant to themselves.", href: "/signing?tab=grants", action: "Open grants" },
-    { title: "Submit an immutable release", role: "Builder", detail: "Upload a release and its provenance to the registered GitHub repository. Create a release job for its tag, then click Validate. Check the source commit, artifact digest and permission changes.", href: "/signing?tab=publishing", action: "Open release jobs" },
-    { title: "Approve the exact candidate", role: "Authorized approver", detail: "The approver opens the job, reviews its exact facts and SHA-256 digest, records a review evidence reference, and approves those bytes. An old approval must be invalidated and the job validated again before replacement. The creator and signing requester cannot approve their own release.", href: "/signing?tab=approval", action: "Open approval" },
-    { title: "Request Vault-backed signing", role: "Builder", detail: "The builder opens the approved job, acknowledges permission changes, and requests an online signature. Wait for the independent verification receipt; an approval alone does not publish the release.", href: "/signing?tab=publishing", action: "Open signing" },
-    { title: "Publish and install", role: "Builder and recipient", detail: "After the receipt is verified, request publication. Refresh until the registry shows published, then retrieve and install the product through Product Hub on a physical device.", href: "/signing?tab=publishing", action: "Open publication" },
-  ];
+    ["Everyone", "Sign in to Modula", "Use your own email address and password. Keep this tab open while you work. Refreshing the page signs you out.", "overview", "Open signing"],
+    ["Operator", "Confirm your identity", "In Security, choose Set up an authenticator if this is your first time. Scan the QR code, enter the six digits and save the recovery codes privately. Confirm a fresh code before a sensitive action.", "security", "Open security"],
+    ["Builder", "Create a developer profile", "Open My publishing. Enter your public display name, add a biography if you like and save the profile.", "publishing", "Edit my profile"],
+    ["Operator", "Give someone a profile", "As the founder, open Accounts and confirm your identity. Enter the full handle and choose Find account. Check the handle and account ID. Under Profile, enter a display name and reason, then choose Create developer profile. Existing profiles stay with their owners.", "accounts", "Find an account"],
+    ["Builder", "Request membership", "In My publishing, choose Enrol. Your request will show as pending until another operator reviews it. A developer profile alone does not grant signing access.", "publishing", "Open My publishing"],
+    ["Operator", "Review the application", "Find the pending request in Builder governance. Check the account ID and record the reason. Choose Activate if the builder is eligible. Review publisher ownership and verify the namespace before assigning signing access.", "builders", "Review memberships"],
+    ["Builder", "Create a product", "Choose a publisher you own. Enter a product ID, such as digital.modula.example, and a display name. Choose the kind and visibility, then create the draft.", "publishing", "Open products"],
+    ["Builder", "Connect GitHub", "Select the draft. Enter the repository and branch and choose Connect source. Commit the exact proof shown at .well-known/modula-signing-source.json on that branch. Ask another operator to verify it.", "publishing", "Connect a source"],
+    ["Operator", "Verify and activate", "In Builder governance, enter the product ID and source connection ID. Check the repository proof. The owner must request activation in My publishing. Review that request, record your reason and approve it when eligible.", "builders", "Open governance"],
+    ["Operator", "Issue signing access", "Choose Signing grants. Verify the publisher and builder IDs. Select first-party authority only for eligible Modula releases. The first third-party grant is a 30-day trial. Standard grants run for 365 days. Enter a reason and confirm. You cannot grant to yourself.", "grants", "Manage grants"],
+    ["Builder", "Validate the release", "Publish the tagged package and provenance to the registered GitHub repository. In My publishing, enter the tag, create the release job and select Validate release. Refresh the job and send its ID to the approver.", "publishing", "Open release jobs"],
+    ["Approver", "Check the exact candidate", "Confirm your identity and load the job ID. Check its source commit, package digest, evidence and permission changes. Approve only the exact candidate you reviewed. If it changes, invalidate the old approval and have the builder validate again.", "approval", "Review a release"],
+    ["Builder", "Request a signature", "Refresh the approved job. Review the permission changes, tick the acknowledgement and choose Request online signature. Wait for the independent verification receipt. The signing key stays in Vault.", "publishing", "Open release jobs"],
+    ["Builder", "Publish and test", "Check the receipt, confirm the publish action and refresh the job until it shows published. Have a different eligible account install and open the product through Product Hub on a physical device.", "publishing", "Open publication"],
+    ["Builder", "Optional · Invite testers", "Choose a product, set a lifetime of 1–90 days and choose how many accounts can redeem the code. Copy it immediately and share it privately with the product ID. Revoking the code stops new redemptions. It does not remove existing access.", "codes", "Manage codes"],
+  ] as const;
+  let filter = $state("All");
+  let search = $state("");
+  let visible = $derived(steps.map(([role,title,detail,id,action],i) => ({role,title,detail,id,action,number:i+1}))
+    .filter(s => (filter === "All" || s.role === filter || s.role === "Everyone") &&
+      (s.title + " " + s.detail).toLowerCase().includes(search.trim().toLowerCase())));
+  let handle = $derived(session.snapshot.account?.primaryHandle?.toLowerCase() ?? "");
 </script>
 
-<svelte:head><title>Signing guide — Modula</title></svelte:head>
-<div class="workbench stack">
-  <header class="workbench-heading"><span class="workbench-eyebrow">MODULA · STEP-BY-STEP</span><h1>Publish with online signing</h1><p class="subtitle">Follow these steps in order. Each action goes through the account and authority shown beside it.</p><a class="button-secondary" href="/signing">Back to signing workbench</a></header>
-  <ol class="workbench-grid guide-steps">
-    {#each steps as step, index}
-      <li class="card stack"><span class="workbench-step">STEP {String(index + 1).padStart(2, "0")} · {step.role.toUpperCase()}</span><h2>{step.title}</h2><p>{step.detail}</p><a class="button-secondary" href={step.href}>{step.action}</a></li>
+<svelte:head><title>Step-by-step guide · Modula Signing</title></svelte:head>
+
+<div class="workbench stack guide">
+  <header class="workbench-heading">
+    <h1>Step-by-step guide</h1>
+    <p class="subtitle">Follow a release from developer setup to installation. Choose a role to focus on your part.</p>
+  </header>
+  <div class="field"><label for="guide-search">Search steps</label><input id="guide-search" type="search" bind:value={search} placeholder="Try profile, activation or signature" /></div>
+  <nav class="tabs" aria-label="Filter by role">
+    {#each ["All", "Builder", "Operator", "Approver"] as role}
+      <button type="button" aria-pressed={filter === role} onclick={() => (filter = role)}>{role}</button>
+    {/each}
+  </nav>
+  <ol>
+    {#each visible as step (step.number)}
+      <li class="card">
+        <span class="tile-icon">{String(step.number).padStart(2,"0")}</span>
+        <div>
+          <span class="overline">{step.role}</span>
+          <h2>{step.title}</h2>
+          <p>{step.detail}</p>
+          {#if !handle || links(handle).some(item => item.id === step.id)}
+            <a href={link(step.id)}>{step.action}<Icon name="arrow" size={16}/></a>
+          {/if}
+        </div>
+      </li>
+    {:else}
+      <li>No matching steps. Try a different role or search.</li>
     {/each}
   </ol>
-  <p class="workbench-footnote">This guide describes the governed release-job path. Keys remain in Vault; the page never holds a private signing key.</p>
+  <a href={home}>Return to signing</a>
 </div>
 
 <style>
-  .guide-steps { list-style: none; padding: 0; margin: 0; }
-  .guide-steps .card { display: flex; flex-direction: column; }
-  .guide-steps .button-secondary { align-self: flex-start; margin-top: auto; }
+  .guide { max-width: 860px; margin: auto; }
+  ol { padding: 0; list-style: none; }
+  li { display: flex; gap: 18px; align-items: flex-start; }
+  h2 { margin-top: 6px; }
+  a { display: inline-flex; gap: 8px; align-items: center; }
+  @media(max-width: 500px) { li { gap: 10px; } .tile-icon { width: 30px; height: 30px; } }
 </style>

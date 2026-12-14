@@ -264,7 +264,8 @@ export class SessionManager {
     try {
       return await this.rawFetch(path, bearer, init);
     } catch (error) {
-      if (!(error instanceof ApiError) || !error.isUnauthenticated) throw error;
+      // Replaying a sensitive action cannot provide the requested second factor.
+      if (!(error instanceof ApiError) || !error.isUnauthenticated || error.code === "STEP_UP_REQUIRED") throw error;
       const fresh = await this.refreshTokens();
       return this.rawFetch(path, fresh.accessToken, init);
     }

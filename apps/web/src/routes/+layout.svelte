@@ -2,6 +2,9 @@
   import { onMount } from "svelte";
   import { session } from "../lib/session.svelte";
   import "../app.css";
+  import "../studio.css";
+  import { signingSite } from "../lib/studio.svelte";
+  import StudioShell from "../lib/StudioShell.svelte";
 
   let { children } = $props();
 
@@ -17,6 +20,9 @@
   }
 </script>
 
+{#if signingSite}
+  <StudioShell {signOut}>{@render children()}</StudioShell>
+{:else}
 <div class="shell">
   <header class="shell-header">
     <div class="shell-header-inner">
@@ -45,3 +51,4 @@
     Modula on the web · API api.modula.digital
   </footer>
 </div>
+{/if}

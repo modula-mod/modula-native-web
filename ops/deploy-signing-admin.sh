@@ -21,7 +21,8 @@ npm ci
 npm run typecheck
 npm run check:web
 npm test
-npm run build
+VITE_SIGNING_SITE=true npm run build
+grep -q 'data-signing-home' apps/web/build/index.html
 
 site_root=/var/www/sign.modula.digital
 release_dir="$site_root/releases/$expected_sha"
@@ -30,7 +31,7 @@ rsync -a --delete apps/web/build/ "$release_dir/"
 # rsync -a preserves the build tree's umask (often 0700/0600 for root).
 # This tree contains only public static assets and must be readable by Nginx.
 chmod -R a+rX "$release_dir"
-for page in signing.html signing/guide.html signing/accounts.html 200.html; do
+for page in index.html guide.html accounts.html sign-in.html 200.html; do
   runuser -u www-data -- test -r "$release_dir/$page"
 done
 
@@ -101,9 +102,15 @@ fi
 ln -sfn "$release_dir" "$site_root/current.next"
 mv -Tf "$site_root/current.next" "$site_root/current"
 systemctl reload nginx
-for page in signing signing/guide signing/accounts; do
-  curl --noproxy '*' --retry 5 --retry-delay 2 --retry-all-errors --fail --silent --show-error \
-    --resolve sign.modula.digital:443:87.106.40.136 "https://sign.modula.digital/$page" >/dev/null
+for page in '' guide accounts sign-in; do
+  # A redirect or the SPA fallback would also pass curl --fail. Check the actual release.
+  for attempt in {1..5}; do
+    if curl --noproxy '*' --fail --silent --show-error --max-time 10 \
+      --resolve sign.modula.digital:443:87.106.40.136 "https://sign.modula.digital/$page" \
+      | cmp -s - "$release_dir/${page:-index}.html"; then break; fi
+    if (( attempt == 5 )); then echo "Page /$page failed release verification" >&2; false; fi
+    sleep 2
+  done
 done
 trap - ERR
 rm -f "$config_new" "$previous_config"
