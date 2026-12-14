@@ -43,7 +43,7 @@
     </dl>
     <div class="row-between">
       <div class="small muted">Profile · {board.profile?.status ?? "Missing"}<br/>Programme · {board.programme?.state ?? "Not enrolled"}</div>
-      <a class="button-primary button-inline" href={link("publishing")}>{next}<Icon name="arrow"/></a>
+      <a class="button-primary button-inline" href={link(board.profile?.status === "ACTIVE" && board.programme?.state === "ACTIVE" ? "publishing" : "programme")}>{next}<Icon name="arrow"/></a>
     </div>
   {:else if busy}<p role="status">Loading publishing activity…</p>{/if}
 </section>

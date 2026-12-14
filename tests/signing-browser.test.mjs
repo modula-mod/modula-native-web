@@ -10,7 +10,7 @@ const build = resolve("apps/web/build");
 const product = { productId: "test.sample", displayName: "Sample", state: "ACTIVE" };
 const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
 
-async function openSite(t, width, operator = true) {
+async function openSite(t, width, operator = true, { programmeEntry = false, noHistory = false } = {}) {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || "/usr/bin/google-chrome" });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 900 } });
@@ -26,6 +26,10 @@ async function openSite(t, width, operator = true) {
     installedModules: [], truncated: {},
   };
   const codes = [];
+  let profile = operator ? { displayName: "Operator", biography: "", website: null, status: "ACTIVE" } : null;
+  let programme = operator ? { state: "ACTIVE" } : null;
+  const publishers = [{ publisherId: "example", displayName: "Example", status: "verified", namespaces: [] }];
+  const organisations = [{ displayName: "Invite", slug: "invite", organisationId: "team", role: "MEMBER", state: "INVITED" }];
   page.on("pageerror", e => errors.push(e.message));
   page.on("dialog", dialog => dialog.accept());
   await page.route("**/*", async route => {
@@ -49,10 +53,35 @@ async function openSite(t, width, operator = true) {
       case "/v1/accounts/me":
         return ok({ accountId: "signed-in", primaryHandle: operator ? "modula.digital" : "member", status: "active" });
       case "/v1/developer/board":
-        return ok({ profile: null, programme: null, products: [product], counts: { products: 1, builds: 0, releases: 0, pendingReviews: 0 } });
+        return ok({ profile, programme, organisations, products: [product], counts: { products: 1, builds: 0, releases: 0, pendingReviews: 0 } });
+      case "/v1/developer/profile":
+        writes.push([request.method(), path, request.postDataJSON()]);
+        profile = { ...request.postDataJSON(), status: "ACTIVE" };
+        return ok(profile);
+      case "/v1/developer/programme/enrol":
+        writes.push([request.method(), path, request.postDataJSON()]);
+        programme = { state: "PENDING" };
+        return ok(programme);
       case "/v1/developer/publishers":
-        return ok([{ publisherId: "example", displayName: "Example", namespaces: [] }]);
-      case "/v1/developer/signing-grants": return ok([]);
+        if (request.method() === "GET") return ok(publishers);
+        writes.push([request.method(), path, request.postDataJSON()]);
+        publishers.push({ ...request.postDataJSON(), status: "pending", namespaces: [] });
+        return ok(publishers.at(-1));
+      case "/v1/developer/publishers/sample-team/namespaces":
+        writes.push([request.method(), path, request.postDataJSON()]);
+        publishers.at(-1).namespaces.push({ ...request.postDataJSON(), verified: false });
+        return ok({ verified: false });
+      case "/v1/developer/organisations":
+        writes.push([request.method(), path, request.postDataJSON()]);
+        organisations.push({ ...request.postDataJSON(), role: "OWNER", state: "ACTIVE", organisationId: "my-team" });
+        return ok(organisations.at(-1));
+      case "/v1/developer/organisations/team/invitations/accept":
+        writes.push([request.method(), path, request.postDataJSON()]);
+        organisations[0].state = "ACTIVE";
+        return ok(organisations[0]);
+      case "/v1/developer/signing-grants":
+        if (noHistory) return route.fulfill({ status: 503, json: { ok: false, error: { code: "UNAVAILABLE", message: "Unavailable" } } });
+        return ok([]);
       case "/v1/developer/products/test.sample": return ok({ product, sources: [] });
       case "/v1/publisher/modules/test.sample/github-releases":
         return ok([
@@ -93,15 +122,46 @@ async function openSite(t, width, operator = true) {
     await page.getByRole("heading", { name, level: 1, exact: true }).waitFor();
   }
   await page.goto(origin + "/", { waitUntil: "networkidle" });
+  if (programmeEntry) {
+    await page.getByRole("link", { name: "Join the Builder Programme" }).click();
+    await page.getByRole("link", { name: "Return to signing" }).waitFor();
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth));
+  }
   await page.fill("#auth-email", "sample@example.invalid");
   await page.fill("#auth-password", "fixture");
   await button("Sign in").click();
-  await page.getByRole("heading", { name: "Overview" }).waitFor();
-  assert.equal(page.url(), origin + "/");
+  await page.getByRole("heading", { name: programmeEntry ? "Builder Programme" : "Overview", level: 1 }).waitFor();
+  assert.equal(page.url(), origin + (programmeEntry ? "/?tab=programme" : "/"));
   return { page, open, button, writes, errors, lookups: () => lookups };
 }
 
 for (const width of [390, 1440]) {
+  test("self-enrolment from sign-in stays pending and cannot repeat at " + width + "px", async t => {
+    const { page, open, button, writes, errors } = await openSite(t, width, false,
+      { programmeEntry: true, noHistory: width === 390 });
+    const enrol = button("Enrol in Builder Programme");
+    await enrol.waitFor();
+    assert.equal(await enrol.isDisabled(), true);
+    if (width === 390) await page.getByText("Unavailable", { exact: true }).waitFor();
+    await page.fill("#profile-name", " Builder ");
+    await page.fill("#profile-site", "https://example.org");
+    await button("Create my profile").click();
+    await button("Save my profile").waitFor();
+    await enrol.click();
+    await page.getByText("Application pending").waitFor();
+    assert.equal(await enrol.count(), 0);
+    assert.equal(await page.getByText("Manage other builders").count(), 0);
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth));
+    await open("My publishing");
+    await page.getByRole("link", { name: "Developer profile and enrolment" }).click();
+    await page.getByText("Application pending").waitFor();
+    assert.deepEqual(writes, [
+      ["PUT", "/v1/developer/profile", { displayName: "Builder", biography: "", website: "https://example.org" }],
+      ["POST", "/v1/developer/programme/enrol", {}],
+    ]);
+    assert.deepEqual(errors, []);
+  });
+
   test("founder profile and tester invitations at " + width + "px", async t => {
     const { page, open, button, writes, errors, lookups } = await openSite(t, width);
     await open("Accounts");
@@ -140,6 +200,41 @@ for (const width of [390, 1440]) {
     assert.deepEqual(errors, []);
   });
 }
+
+test("enrolled founder can open administration and request separate publisher and organisation access", async t => {
+  const { page, open, button, writes, errors } = await openSite(t, 1440);
+  await open("Builder Programme");
+  await page.getByText("Membership active").waitFor();
+  assert.equal(await button("Enrol in Builder Programme").count(), 0);
+  const admin = page.getByRole("region", { name: "Programme administration" });
+  for (const [name, path] of [["Accounts", "/accounts"], ["Builder governance", "/?tab=builders"], ["Signing grants", "/?tab=grants"]]) {
+    assert.equal(await admin.getByRole("link", { name }).getAttribute("href"), path);
+  }
+  await page.getByText("Register a publisher", { exact: true }).click();
+  await page.fill("#publisher-name", "Sample team");
+  await page.fill("#publisher-id", "sample-team");
+  await button("Register publisher").click();
+  await page.getByText("Publisher registered for review.").waitFor();
+  await page.getByText("Request a namespace", { exact: true }).click();
+  assert.equal(await page.inputValue("#claim-for"), "sample-team");
+  await page.fill("#namespace", "org.sample");
+  await button("Request verification").click();
+  await page.getByText("org.sample · Unverified").waitFor();
+  await button("Accept invitation").click();
+  await page.getByText("MEMBER · ACTIVE").waitFor();
+  await page.getByText("Create an organisation", { exact: true }).click();
+  await page.fill("#org-name", "Sample studio");
+  await page.fill("#org-slug", "sample-studio");
+  await button("Create organisation").click();
+  await page.getByText("OWNER · ACTIVE").waitFor();
+  assert.deepEqual(writes, [
+    ["POST", "/v1/developer/publishers", { publisherId: "sample-team", displayName: "Sample team" }],
+    ["POST", "/v1/developer/publishers/sample-team/namespaces", { namespace: "org.sample" }],
+    ["POST", "/v1/developer/organisations/team/invitations/accept", {}],
+    ["POST", "/v1/developer/organisations", { displayName: "Sample studio", slug: "sample-studio" }],
+  ]);
+  assert.deepEqual(errors, []);
+});
 
 test("ordinary account receives no operator actions on direct navigation", async t => {
   const { page, errors, lookups } = await openSite(t, 1280, false);
