@@ -1,139 +1,10 @@
-/* modula web design system.
-   Tokens are the native design contract v3 (accent #369CAA, lavender, eight
-   themes), not a third modula look invented for the browser. Material/glass
-   is reserved for shell chrome and panels; content uses stable surfaces, and
-   the feed is frameless — no card, no drop blur, no shadow on a post. */
-
-:root {
-  --accent: #369caa;
-  --accent-strong: #2b7f8c;
-  --on-accent: #fff;
-  --lavender-mist: #f1edff;
-  --lavender: #c8bbf6;
-  --lavender-deep: #8b78e6;
-  --success: #248a3d;
-  --warning: #b25e00;
-  --danger: #d70015;
-
-  --canvas: #f6f8fa;
-  --surface: #ffffff;
-  --elevated: #e9eef2;
-  --text-1: #11161b;
-  --text-2: #4e5a63;
-  --text-3: #5f6d78;
-  --separator: rgb(0 0 0 / 0.08);
-  --chrome: rgb(246 248 250 / 0.82);
-  --tint: rgb(54 156 170 / 0.12);
-  --lavender-stage: #f1edff;
-
-  --radius-s: 10px;
-  --radius-m: 16px;
-  --radius-l: 24px;
-  --radius-xl: 26px;
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --shadow-low: 0 1px 4px rgb(0 0 0 / 0.06);
-  --shadow-medium: 0 4px 12px rgb(0 0 0 / 0.1);
-  --shadow-high: 0 10px 24px rgb(0 0 0 / 0.16);
-  color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    --canvas: #16181d; --surface: #1e2128; --elevated: #282d36;
-    --text-1: #f2f4f7; --text-2: #b7bfc9; --text-3: #929dab;
-    --separator: rgb(255 255 255 / 0.1); --chrome: rgb(22 24 29 / 0.82);
-    --tint: rgb(54 156 170 / 0.2); --lavender-stage: #241f3d;
-    --success: #30d158; --warning: #ff9f0a; --danger: #ff453a;
-    color-scheme: dark;
-  }
-}
-
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="paper"] {
-  --canvas: #faf6ee; --surface: #fffcf5; --elevated: #f0e7d8;
-  --text-1: #221c13; --text-2: #5c5140; --text-3: #6e624d;
-  --separator: rgb(0 0 0 / 0.09); --chrome: rgb(250 246 238 / 0.85);
-  --lavender-stage: #f1edff; color-scheme: light;
-}
-:root[data-theme="dark"] {
-  --canvas: #16181d; --surface: #1e2128; --elevated: #282d36;
-  --text-1: #f2f4f7; --text-2: #b7bfc9; --text-3: #929dab;
-  --separator: rgb(255 255 255 / 0.1); --chrome: rgb(22 24 29 / 0.82);
-  --tint: rgb(54 156 170 / 0.2); --lavender-stage: #241f3d;
-  --success: #30d158; --warning: #ff9f0a; --danger: #ff453a; color-scheme: dark;
-}
-:root[data-theme="dim"] {
-  --canvas: #1d242e; --surface: #26303c; --elevated: #313d4b;
-  --text-1: #eef2f6; --text-2: #c0cad5; --text-3: #a2b1bf;
-  --separator: rgb(255 255 255 / 0.1); --chrome: rgb(29 36 46 / 0.82);
-  --tint: rgb(54 156 170 / 0.22); --lavender-stage: #2a2450;
-  --success: #30d158; --warning: #ff9f0a; --danger: #ff453a; color-scheme: dark;
-}
-:root[data-theme="oled"] {
-  --canvas: #000000; --surface: #0d0e10; --elevated: #17191d;
-  --text-1: #ffffff; --text-2: #b9bec6; --text-3: #8e959f;
-  --separator: rgb(255 255 255 / 0.14); --chrome: rgb(0 0 0 / 0.85);
-  --tint: rgb(54 156 170 / 0.22); --lavender-stage: #17122e;
-  --success: #30d158; --warning: #ff9f0a; --danger: #ff453a; color-scheme: dark;
-}
-:root[data-theme="midnight"] {
-  --canvas: #0b1220; --surface: #121c30; --elevated: #1a2740;
-  --text-1: #eef3ff; --text-2: #b2c2e0; --text-3: #8a9cc0;
-  --separator: rgb(255 255 255 / 0.1); --chrome: rgb(11 18 32 / 0.82);
-  --tint: rgb(54 156 170 / 0.22); --lavender-stage: #1c1745;
-  --success: #30d158; --warning: #ff9f0a; --danger: #ff453a; color-scheme: dark;
-}
-:root[data-theme="forest"] {
-  --canvas: #0d1712; --surface: #14211a; --elevated: #1c2e23;
-  --text-1: #edf5ee; --text-2: #b1c6b5; --text-3: #879d8c;
-  --separator: rgb(255 255 255 / 0.1); --chrome: rgb(13 23 18 / 0.82);
-  --tint: rgb(54 156 170 / 0.22); --lavender-stage: #1d1a38;
-  --success: #30d158; --warning: #ff9f0a; --danger: #ff453a; color-scheme: dark;
-}
-:root[data-theme="plum"] {
-  --canvas: #191118; --surface: #221822; --elevated: #2e2130;
-  --text-1: #f7eef4; --text-2: #cfb6c8; --text-3: #a68ba0;
-  --separator: rgb(255 255 255 / 0.1); --chrome: rgb(25 17 24 / 0.82);
-  --tint: rgb(54 156 170 / 0.22); --lavender-stage: #2b1e45;
-  --success: #30d158; --warning: #ff9f0a; --danger: #ff453a; color-scheme: dark;
-}
-
-* { box-sizing: border-box; }
-
-html {
-  background: var(--canvas);
-  scroll-behavior: smooth;
-}
-
-body {
-  margin: 0;
-  background: var(--canvas);
-  color: var(--text-1);
-  font-family: -apple-system, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  font-size: 1.0625rem;
-  line-height: 1.45;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-}
-
-button, input, textarea, select { font: inherit; color: inherit; }
-button { cursor: pointer; }
-button:disabled { cursor: default; opacity: 0.55; }
-h1, h2, h3, p { margin: 0; }
-a { color: var(--accent-strong); }
-img { display: block; }
-.icon { flex: none; }
-
-:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: 6px;
-}
-
-.visually-hidden {
-  position: absolute; width: 1px; height: 1px; margin: -1px;
-  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
-}
+/* modula web shell and surfaces.
+   R0 design restart: tokens and base live in styles/; this file keeps the
+   existing shell and surface rules until R1 primitives and R2 chrome
+   replace them slice by slice. Import order is the cascade: tokens first,
+   then base, then everything below. */
+@import "./styles/tokens.css";
+@import "./styles/base.css";
 
 .eyebrow {
   color: var(--accent-strong);
@@ -209,7 +80,7 @@ img { display: block; }
   background: linear-gradient(135deg,
     hsl(var(--avatar-hue, 188) 42% 42%),
     hsl(calc(var(--avatar-hue, 188) + 48) 48% 58%));
-  color: #fff; font-weight: 700; letter-spacing: 0.01em;
+  color: var(--white); font-weight: 700; letter-spacing: 0.01em;
 }
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
 .avatar.placeholder { width: 40px; height: 40px; background: var(--elevated); }
@@ -217,7 +88,7 @@ img { display: block; }
 .verified {
   display: inline-grid; place-items: center; flex: none;
   width: 18px; height: 18px; border-radius: 999px;
-  background: var(--accent); color: #fff; vertical-align: -3px;
+  background: var(--accent); color: var(--white); vertical-align: -3px;
 }
 .verified.large { width: 22px; height: 22px; }
 .focus-dot {
@@ -408,7 +279,7 @@ img { display: block; }
   position: absolute; top: -7px; right: -10px;
   min-width: 19px; height: 19px; padding: 0 5px;
   display: grid; place-items: center;
-  border-radius: 999px; background: var(--accent); color: #fff;
+  border-radius: 999px; background: var(--accent); color: var(--white);
   font-size: 0.68rem; font-weight: 750;
 }
 .nav-kbd, kbd {
@@ -579,7 +450,7 @@ img { display: block; }
 .media-play {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
   padding: 10px 18px; border-radius: 999px;
-  background: rgb(0 0 0 / 0.72); color: #ffffff;
+  background: rgb(0 0 0 / 0.72); color: var(--white);
   font-size: 0.95rem; font-weight: 650; white-space: nowrap;
 }
 .attachment-row {
@@ -680,7 +551,7 @@ img { display: block; }
   background:
     radial-gradient(circle at 18% 20%, rgb(200 187 246 / 0.85), transparent 46%),
     radial-gradient(circle at 86% 10%, rgb(54 156 170 / 0.8), transparent 50%),
-    linear-gradient(120deg, #2b7f8c, #369caa 46%, #8b78e6);
+    linear-gradient(120deg, var(--accent-strong), var(--accent) 46%, var(--lavender-deep));
 }
 .identity-head {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 14px;
@@ -925,13 +796,13 @@ img { display: block; }
 .theme-choice small { color: var(--text-3); line-height: 1.25; }
 .theme-swatch {
   width: 100%; height: 34px; padding: 6px;
-  border: 1px solid var(--separator); border-radius: 9px; background: #f6f8fa;
+  border: 1px solid var(--separator); border-radius: 9px; background: var(--swatch-light);
 }
 .theme-swatch span { display: block; width: 46%; height: 100%; border-radius: 6px; background: var(--accent); }
-.theme-system .theme-swatch { background: linear-gradient(90deg, #f6f8fa 50%, #16181d 50%); }
-.theme-dim .theme-swatch { background: #1d242e; }
-.theme-dark .theme-swatch { background: #16181d; }
-.theme-oled .theme-swatch { background: #000; }
+.theme-system .theme-swatch { background: linear-gradient(90deg, var(--swatch-light) 50%, var(--swatch-dark) 50%); }
+.theme-dim .theme-swatch { background: var(--swatch-dim); }
+.theme-dark .theme-swatch { background: var(--swatch-dark); }
+.theme-oled .theme-swatch { background: var(--black); }
 .segmented {
   display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
   padding: 4px; border-radius: 999px; background: var(--elevated);
@@ -952,7 +823,7 @@ img { display: block; }
   transition: transform 0.16s var(--ease);
 }
 .switch.on { background: var(--accent); }
-.switch.on span { transform: translateX(22px); background: #fff; }
+.switch.on span { transform: translateX(22px); background: var(--white); }
 .not-yet { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
 .not-yet li { padding: 11px 0; border-top: 1px solid var(--separator); color: var(--text-2); }
 .settings > .danger-outline { justify-self: start; }
@@ -1093,12 +964,20 @@ img { display: block; }
   backdrop-filter: none; -webkit-backdrop-filter: none;
 }
 
+/* Increased contrast must at least tie the theme selectors in tokens.css:
+   themed and system-dark roots are both specificity 0,2,0, so a plain root
+   rule loses to them despite coming later. Name both root shapes; this
+   file loads after the token imports, so the tie resolves here. */
 @media (prefers-contrast: more) {
-  :root { --text-2: var(--text-1); --text-3: var(--text-1); --separator: rgb(127 127 127 / 0.55); }
+  :root:not([data-theme]),
+  :root[data-theme] {
+    --text-2: var(--text-2-hc); --text-3: var(--text-2-hc);
+    --separator: var(--separator-hc);
+  }
 }
 :root[data-increase-contrast] {
-  --text-2: var(--text-1); --text-3: var(--text-1);
-  --separator: rgb(127 127 127 / 0.55);
+  --text-2: var(--text-2-hc); --text-3: var(--text-2-hc);
+  --separator: var(--separator-hc);
 }
 
 /* ---- web v2: real brand, workspace, density, direction ----------------- */
@@ -1161,7 +1040,7 @@ img { display: block; }
 .feed-filters summary:hover, .feed-filters[open] summary { color: var(--text-1); }
 .filter-count {
   min-width: 20px; height: 20px; padding: 0 6px; display: grid; place-items: center;
-  border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.72rem;
+  border-radius: 999px; background: var(--accent); color: var(--white); font-size: 0.72rem;
 }
 .filter-menu {
   position: absolute; z-index: 50; top: calc(100% + 8px); inset-inline-end: 10px;
@@ -1283,7 +1162,7 @@ img { display: block; }
    --chrome derives from each canvas (Standard dark, Dim blue-charcoal,
    OLED true black), never a grey wash over black. */
 .centre-head{box-shadow:0 18px 24px -22px var(--canvas)}
-.centre-head::after{content:"";position:absolute;inset-inline:0;top:100%;height:18px;pointer-events:none;background:linear-gradient(var(--chrome),transparent);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);mask-image:linear-gradient(#000,transparent)}
+.centre-head::after{content:"";position:absolute;inset-inline:0;top:100%;height:18px;pointer-events:none;background:linear-gradient(var(--chrome),transparent);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);mask-image:linear-gradient(var(--black),transparent)}
 :root[data-reduce-transparency] .centre-head::after{display:none}
 @media(prefers-reduced-transparency:reduce){.centre-head::after{display:none}}
 .liquid-feed{min-height:44px;padding:0 16px;border:1px solid var(--separator);border-radius:999px;background:var(--tint);color:var(--text-1);font-weight:750}
