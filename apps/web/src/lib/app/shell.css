@@ -1122,9 +1122,20 @@ img { display: block; }
 /* Logical edges so RTL mirrors the shell, not just the text. */
 .rail { border-right: 0; border-inline-end: 1px solid var(--separator); }
 .centre { border-right: 0; border-inline-end: 1px solid var(--separator); }
-.nav-item, .identity-capsule, .activity-row, .district-rail button, .search-entry { text-align: start; }
+.nav-item, .identity-capsule, .activity-row, .district-rail button, .search-entry,
+.topic, .person-main, .theme-choice { text-align: start; }
 .nav-kbd { margin-left: 0; margin-inline-start: auto; }
 [dir="rtl"] .waiting-row .icon, [dir="rtl"] .command-list .icon { transform: scaleX(-1); }
+[dir="rtl"] .switch.on span { transform: translateX(-22px); }
+/* The mobile rule above removed the centre border; the logical edge here
+   must not quietly re-add it. */
+@media (max-width: 700px) { .centre { border-inline-end: 0; } }
+/* 701-900px the rail is 78px: the flower alone fits, flower plus wordmark
+   (about 144px) does not, collapsed choice or not. Four classes deep so it
+   outranks the theme rules that display the dark wordmark. */
+@media (max-width: 900px) {
+  .shell .rail .rail-wordmark .brand-wordmark { display: none; }
+}
 
 /* Collapsed sidebar (desktop choice, kept in this browser). */
 @media (min-width: 901px) {
@@ -1174,6 +1185,16 @@ img { display: block; }
   border-top: 1px solid var(--separator); background: none; color: var(--text-1); text-align: start;
 }
 .waiting-row:hover strong { color: var(--accent-strong); }
+.waiting-note { color: var(--text-3); font-size: 0.9rem; }
+/* The centre-column home for waiting, at the top of Activity: requests are
+   answerable at every width, not only while the context rail is shown. */
+.waiting-centre {
+  display: grid; gap: 10px; margin: 16px 18px 4px; padding: 18px;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--separator));
+  border-radius: var(--radius-m); background: var(--surface);
+}
+.waiting-centre h2 { font-size: 1.12rem; letter-spacing: -0.01em; margin: 0; }
+.waiting-centre > p { color: var(--text-2); font-size: 0.95rem; }
 .waiting-strip { display: none; }
 @media (max-width: 1100px) {
   .waiting-strip {

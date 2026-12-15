@@ -50,17 +50,21 @@
     activityTypeLabel,
     activityTypes,
     applyFeedFilters,
-    feedFilterPatch,
+    createFeedFilterWriter,
     feedFiltersFromPreferences,
     filterCommands,
     isSettingsSection,
     normalizeDensity,
     normalizeDirection,
     viewActivity,
+    waitingFailures,
+    waitingPending,
+    waitingPhase,
     DEFAULT_FEED_FILTERS,
     type CommandId,
     type FeedFilters,
     type SettingsSectionId,
+    type WaitingSource,
   } from "./workspace";
   import { createRequestSequencer } from "./requests";
 
@@ -146,25 +150,54 @@
   // localStorage — never a token, never account data.
   let collapsed = $state(false);
   let shortcutsOpen = $state(false);
+  let shortcutsElement = $state<HTMLElement | null>(null);
+  let shortcutsInvoker: HTMLElement | null = null;
   let settingsTarget = $state<SettingsSectionId | null>(null);
+  // Waiting on you has four sources, each with its own state: quiet may
+  // only be said once every one of them resolved ready, and a failure is
+  // named per source, never folded into one vague error or an empty.
   let followRequests = $state<FollowRequest[]>([]);
-  let waitingError = $state("");
-  let waitingState = $state<Load>("loading");
+  let followRequestsMore = $state(false);
+  let requestState = $state<Load>("loading");
+  let requestError = $state("");
+  let requestActionError = $state("");
   let permissionReviews = $state<Installed[]>([]);
+  let installedState = $state<Load>("loading");
+  let installedError = $state("");
   let requestBusy = $state("");
   let activityFilter = $state("all");
   let activityQuery = $state("");
   let feedFilters = $state<FeedFilters>({ ...DEFAULT_FEED_FILTERS });
   let filterError = $state("");
+  let feedPrefsState = $state<Load>("loading");
+  let feedPrefsError = $state("");
+  let feedModeChosen = false;
+  const filterWriter = createFeedFilterWriter({
+    read: () => feedFilters,
+    write: (filters) => (feedFilters = filters),
+    patch: (patch) => api.patchAppPreferences(patch),
+    onError: (error) => (filterError = error ? appErrorMessage(error) : ""),
+  });
   const shownPosts = $derived(applyFeedFilters(posts, feedFilters));
   const shownActivity = $derived(viewActivity(activity, activityFilter, activityQuery));
   const commands = $derived(filterCommands(searchQuery));
 
   const unread = $derived(unreadCount(activity));
-  const waitingCount = $derived(
-    followRequests.length + unread + permissionReviews.length +
-      (companionState === "ready" && companion && !companion.name ? 1 : 0),
+  const unnamedMoliboo = $derived(companionState === "ready" && !!companion && !companion.name);
+  // What the centre column answers (Activity itself shows the unread).
+  const centreWaitingCount = $derived(
+    followRequests.length + permissionReviews.length + (unnamedMoliboo ? 1 : 0),
   );
+  const waitingCount = $derived(centreWaitingCount + unread);
+  const waitingSources = $derived<WaitingSource[]>([
+    { label: "Follow requests", state: requestState, message: requestError },
+    { label: "Activity", state: activityState, message: activityError },
+    { label: "Permission reviews", state: installedState, message: installedError },
+    { label: "Your Moliboo", state: companionState, message: companionError },
+  ]);
+  // The Activity view reports its own failure itself; its waiting section
+  // carries the other three, so nothing is said twice or not at all.
+  const centreWaitingSources = $derived(waitingSources.filter((s) => s.label !== "Activity"));
   const titles: Record<View, string> = {
     home: "Home",
     discover: "Discover",
@@ -201,6 +234,7 @@
       const loaded = await api.moliboo();
       if (!isCurrent()) return;
       companion = loaded;
+      companionError = "";
       companionState = "ready";
     } catch (e) {
       if (!isCurrent()) return;
@@ -250,6 +284,9 @@
   }
 
   function setFeedMode(mode: FeedMode) {
+    // A mode picked by hand is never overridden by the preferences read
+    // still in flight behind it.
+    feedModeChosen = true;
     if (mode === feedMode && feedState === "ready") return;
     feedMode = mode;
     void loadFeed(mode);
@@ -454,46 +491,73 @@
     }
   }
 
-  async function loadWaiting() {
-    waitingState = "loading";
-    const [requests, installed] = await Promise.allSettled([
-      api.followRequests(),
-      api.installed(),
-    ]);
-    const failures: string[] = [];
-    if (requests.status === "fulfilled") followRequests = requests.value;
-    else failures.push(appErrorMessage(requests.reason));
-    if (installed.status === "fulfilled") {
-      permissionReviews = installed.value.filter((i) => i.permissionReviewRequired);
-    } else failures.push(appErrorMessage(installed.reason));
-    waitingError = failures[0] ?? "";
-    waitingState = failures.length === 2 ? "error" : "ready";
+  async function loadFollowRequests() {
+    requestState = "loading";
+    try {
+      const page = await api.followRequests();
+      followRequests = page.items;
+      followRequestsMore = page.hasMore;
+      requestError = "";
+      requestState = "ready";
+    } catch (e) {
+      requestError = appErrorMessage(e);
+      requestState = "error";
+    }
+  }
+
+  async function loadInstalledReviews() {
+    installedState = "loading";
+    try {
+      permissionReviews = (await api.installed()).filter((i) => i.permissionReviewRequired);
+      installedError = "";
+      installedState = "ready";
+    } catch (e) {
+      installedError = appErrorMessage(e);
+      installedState = "error";
+    }
+  }
+
+  function loadWaiting() {
+    void loadFollowRequests();
+    void loadInstalledReviews();
   }
 
   async function answerRequest(request: FollowRequest, accept: boolean) {
     if (requestBusy) return;
     requestBusy = request.id;
-    waitingError = "";
+    requestActionError = "";
     try {
       await api.answerFollowRequest(request.id, accept);
       followRequests = followRequests.filter((r) => r.id !== request.id);
+      // More were waiting behind the loaded page: bring the next in
+      // instead of letting the count quietly shrink below the truth.
+      if (followRequestsMore) await loadFollowRequests();
     } catch (e) {
-      waitingError = appErrorMessage(e);
+      requestActionError = appErrorMessage(e);
     } finally {
       requestBusy = "";
     }
   }
 
-  async function setFeedFilter(key: keyof FeedFilters, value: boolean) {
-    const before = feedFilters;
-    feedFilters = { ...feedFilters, [key]: value };
-    filterError = "";
-    try {
-      await api.patchAppPreferences(feedFilterPatch(feedFilters));
-    } catch (e) {
-      feedFilters = before;
-      filterError = appErrorMessage(e);
-    }
+  function setFeedFilter(key: keyof FeedFilters, value: boolean) {
+    // No toggle before the saved filters are known (the menu disables
+    // them too): the read landing must never overwrite a choice, and a
+    // choice must never be made against defaults shown as saves.
+    if (feedPrefsState === "loading") return;
+    void filterWriter.set(key, value);
+  }
+
+  async function openShortcuts(back?: HTMLElement | null) {
+    shortcutsInvoker = back ?? (document.activeElement as HTMLElement);
+    shortcutsOpen = true;
+    await tick();
+    shortcutsElement?.querySelector<HTMLElement>("button")?.focus();
+  }
+
+  function closeShortcuts() {
+    shortcutsOpen = false;
+    if (shortcutsInvoker?.isConnected) shortcutsInvoker.focus();
+    shortcutsInvoker = null;
   }
 
   function toggleSidebar() {
@@ -512,7 +576,13 @@
 
   async function runCommand(id: CommandId) {
     if (id === "modules") return openPanel("modules");
-    if (id === "shortcuts") { panel = null; shortcutsOpen = true; return; }
+    if (id === "shortcuts") {
+      // The command button is about to unmount with the panel; focus
+      // returns to whatever opened the panel, not to nothing.
+      const back = invoker;
+      panel = null;
+      return openShortcuts(back);
+    }
     if (id === "sidebar") { panel = null; toggleSidebar(); return; }
     if (id === "settings") return goSettings();
     if (id.startsWith("settings-")) return goSettings(id.slice(9) as SettingsSectionId);
@@ -552,7 +622,10 @@
   }
 
   async function openPanel(which: "search" | "modules", from?: Event) {
-    invoker = (from?.currentTarget as HTMLElement) ?? (document.activeElement as HTMLElement);
+    const candidate = (from?.currentTarget as HTMLElement) ?? (document.activeElement as HTMLElement);
+    // A command run from inside a panel (Modules from search) points at a
+    // button that is about to unmount; keep the invoker that opened it.
+    if (!(panelElement && candidate && panelElement.contains(candidate))) invoker = candidate;
     panel = which;
     if (which === "modules" && location.hash !== "#modules") pushState("#modules", {});
     await tick();
@@ -566,14 +639,14 @@
     if (was === "modules" && location.hash === "#modules") {
       pushState(`#${view}`, {});
     }
-    invoker?.focus?.();
+    if (invoker?.isConnected) invoker.focus();
     invoker = null;
   }
 
-  function trapTab(event: KeyboardEvent) {
-    if (event.key !== "Tab" || !panelElement) return;
+  function trapTab(event: KeyboardEvent, container: HTMLElement | null) {
+    if (event.key !== "Tab" || !container) return;
     const focusable = [
-      ...panelElement.querySelectorAll<HTMLElement>(
+      ...container.querySelectorAll<HTMLElement>(
         "button:not([disabled]), input, textarea, select, a[href]",
       ),
     ].filter((el) => el.offsetParent !== null);
@@ -629,20 +702,28 @@
     void loadDiscover();
     void api.appearance().then(applyAppearance, () => {});
     void (async () => {
-      // Home opens where the person left it, when they have chosen — unless
-      // they have already picked a mode themselves while this was loading.
-      const isCurrent = feedRequests.begin();
+      // Preferences load on their own, never inside the feed's stale-
+      // response race: picking a feed tab while this is in flight must
+      // not discard the saved filters for the whole session. The filters
+      // always land; the saved mode only opens Home when the person has
+      // not already picked one themselves.
       try {
         const prefs = await api.appPreferences();
-        if (!isCurrent()) return;
-        const preferred = savedFeedMode(prefs);
-        if (preferred) feedMode = preferred;
         feedFilters = feedFiltersFromPreferences(prefs);
-      } catch {
-        if (!isCurrent()) return;
-        // For You is the honest default when nothing was chosen or read.
+        filterWriter.confirm(feedFilters);
+        feedPrefsState = "ready";
+        if (!feedModeChosen) {
+          const preferred = savedFeedMode(prefs);
+          if (preferred) feedMode = preferred;
+        }
+      } catch (e) {
+        // Said in the Filters menu, not hidden: defaults on screen are
+        // not the person's saves, and a toggle from here patches only
+        // its own key, so nothing saved is overwritten unread.
+        feedPrefsError = appErrorMessage(e);
+        feedPrefsState = "error";
       }
-      await loadFeed();
+      if (!feedModeChosen) await loadFeed();
     })();
     if (location.hash) fromHash();
 
@@ -650,13 +731,18 @@
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       const typing = /INPUT|TEXTAREA|SELECT/.test(target.tagName) || target.isContentEditable;
-      if (event.key === "Escape" && shortcutsOpen) shortcutsOpen = false;
-      else if (event.key === "Escape" && panel) closePanel();
+      if (shortcutsOpen) {
+        // Modal means modal: Esc closes it, Tab is trapped inside it, and
+        // no shortcut fires behind the backdrop.
+        if (event.key === "Escape") closeShortcuts();
+        return;
+      }
+      if (event.key === "Escape" && panel) closePanel();
       else if ((event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) || (event.key === "/" && !typing)) {
         event.preventDefault();
         void openPanel("search");
       } else if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key === "?") {
-        shortcutsOpen = true;
+        void openShortcuts();
       } else if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "b") {
         toggleSidebar();
       } else if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "n") {
@@ -722,6 +808,55 @@
       </button>
     {/if}
   </div>
+{/snippet}
+
+{#snippet waitingItems(full: boolean)}
+  {#if followRequests.length}
+    <h2>{followRequests.length}{followRequestsMore ? "+" : ""} follow {followRequests.length === 1 && !followRequestsMore ? "request" : "requests"}</h2>
+    {#if followRequestsMore}
+      <p>The first {followRequests.length} loaded; more are waiting behind them. Answering one brings the next in.</p>
+    {/if}
+    {#each full ? followRequests : followRequests.slice(0, 3) as request (request.id)}
+      <div class="waiting-request">
+        <span>
+          <strong>{request.requester?.displayName ?? "A modula identity"}</strong>
+          {#if request.requester?.handle}<small>@{request.requester.handle}</small>{/if}
+        </span>
+        <span class="waiting-actions">
+          <button class="button primary small" type="button" disabled={requestBusy !== ""} onclick={() => answerRequest(request, true)}>Accept</button>
+          <button class="button secondary small" type="button" disabled={requestBusy !== ""} onclick={() => answerRequest(request, false)}>Reject</button>
+        </span>
+      </div>
+    {/each}
+    {#if !full && followRequests.length > 3}
+      <button class="text-link" type="button" onclick={() => go("activity")}>Answer them all in Activity <Icon name="arrow-right" size={15} /></button>
+    {/if}
+    {#if requestActionError}<p class="inline-error" role="alert">{requestActionError}</p>{/if}
+  {/if}
+  {#if !full && unread}
+    <button class="waiting-row" type="button" onclick={() => go("activity")}>
+      <span><strong>{unread} unread</strong><small>Among the activity loaded here</small></span>
+      <Icon name="arrow-right" size={16} />
+    </button>
+  {/if}
+  {#if permissionReviews.length}
+    <button class="waiting-row" type="button" onclick={(e) => openPanel("modules", e)}>
+      <span><strong>{permissionReviews.length} permission {permissionReviews.length === 1 ? "review" : "reviews"}</strong><small>Installed items the server flags for review</small></span>
+      <Icon name="arrow-right" size={16} />
+    </button>
+  {/if}
+  {#if unnamedMoliboo}
+    <button class="waiting-row" type="button" onclick={() => go("moliboo")}>
+      <span><strong>Your Moliboo needs a name</strong><small>They were born with your account</small></span>
+      <Icon name="arrow-right" size={16} />
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet waitingProblems(sources: WaitingSource[])}
+  {#each waitingFailures(sources) as failure (failure.label)}
+    <p class="inline-error" role="alert">{failure.label} could not be checked.{failure.message ? ` ${failure.message}` : ""}</p>
+  {/each}
 {/snippet}
 
 <div class="shell" class:collapsed>
@@ -798,9 +933,16 @@
             </summary>
             <div class="filter-menu" role="group" aria-label="Feed filters">
               <p>Saved to your modula preferences. They shape the posts loaded here.</p>
-              <label><input type="checkbox" checked={feedFilters.mediaOnly} onchange={(e) => setFeedFilter("mediaOnly", e.currentTarget.checked)} /> Media only</label>
-              <label><input type="checkbox" checked={feedFilters.hideModulePosts} onchange={(e) => setFeedFilter("hideModulePosts", e.currentTarget.checked)} /> Hide module posts</label>
-              <label><input type="checkbox" checked={feedFilters.showReplies} onchange={(e) => setFeedFilter("showReplies", e.currentTarget.checked)} /> Show replies</label>
+              {#if feedPrefsState === "loading"}
+                <p>Loading your saved filters…</p>
+              {:else if feedPrefsError}
+                <p class="inline-error" role="alert">
+                  Your saved filters could not be loaded, so none are applied. Changing one
+                  saves only that one. {feedPrefsError}
+                </p>
+              {/if}
+              <label><input type="checkbox" checked={feedFilters.mediaOnly} disabled={feedPrefsState === "loading"} onchange={(e) => setFeedFilter("mediaOnly", e.currentTarget.checked)} /> Media only</label>
+              <label><input type="checkbox" checked={feedFilters.hideModulePosts} disabled={feedPrefsState === "loading"} onchange={(e) => setFeedFilter("hideModulePosts", e.currentTarget.checked)} /> Hide module posts</label>
               {#if filterError}<p class="inline-error" role="alert">{filterError}</p>{/if}
             </div>
           </details>
@@ -815,10 +957,14 @@
       <p class="inline-error padded" role="alert">{followError}</p>
     {/if}
 
-    {#if view === "home" && waitingCount > 0}
+    {#if view === "home" && (waitingCount > 0 || waitingFailures(waitingSources).length)}
       <button type="button" class="waiting-strip" onclick={() => go("activity")}>
         <strong>Waiting on you</strong>
-        <span>{waitingCount} {waitingCount === 1 ? "thing" : "things"} counted from what loaded.</span>
+        <span>
+          {waitingCount > 0
+            ? `${waitingCount}${followRequestsMore ? "+" : ""} ${waitingCount === 1 && !followRequestsMore ? "thing" : "things"} counted from what loaded.`
+            : "Some of this could not be checked."}
+        </span>
         <Icon name="arrow-right" size={17} />
       </button>
     {/if}
@@ -950,6 +1096,18 @@
       {/if}
 
     {:else if view === "activity"}
+      {#if centreWaitingCount > 0 || waitingPending(centreWaitingSources) || waitingFailures(centreWaitingSources).length}
+        <section class="waiting-centre" aria-label="Waiting on you">
+          <p class="eyebrow">Waiting on you</p>
+          {#if centreWaitingCount > 0}
+            {@render waitingItems(true)}
+            {#if waitingPending(centreWaitingSources)}<p class="waiting-note">Still checking the rest…</p>{/if}
+          {:else if waitingPending(centreWaitingSources)}
+            <p class="waiting-note">Checking follow requests, permission reviews and your Moliboo…</p>
+          {/if}
+          {@render waitingProblems(centreWaitingSources)}
+        </section>
+      {/if}
       {#if activityState === "loading" || activityState === "idle"}
         <SectionState kind="loading" rows={5} />
       {:else if activityState === "error"}
@@ -1187,47 +1345,19 @@
 
     <section class="context-card waiting-card" aria-label="Waiting on you">
       <p class="eyebrow">Waiting on you</p>
-      {#if waitingState === "loading" && activityState === "loading"}
+      {#if waitingPhase(waitingSources, waitingCount) === "loading"}
         <p>Checking what needs you…</p>
-      {:else if waitingCount === 0 && !waitingError}
+      {:else if waitingPhase(waitingSources, waitingCount) === "quiet"}
         <h2>Nothing needs you</h2>
         <p>No follow requests, unread activity on the loaded page, permission reviews, or an unnamed Moliboo. An honest quiet, not invented busywork.</p>
+      {:else if waitingPhase(waitingSources, waitingCount) === "unavailable"}
+        <h2>Not fully checked</h2>
+        <p>What loaded needs nothing, but a failed check is not a quiet, so this will not call it one.</p>
       {:else}
-        {#if followRequests.length}
-          <h2>{followRequests.length} follow {followRequests.length === 1 ? "request" : "requests"}</h2>
-          {#each followRequests.slice(0, 3) as request (request.id)}
-            <div class="waiting-request">
-              <span>
-                <strong>{request.requester?.displayName ?? "A modula identity"}</strong>
-                {#if request.requester?.handle}<small>@{request.requester.handle}</small>{/if}
-              </span>
-              <span class="waiting-actions">
-                <button class="button primary small" type="button" disabled={requestBusy === request.id} onclick={() => answerRequest(request, true)}>Accept</button>
-                <button class="button secondary small" type="button" disabled={requestBusy === request.id} onclick={() => answerRequest(request, false)}>Reject</button>
-              </span>
-            </div>
-          {/each}
-        {/if}
-        {#if unread}
-          <button class="waiting-row" type="button" onclick={() => go("activity")}>
-            <span><strong>{unread} unread</strong><small>Among the activity loaded here</small></span>
-            <Icon name="arrow-right" size={16} />
-          </button>
-        {/if}
-        {#if permissionReviews.length}
-          <button class="waiting-row" type="button" onclick={(e) => openPanel("modules", e)}>
-            <span><strong>{permissionReviews.length} permission {permissionReviews.length === 1 ? "review" : "reviews"}</strong><small>Installed items the server flags for review</small></span>
-            <Icon name="arrow-right" size={16} />
-          </button>
-        {/if}
-        {#if companionState === "ready" && companion && !companion.name}
-          <button class="waiting-row" type="button" onclick={() => go("moliboo")}>
-            <span><strong>Your Moliboo needs a name</strong><small>They were born with your account</small></span>
-            <Icon name="arrow-right" size={16} />
-          </button>
-        {/if}
+        {@render waitingItems(false)}
+        {#if waitingPending(waitingSources)}<p class="waiting-note">Still checking the rest…</p>{/if}
       {/if}
-      {#if waitingError}<p class="inline-error" role="alert">Some of this could not be checked. {waitingError}</p>{/if}
+      {@render waitingProblems(waitingSources)}
     </section>
 
     <section class="context-card moliboo-mini">
@@ -1297,7 +1427,7 @@
     tabindex="-1"
     aria-label={panel === "search" ? "Search" : "Modules"}
     bind:this={panelElement}
-    onkeydown={trapTab}
+    onkeydown={(e) => trapTab(e, panelElement)}
   >
     <header class="panel-head">
       <span class="wordmark small">
@@ -1380,10 +1510,19 @@
 
 {#if shortcutsOpen}
   <div class="shortcuts-backdrop">
-    <div class="shortcuts" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class="shortcuts"
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+      aria-label="Keyboard shortcuts"
+      bind:this={shortcutsElement}
+      onkeydown={(e) => trapTab(e, shortcutsElement)}
+    >
       <header>
         <h2>Keyboard shortcuts</h2>
-        <button type="button" class="icon-button" aria-label="Close keyboard shortcuts" onclick={() => (shortcutsOpen = false)}>
+        <button type="button" class="icon-button" aria-label="Close keyboard shortcuts" onclick={closeShortcuts}>
           <Icon name="close" size={20} />
         </button>
       </header>

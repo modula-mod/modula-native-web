@@ -7,6 +7,7 @@ import {
   looksLikeEmail,
   rateLimitWaitSeconds,
   signInErrorMessage,
+  verificationErrorMessage,
 } from "../apps/web/src/lib/auth-errors";
 import { ApiError } from "../packages/api-client/src/client";
 
@@ -78,4 +79,19 @@ test("rate limit waits come from the error, 600s when unnamed", () => {
   assert.equal(rateLimitWaitSeconds(new ApiError(401, "INVALID_CREDENTIALS", "x")), 0);
   assert.equal(isRateLimited(new ApiError(429, "TOO_MANY_REQUESTS", "x")), true);
   assert.equal(isRateLimited(new ApiError(401, "INVALID_CREDENTIALS", "x")), false);
+});
+
+test("raw server messages are brand-normalised before they reach sign-in", () => {
+  assert.equal(
+    signInErrorMessage(new ApiError(500, "INTERNAL", "Modula is having a moment")),
+    "modula is having a moment",
+  );
+  assert.equal(
+    signInErrorMessage(new ApiError(400, "VALIDATION_FAILED", "MODULA needs an email")),
+    "modula needs an email",
+  );
+  assert.equal(
+    verificationErrorMessage(new ApiError(500, "INTERNAL", "Modula is having a moment")),
+    "modula is having a moment",
+  );
 });

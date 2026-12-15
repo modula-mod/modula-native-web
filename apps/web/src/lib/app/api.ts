@@ -642,7 +642,7 @@ export function normalizeFollowRequest(value: unknown): FollowRequest {
   const r = row(value);
   const who = r.requester ?? r.follower ?? r.profile ?? r.actor ?? r.from;
   return {
-    id: str(r.id) ?? str(r.requestId) ?? "",
+    id: str(r.requestId) ?? str(r.id) ?? "",
     requester: who && typeof who === "object" ? normalizeIdentity(who) : null,
     createdAt: str(r.createdAt) ?? "",
   };
@@ -1063,12 +1063,15 @@ export function createAppApi(session: SessionLike, fetchFn: FetchFn = defaultFet
     markAllRead(): Promise<unknown> {
       return send("/v1/notifications/read-all", "POST");
     },
-    async followRequests(): Promise<FollowRequest[]> {
+    async followRequests(): Promise<Page<FollowRequest>> {
+      // The whole page, hasMore included: 30 loaded with more behind them
+      // is "30+", never a total. Unactionable rows are dropped, the cursor
+      // truth is not.
       const value = await get<unknown>("/v1/profiles/me/follow-requests?limit=30");
-      const list = Array.isArray(value) ? value : (row(value).items ?? []);
-      return (Array.isArray(list) ? list : [])
-        .map(normalizeFollowRequest)
-        .filter((request) => request.id !== "");
+      const page = Array.isArray(value)
+        ? { items: value.map(normalizeFollowRequest), nextCursor: null, hasMore: false }
+        : pageOf(value, normalizeFollowRequest);
+      return { ...page, items: page.items.filter((request) => request.id !== "") };
     },
     answerFollowRequest(id: string, accept: boolean): Promise<unknown> {
       return send(

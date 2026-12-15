@@ -4,9 +4,10 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createAppApi, normalizeNotification, normalizePost, type SessionLike } from "../apps/web/src/lib/app/api";
 import {
-  activeFeedFilterCount, applyFeedFilters, brandCase, feedFilterPatch,
-  feedFiltersFromPreferences, filterCommands, isSettingsSection,
+  activeFeedFilterCount, applyFeedFilters, brandCase, createFeedFilterWriter,
+  feedFilterPatch, feedFiltersFromPreferences, filterCommands, isSettingsSection,
   normalizeDensity, normalizeDirection, settingsSectionVisible, viewActivity,
+  waitingFailures, waitingPending, waitingPhase, type FeedFilters, type WaitingSource,
 } from "../apps/web/src/lib/app/workspace";
 
 test("brand is lowercase in system copy, names around it untouched", () => {
@@ -65,23 +66,115 @@ test("activity view filters and searches only loaded items", () => {
   assert.deepEqual(viewActivity(items, "like", "hello"), []);
 });
 
-test("feed filters use only the real preference keys", () => {
+test("feed filters: the two keys this feed can honour, replies left saved", () => {
   assert.deepEqual(feedFiltersFromPreferences({ preferences: { "feed.mediaOnly": true }, version: 0 }),
-    { mediaOnly: false, hideModulePosts: false, showReplies: true });
+    { mediaOnly: false, hideModulePosts: false });
   const filters = feedFiltersFromPreferences({
     preferences: { "feed.mediaOnly": true, "feed.hideModulePosts": true, "feed.showReplies": false, bogus: true },
     version: 2,
   });
-  assert.equal(activeFeedFilterCount(filters), 3);
-  assert.deepEqual(Object.keys(feedFilterPatch(filters)).sort(),
-    ["feed.hideModulePosts", "feed.mediaOnly", "feed.showReplies"]);
+  // The deployed home feed is posts only, so showReplies is not a web
+  // filter at all: not read into one, not counted, never patched back.
+  assert.deepEqual(filters, { mediaOnly: true, hideModulePosts: true });
+  assert.equal(activeFeedFilterCount(filters), 2);
+  assert.deepEqual(feedFilterPatch("mediaOnly", true), { "feed.mediaOnly": true });
+  assert.deepEqual(feedFilterPatch("hideModulePosts", false), { "feed.hideModulePosts": false });
   const posts = [
     normalizePost({ id: "a", kind: "text", media: [{ url: "https://x/a.jpg", kind: "image" }] }),
     normalizePost({ id: "b", kind: "module", media: [{ url: "https://x/b.jpg", kind: "image" }] }),
     normalizePost({ id: "c", kind: "text", parentPostId: "a", media: [{ url: "https://x/c.jpg", kind: "image" }] }),
     normalizePost({ id: "d", kind: "text" }),
   ];
-  assert.deepEqual(applyFeedFilters(posts, filters).map((p) => p.id), ["a"]);
+  assert.deepEqual(applyFeedFilters(posts, filters).map((p) => p.id), ["a", "c"]);
+  assert.doesNotMatch(readFileSync("apps/web/src/lib/app/Shell.svelte", "utf8"), /Show replies/);
+});
+
+test("filter writes serialise, patch one key, and revert only their own", async () => {
+  let current: FeedFilters = { mediaOnly: false, hideModulePosts: false };
+  const started: Array<Record<string, boolean>> = [];
+  const gates: Array<() => void> = [];
+  const errors: unknown[] = [];
+  const writer = createFeedFilterWriter({
+    read: () => current,
+    write: (filters) => (current = filters),
+    patch: (patch) => {
+      started.push(patch);
+      return new Promise((resolve) => gates.push(() => resolve({})));
+    },
+    onError: (error) => errors.push(error),
+  });
+  const first = writer.set("mediaOnly", true);
+  const second = writer.set("hideModulePosts", true);
+  // Both apply on screen at once; only the first patch is in flight.
+  assert.deepEqual(current, { mediaOnly: true, hideModulePosts: true });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(started, [{ "feed.mediaOnly": true }]);
+  gates[0]();
+  await first;
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(started, [{ "feed.mediaOnly": true }, { "feed.hideModulePosts": true }]);
+  gates[1]();
+  await second;
+
+  // A failed write puts back its own key to the confirmed value and leaves
+  // a choice made after it standing — no stale whole-object snapshot.
+  let failNext = true;
+  const flaky = createFeedFilterWriter({
+    read: () => current,
+    write: (filters) => (current = filters),
+    patch: async () => {
+      if (failNext) { failNext = false; throw new Error("offline"); }
+      return {};
+    },
+    onError: (error) => errors.push(error),
+  });
+  flaky.confirm(current);
+  await Promise.all([flaky.set("mediaOnly", false), flaky.set("hideModulePosts", false)]);
+  assert.deepEqual(current, { mediaOnly: true, hideModulePosts: false });
+
+  // A superseded failure reverts nothing: the later toggle of the same key
+  // is the choice, and it saved.
+  failNext = true;
+  await Promise.all([
+    flaky.set("mediaOnly", false), flaky.set("mediaOnly", true),
+  ]);
+  assert.equal(current.mediaOnly, true);
+});
+
+test("waiting: quiet only once every source is ready, failures named", () => {
+  const source = (label: string, state: WaitingSource["state"]): WaitingSource =>
+    ({ label, state, message: state === "error" ? "offline" : "" });
+  const all = (states: Array<WaitingSource["state"]>) =>
+    ["Follow requests", "Activity", "Permission reviews", "Your Moliboo"]
+      .map((label, i) => source(label, states[i]));
+  assert.equal(waitingPhase(all(["ready", "ready", "ready", "ready"]), 0), "quiet");
+  // Activity finishing first is not a quiet while requests are in flight,
+  // and the Moliboo check counts too.
+  assert.equal(waitingPhase(all(["loading", "ready", "ready", "ready"]), 0), "loading");
+  assert.equal(waitingPhase(all(["ready", "ready", "ready", "loading"]), 0), "loading");
+  assert.equal(waitingPhase(all(["ready", "idle", "ready", "ready"]), 0), "loading");
+  // A failed source is never a quiet, whichever one it is.
+  for (let i = 0; i < 4; i++) {
+    const states = ["ready", "ready", "ready", "ready"] as Array<WaitingSource["state"]>;
+    states[i] = "error";
+    assert.equal(waitingPhase(all(states), 0), "unavailable");
+  }
+  // Known items show even mid-check; the card says it is still checking.
+  assert.equal(waitingPhase(all(["loading", "error", "ready", "ready"]), 2), "items");
+  assert.equal(waitingPending(all(["loading", "error", "ready", "ready"])), true);
+  assert.deepEqual(
+    waitingFailures(all(["error", "error", "ready", "error"])).map((f) => f.label),
+    ["Follow requests", "Activity", "Your Moliboo"],
+  );
+});
+
+test("shortcuts dialog is modal and the tablet rail keeps the flower only", () => {
+  const shell = readFileSync("apps/web/src/lib/app/Shell.svelte", "utf8");
+  assert.match(shell, /trapTab\(e, shortcutsElement\)/);
+  assert.match(shell, /if \(shortcutsOpen\) \{[\s\S]*?closeShortcuts\(\);[\s\S]*?return;/);
+  assert.match(shell, /shortcutsInvoker\?\.isConnected/);
+  const css = readFileSync("apps/web/src/lib/app/shell.css", "utf8");
+  assert.match(css, /@media \(max-width: 900px\) \{\s*\.shell \.rail \.rail-wordmark \.brand-wordmark \{ display: none; \}/);
 });
 
 test("settings search and deep-link ids", () => {
@@ -98,10 +191,12 @@ test("follow requests: deployed page, unactionable rows dropped, answer routes",
   const session: SessionLike = {
     async authedJson<T>(path: string): Promise<T> {
       calls.push(path);
+      // The deployed shape: requestId, requester with id and actorId, a
+      // cursor page with more behind it.
       return { items: [
-        { id: "r1", requester: { handle: "ana", displayName: "Ana" }, createdAt: "2026-12-15T00:00:00Z" },
+        { requestId: "r1", requester: { id: "p1", actorId: "a1", handle: "ana", displayName: "Ana" }, createdAt: "2026-12-15T00:00:00Z" },
         { requester: { handle: "ghost" } },
-      ], nextCursor: null, hasMore: false } as T;
+      ], nextCursor: "cursor-2", hasMore: true } as T;
     },
     async authedFetch(path: string, init?: { method?: string }) {
       calls.push(`${init?.method} ${path}`); return {};
@@ -109,7 +204,10 @@ test("follow requests: deployed page, unactionable rows dropped, answer routes",
   };
   const api = createAppApi(session);
   const requests = await api.followRequests();
-  assert.deepEqual(requests.map((r) => [r.id, r.requester?.handle]), [["r1", "ana"]]);
+  assert.deepEqual(requests.items.map((r) => [r.id, r.requester?.handle]), [["r1", "ana"]]);
+  // hasMore survives: a full page is never stated as a total.
+  assert.equal(requests.hasMore, true);
+  assert.equal(requests.nextCursor, "cursor-2");
   await api.answerFollowRequest("r1", true);
   await api.answerFollowRequest("r 2", false);
   assert.deepEqual(calls, [

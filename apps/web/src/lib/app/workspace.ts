@@ -70,11 +70,40 @@ export function viewActivity(
   });
 }
 
-// --- Feed filters: the three real deployed app-preference keys -------------
-export interface FeedFilters { mediaOnly: boolean; hideModulePosts: boolean; showReplies: boolean }
-export const DEFAULT_FEED_FILTERS: FeedFilters = {
-  mediaOnly: false, hideModulePosts: false, showReplies: true,
-};
+// --- Waiting on you: quiet is only ever a checked quiet ---------------------
+export type SourceState = "idle" | "loading" | "ready" | "error";
+export interface WaitingSource { label: string; state: SourceState; message: string }
+
+export function waitingPending(sources: WaitingSource[]): boolean {
+  return sources.some((s) => s.state === "idle" || s.state === "loading");
+}
+
+/** Every failed source, named — a check that failed is never folded into a
+ *  single vague error, and never read as "nothing there". */
+export function waitingFailures(sources: WaitingSource[]): WaitingSource[] {
+  return sources.filter((s) => s.state === "error");
+}
+
+/** What the waiting card may honestly say. Known items show even while
+ *  another source is still in flight (the card says so beside them), but
+ *  "nothing needs you" requires every source resolved ready: a source
+ *  still loading, or one that failed, can never be a quiet. */
+export function waitingPhase(
+  sources: WaitingSource[],
+  count: number,
+): "loading" | "quiet" | "items" | "unavailable" {
+  if (count > 0) return "items";
+  if (waitingPending(sources)) return "loading";
+  return waitingFailures(sources).length ? "unavailable" : "quiet";
+}
+
+// --- Feed filters: the real deployed keys this feed can honour ---------------
+// Only two. The deployed home feed queries posts only (a parent id exists
+// solely in the profile replies projection), so a "show replies" toggle
+// here would be a no-op wearing a switch — feed.showReplies stays saved on
+// the server for clients that show replies, untouched by the web.
+export interface FeedFilters { mediaOnly: boolean; hideModulePosts: boolean }
+export const DEFAULT_FEED_FILTERS: FeedFilters = { mediaOnly: false, hideModulePosts: false };
 
 export function feedFiltersFromPreferences(prefs: AppPreferences | null): FeedFilters {
   // Version 0 means no row was ever saved (see savedFeedMode in api.ts):
@@ -85,29 +114,66 @@ export function feedFiltersFromPreferences(prefs: AppPreferences | null): FeedFi
   return {
     mediaOnly: flag("feed.mediaOnly", false),
     hideModulePosts: flag("feed.hideModulePosts", false),
-    showReplies: flag("feed.showReplies", true),
   };
 }
 
-export function feedFilterPatch(filters: FeedFilters): Record<string, boolean> {
-  return {
-    "feed.mediaOnly": filters.mediaOnly,
-    "feed.hideModulePosts": filters.hideModulePosts,
-    "feed.showReplies": filters.showReplies,
-  };
+/** Exactly the one key that changed. Patching the rest from local state
+ *  would silently overwrite choices this session never read — a failed
+ *  preferences read leaves defaults on screen, not the person's saves. */
+export function feedFilterPatch(key: keyof FeedFilters, value: boolean): Record<string, boolean> {
+  return { [key === "mediaOnly" ? "feed.mediaOnly" : "feed.hideModulePosts"]: value };
 }
 
 export function activeFeedFilterCount(filters: FeedFilters): number {
-  return Number(filters.mediaOnly) + Number(filters.hideModulePosts) + Number(!filters.showReplies);
+  return Number(filters.mediaOnly) + Number(filters.hideModulePosts);
 }
 
-/** Client view of the loaded page. A reply is only a reply when the deployed
- *  DTO says it has a parent; nothing is guessed from text. */
+/** Client view of the loaded page: media the DTO carries, the kind it says. */
 export function applyFeedFilters(posts: Post[], filters: FeedFilters): Post[] {
   return posts.filter((post) =>
     (!filters.mediaOnly || post.media.length > 0) &&
-    (!filters.hideModulePosts || post.kind !== "module") &&
-    (filters.showReplies || !post.parentPostId));
+    (!filters.hideModulePosts || post.kind !== "module"));
+}
+
+/** Serialised filter writes. Toggles apply on screen at once, but the
+ *  patches reach the server one at a time, in the order they were made, so
+ *  two quick toggles can never land backwards. A failed write puts back
+ *  only its own key, only to the last value the server confirmed, and only
+ *  when no later toggle of that key has superseded it — never a stale
+ *  whole-object snapshot over choices made since. */
+export function createFeedFilterWriter(options: {
+  read: () => FeedFilters;
+  write: (filters: FeedFilters) => void;
+  patch: (patch: Record<string, boolean>) => Promise<unknown>;
+  onError: (error: unknown | null) => void;
+}) {
+  let confirmed: FeedFilters = { ...options.read() };
+  const latest: Record<keyof FeedFilters, number> = { mediaOnly: 0, hideModulePosts: 0 };
+  let chain: Promise<void> = Promise.resolve();
+  return {
+    /** The filters the server is known to hold (the initial read). */
+    confirm(filters: FeedFilters) {
+      confirmed = { ...filters };
+    },
+    set(key: keyof FeedFilters, value: boolean): Promise<void> {
+      options.write({ ...options.read(), [key]: value });
+      options.onError(null);
+      const generation = ++latest[key];
+      chain = chain.then(async () => {
+        try {
+          await options.patch(feedFilterPatch(key, value));
+          confirmed = { ...confirmed, [key]: value };
+          options.onError(null);
+        } catch (error) {
+          if (latest[key] === generation) {
+            options.write({ ...options.read(), [key]: confirmed[key] });
+          }
+          options.onError(error);
+        }
+      });
+      return chain;
+    },
+  };
 }
 
 // --- Settings index: searchable, deep-linkable sections ---------------------
