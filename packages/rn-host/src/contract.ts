@@ -14,9 +14,38 @@
 // pretend with). settings.own and surface.close are the rn-host-v1
 // section 4 additions, carried in the same envelope and gated by grant;
 // a host that has not implemented them answers UNSUPPORTED_ACTION.
+//
+// ONE contribution contract (2026-12-15, iOS modula-native #806): each
+// native platform gets its own full Metro plain-JavaScript bundle,
+// including the React/React Native runtime, with no host JavaScript
+// externals — the only native seam is the NativeModulaHost TurboModule.
+// That native artifact is application/vnd.modula.react-native+javascript.
+// The web is a separately built React Native Web bundle served per
+// contribution origin, not that native artifact, but it registers exactly
+// the same root name and speaks exactly this bridge envelope.
 
 export const BRIDGE_VERSION = "0.1.0";
 export const HOST_VERSION = "0.1.0";
+/** The one root a contribution registers, on every platform. Host-owned:
+ *  a package never supplies a component name. */
+export const CONTRIBUTION_ROOT = "ModulaContributionRoot";
+/** Native full-Metro bundle media type. The per-origin RNW build is a
+ *  separate artifact and is never labelled with this. */
+export const NATIVE_RN_MEDIA_TYPE = "application/vnd.modula.react-native+javascript";
+/** Exact runtime pins. React Native is the native pin; this repo builds
+ *  React + React Native Web, and tests hold the diagnostic to them. */
+export const RUNTIME_PINS = {
+  react: "19.2.3",
+  reactNative: "0.87.1",
+  reactNativeWeb: "0.22.0",
+} as const;
+
+/** settings.own params, identical to module-contracts SettingsOwnParams.
+ *  The reply data is the settings object itself ({} after clear), never a
+ *  {values} wrapper — that is what iOS #806 sends. */
+export type SettingsOwnParams =
+  | { operation: "get" | "clear" }
+  | { operation: "set"; values: Record<string, unknown> };
 
 export const LIMITS = {
   maxRequestBytes: 300_000,
@@ -26,7 +55,8 @@ export const LIMITS = {
   maxInFlightBackend: 8,
   sessionIdleMs: 15 * 60_000,
   readyWatchdogMs: 20_000,
-  maxSettingsBytes: 32_768,
+  maxSettingsBytes: 65_536,
+  maxSettingsKeys: 64,
 } as const;
 
 export type HostAction =
@@ -155,6 +185,12 @@ export function validID(value: unknown): value is string {
     [...value].length <= 120 &&
     /^[A-Za-z0-9._:-]+$/.test(value)
   );
+}
+
+/** iOS ProductUIFunctionInvokeContract.isPropertyName, unchanged: one
+ *  top-level property, never a prototype-polluting name. */
+export function isPropertyName(value: string): boolean {
+  return value !== "constructor" && value !== "prototype" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(value);
 }
 
 export function replyWire(data: unknown = null): string {

@@ -14,6 +14,7 @@ import {
   errorWire,
   exactKeys,
   isPlainObject,
+  isPropertyName,
   newSurfaceToken,
   replyWire,
   validID,
@@ -346,9 +347,13 @@ export class BridgeSession {
     }
   }
 
-  /** settings.own@1: one namespaced object per (account scope, module),
-   *  held by the shell — the iframe has no storage of its own to reach.
-   *  Closed operations, size-capped, removed whole. */
+  /** settings.own, identical to iOS #806 (RNBridgeV1.settingsOperation +
+   *  RNContributionSettingsStore): get / set{values} / clear, exact keys,
+   *  set replaces the whole object, at most 65,536 encoded bytes and 64
+   *  property-name keys, a cap-breaking write refused whole. Reply data
+   *  is the settings object itself, {} after clear. Held by the shell,
+   *  namespaced per (account scope, module) — the iframe has no storage
+   *  of its own to reach. */
   private settings(params: Record<string, unknown>): string {
     const storage = this.config.handlers.settingsStorage;
     if (!storage) return errorWire("UNSUPPORTED_ACTION");
@@ -357,23 +362,29 @@ export class BridgeSession {
       encodeURIComponent(this.config.moduleID);
     const operation = params["operation"];
     if (operation === "get" && exactKeys(params, ["operation"])) {
+      const raw = storage.read(key);
       let values: unknown = null;
       try {
-        values = JSON.parse(storage.read(key) ?? "null");
+        values = raw !== null && byteLength(raw) <= this.limits.maxSettingsBytes ? JSON.parse(raw) : null;
       } catch {
         values = null;
       }
-      return replyWire({ values: isPlainObject(values) ? values : {} });
+      return replyWire(isPlainObject(values) ? values : {});
     }
     if (operation === "set" && exactKeys(params, ["operation", "values"]) && isPlainObject(params["values"])) {
-      const encoded = JSON.stringify(params["values"]);
+      const values = params["values"];
+      const keys = Object.keys(values);
+      if (keys.length > this.limits.maxSettingsKeys || !keys.every(isPropertyName)) {
+        return errorWire("INVALID_PAYLOAD");
+      }
+      const encoded = JSON.stringify(values);
       if (byteLength(encoded) > this.limits.maxSettingsBytes) return errorWire("INVALID_PAYLOAD");
       storage.write(key, encoded);
-      return replyWire({ values: params["values"] });
+      return replyWire(values);
     }
-    if (operation === "remove" && exactKeys(params, ["operation"])) {
+    if (operation === "clear" && exactKeys(params, ["operation"])) {
       storage.remove(key);
-      return replyWire({ values: {} });
+      return replyWire({});
     }
     return errorWire("INVALID_PAYLOAD");
   }

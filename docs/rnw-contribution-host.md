@@ -33,10 +33,27 @@ surface, speaking the native bridge 0.1.0 wire. This replaces the divergent
   diagnostic exercises settings, records, navigation and close, and shows
   host refusals as written.
 
-`settings.own` and `surface.close` are the rn-host-v1 §4 additions, carried
-in the same envelope and gated by grant; iOS 0.1.0 does not implement them
-yet and answers `UNSUPPORTED_ACTION`. Settings live in the shell,
-namespaced per account scope and module, capped at 32 kB.
+## One contribution contract (2026-12-15)
+
+Each native platform gets its own full Metro plain-JavaScript bundle,
+including the React/React Native runtime, with no host JavaScript
+externals — the only native seam is the `NativeModulaHost` TurboModule.
+That artifact is `application/vnd.modula.react-native+javascript`. The web
+is a separately built React Native Web bundle served per contribution
+origin, never labelled with the native media type, but registering
+exactly the same root, `ModulaContributionRoot` (host-owned; a package
+never supplies a component name), and speaking the same bridge envelope.
+Pins: React 19.2.3, React Native 0.87.1 (native), React Native Web 0.22.0;
+`contract.ts` holds them and a test holds the diagnostic package to the
+web pins.
+
+`settings.own` matches iOS #806 exactly: `get` / `set{values}` / `clear`,
+exact keys, set replaces the whole object, at most 65,536 encoded bytes
+and 64 property-name keys, a cap-breaking write refused whole, and the
+reply data is the settings object itself (`{}` after clear), not a
+`{values}` wrapper. Settings live in the shell, namespaced per account
+scope and module. `surface.close` is carried in the same envelope and
+gated by grant.
 
 ## Origin isolation — development vs production
 

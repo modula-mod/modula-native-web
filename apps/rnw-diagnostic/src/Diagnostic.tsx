@@ -18,7 +18,7 @@ export default function Diagnostic({ host }: { host: Host }) {
   useEffect(() => {
     void (async () => {
       try {
-        const { values } = await host.request<{ values: Record<string, unknown> }>("settings.own", {
+        const values = await host.request<Record<string, unknown>>("settings.own", {
           operation: "get",
         });
         setCount(typeof values["count"] === "number" ? values["count"] : 0);

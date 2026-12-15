@@ -58,6 +58,10 @@ declare module "react-native" {
     multiline?: boolean;
     onChangeText?: (text: string) => void;
   }>;
+  export const AppRegistry: {
+    registerComponent(name: string, factory: () => ComponentType<never>): void;
+    runApplication(name: string, options: { rootTag: Element; initialProps?: Record<string, unknown> }): void;
+  };
   export const StyleSheet: {
     create<T extends Record<string, ViewStyle | TextStyle>>(styles: T): T;
   };

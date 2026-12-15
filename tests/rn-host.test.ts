@@ -3,9 +3,11 @@
 // honest paths that must keep working. No network — the shell fetch is a
 // stub, and the bearer it sees must never appear in a reply.
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { BridgeSession, parseRecordsRequest, type SettingsStorage } from "../packages/rn-host/src/bridge";
 import { createShellBackend } from "../packages/rn-host/src/backend";
+import { CONTRIBUTION_ROOT, LIMITS, NATIVE_RN_MEDIA_TYPE, RUNTIME_PINS } from "../packages/rn-host/src/contract";
 import {
   SANDBOX,
   contributionContentSecurityPolicy,
@@ -66,9 +68,9 @@ test("honest diagnostics, navigation, settings and close", async () => {
   assert.deepEqual(seen, ['{"route":"profile","userId":"u1"}']);
   assert.deepEqual(
     JSON.parse(await session.handle(wire("settings.own", { operation: "set", values: { count: 2 } }))).data,
-    { values: { count: 2 } },
+    { count: 2 },
   );
-  assert.deepEqual(JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data, { values: { count: 2 } });
+  assert.deepEqual(JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data, { count: 2 });
   assert.equal(JSON.parse(await session.handle(wire("surface.close"))).ok, true);
 });
 
@@ -147,10 +149,25 @@ test("settings are namespaced per account and module, and capped", async () => {
   const b = makeSession({ handlers, accountScope: "account-2" }).session;
   const c = makeSession({ handlers, moduleID: "digital.modula.other" }).session;
   await a.handle(wire("settings.own", { operation: "set", values: { secret: "mine" } }));
-  assert.deepEqual(JSON.parse(await b.handle(wire("settings.own", { operation: "get" }))).data, { values: {} });
+  assert.deepEqual(JSON.parse(await b.handle(wire("settings.own", { operation: "get" }))).data, {});
   const cWire = JSON.stringify({ version: "0.1.0", moduleID: "digital.modula.other", surfaceToken: TOKEN, action: "settings.own", params: { operation: "get" } });
-  assert.deepEqual(JSON.parse(await c.handle(cWire)).data, { values: {} });
-  assert.equal(await code(a.handle(wire("settings.own", { operation: "set", values: { big: "x".repeat(40_000) } }))), "INVALID_PAYLOAD");
+  assert.deepEqual(JSON.parse(await c.handle(cWire)).data, {});
+  // iOS #806 caps exactly: 65,536 encoded bytes, 64 keys, property names.
+  assert.equal(JSON.parse(await a.handle(wire("settings.own", { operation: "set", values: { big: "x".repeat(65_526) } }))).ok, true);
+  assert.equal(await code(a.handle(wire("settings.own", { operation: "set", values: { big: "x".repeat(65_527) } }))), "INVALID_PAYLOAD");
+  const keys = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, i]));
+  assert.equal(JSON.parse(await a.handle(wire("settings.own", { operation: "set", values: keys(64) }))).ok, true);
+  assert.equal(await code(a.handle(wire("settings.own", { operation: "set", values: keys(65) }))), "INVALID_PAYLOAD");
+  for (const values of [{ constructor: 1 }, { prototype: 1 }, { "a.b": 1 }, { "9x": 1 }, { ["__proto__"]: 1 }]) {
+    assert.equal(await code(a.handle(wire("settings.own", { operation: "set", values }))), "INVALID_PAYLOAD", JSON.stringify(values));
+  }
+  // set replaces whole (never merges), clear answers {}, remove is not a word.
+  await a.handle(wire("settings.own", { operation: "set", values: { one: 1 } }));
+  assert.deepEqual(JSON.parse(await a.handle(wire("settings.own", { operation: "set", values: { two: 2 } }))).data, { two: 2 });
+  assert.deepEqual(JSON.parse(await a.handle(wire("settings.own", { operation: "get" }))).data, { two: 2 });
+  assert.equal(await code(a.handle(wire("settings.own", { operation: "remove" }))), "INVALID_PAYLOAD");
+  assert.deepEqual(JSON.parse(await a.handle(wire("settings.own", { operation: "clear" }))).data, {});
+  assert.deepEqual(JSON.parse(await a.handle(wire("settings.own", { operation: "get" }))).data, {});
   assert.equal(await code(a.handle(wire("settings.own", { operation: "get", key: "../other" }))), "INVALID_PAYLOAD");
 });
 
@@ -237,4 +254,19 @@ test("origin isolation: same origin and plain http refuse, CSP closes the networ
   assert.ok(csp.includes("connect-src 'none'"));
   assert.ok(csp.includes("frame-ancestors https://app.modula.digital"));
   assert.ok(!csp.includes("script-src 'self' 'unsafe-inline'"));
+});
+
+test("one contribution contract: root, native media type, pins", () => {
+  assert.equal(CONTRIBUTION_ROOT, "ModulaContributionRoot");
+  assert.equal(NATIVE_RN_MEDIA_TYPE, "application/vnd.modula.react-native+javascript");
+  assert.deepEqual(RUNTIME_PINS, { react: "19.2.3", reactNative: "0.87.1", reactNativeWeb: "0.22.0" });
+  assert.equal(LIMITS.maxSettingsBytes, 65_536);
+  assert.equal(LIMITS.maxSettingsKeys, 64);
+  const pkg = JSON.parse(readFileSync(new URL("../apps/rnw-diagnostic/package.json", import.meta.url), "utf8"));
+  assert.equal(pkg.dependencies.react, RUNTIME_PINS.react);
+  assert.equal(pkg.dependencies["react-dom"], RUNTIME_PINS.react);
+  assert.equal(pkg.dependencies["react-native-web"], RUNTIME_PINS.reactNativeWeb);
+  const main = readFileSync(new URL("../apps/rnw-diagnostic/src/main.tsx", import.meta.url), "utf8");
+  assert.ok(main.includes("AppRegistry.registerComponent(CONTRIBUTION_ROOT"));
+  assert.ok(!main.includes("ModulaModuleRoot"));
 });
