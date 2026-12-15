@@ -21,7 +21,8 @@
     "test:signing": "node --test tests/signing-browser.test.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "npm run build --workspace=@modula/web",
-    "check:web": "npm run check --workspace=@modula/web"
+    "check:web": "npm run check --workspace=@modula/web",
+    "build:diagnostic": "npm run build --workspace=@modula/rnw-diagnostic"
   },
   "version": "0.1.0",
   "workspaces": [

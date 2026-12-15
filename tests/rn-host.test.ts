@@ -1,0 +1,240 @@
+// Hostile-message tests for the RNW iframe host. The iframe is untrusted:
+// every test here is something contribution JavaScript might try, plus the
+// honest paths that must keep working. No network — the shell fetch is a
+// stub, and the bearer it sees must never appear in a reply.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { BridgeSession, parseRecordsRequest, type SettingsStorage } from "../packages/rn-host/src/bridge";
+import { createShellBackend } from "../packages/rn-host/src/backend";
+import {
+  SANDBOX,
+  contributionContentSecurityPolicy,
+  validateContributionUrl,
+} from "../packages/rn-host/src/iframe-host";
+import type { FetchFn } from "../packages/api-client/src/client";
+
+const TOKEN = "a".repeat(64);
+const GRANTS = [
+  "diagnostics.ready", "diagnostics.dataReady", "diagnostics.fail",
+  "navigation.open", "settings.own", "surface.close",
+  "backend.records.list", "backend.records.get", "backend.records.create",
+  "backend.records.update", "backend.records.delete",
+];
+
+function memoryStorage(): SettingsStorage & { map: Map<string, string> } {
+  const map = new Map<string, string>();
+  return {
+    map,
+    read: (k) => map.get(k) ?? null,
+    write: (k, v) => void map.set(k, v),
+    remove: (k) => void map.delete(k),
+  };
+}
+
+function makeSession(overrides: Partial<ConstructorParameters<typeof BridgeSession>[0]> = {}) {
+  const seen: string[] = [];
+  const session = new BridgeSession({
+    moduleID: "digital.modula.diagnostic",
+    collections: ["note"],
+    grantedCapabilities: GRANTS,
+    accountScope: "account-1",
+    signedIn: true,
+    environment: { colorScheme: "dark", oled: false, accent: "#2f6fed", reduceMotion: false, textScale: 1 },
+    surfaceToken: TOKEN,
+    handlers: {
+      onNavigate: (route) => (seen.push(JSON.stringify(route)), true),
+      settingsStorage: memoryStorage(),
+      backend: async (op) => (seen.push(`${op.method} ${op.path}`), { items: [] }),
+    },
+    ...overrides,
+  });
+  return { session, seen };
+}
+
+const wire = (action: string, params: unknown = {}, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    version: "0.1.0", moduleID: "digital.modula.diagnostic",
+    surfaceToken: TOKEN, action, params, ...extra,
+  });
+const code = async (reply: Promise<string>) => JSON.parse(await reply).error?.code;
+
+test("honest diagnostics, navigation, settings and close", async () => {
+  const { session, seen } = makeSession();
+  assert.deepEqual(JSON.parse(await session.handle(wire("diagnostics.ready"))), { ok: true, data: null });
+  assert.equal(session.ready, true);
+  assert.equal(JSON.parse(await session.handle(wire("navigation.open", { route: "profile", userId: "u1" }))).ok, true);
+  assert.deepEqual(seen, ['{"route":"profile","userId":"u1"}']);
+  assert.deepEqual(
+    JSON.parse(await session.handle(wire("settings.own", { operation: "set", values: { count: 2 } }))).data,
+    { values: { count: 2 } },
+  );
+  assert.deepEqual(JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data, { values: { count: 2 } });
+  assert.equal(JSON.parse(await session.handle(wire("surface.close"))).ok, true);
+});
+
+test("envelope is exact: extra keys, wrong version, foreign token/module", async () => {
+  const { session } = makeSession();
+  assert.equal(await code(session.handle(wire("diagnostics.ready", {}, { sessionID: "native" }))), "REQUEST_DENIED");
+  assert.equal(await code(session.handle(wire("diagnostics.ready", {}, { requestId: 1 }))), "REQUEST_DENIED");
+  assert.equal(await code(session.handle(wire("diagnostics.ready", {}, { version: "0.2.0" }))), "REQUEST_DENIED");
+  assert.equal(await code(session.handle(wire("diagnostics.ready", {}, { surfaceToken: "b".repeat(64) }))), "REQUEST_DENIED");
+  assert.equal(await code(session.handle(wire("diagnostics.ready", {}, { moduleID: "digital.modula.finance" }))), "REQUEST_DENIED");
+  assert.equal(await code(session.handle("not json")), "REQUEST_DENIED");
+  assert.equal(await code(session.handle({ action: "diagnostics.ready" })), "REQUEST_DENIED");
+  assert.equal(await code(session.handle(wire("diagnostics.ready", { pad: "x".repeat(300_001) }))), "REQUEST_DENIED");
+  assert.equal(await code(session.handle(wire("diagnostics.ready", []))), "REQUEST_DENIED");
+});
+
+test("vocabulary is closed and grants are enforced", async () => {
+  const { session } = makeSession();
+  for (const action of ["fetch", "request", "function.invoke", "finance.overview", "haptics.selection", "clipboard.read"]) {
+    assert.equal(await code(session.handle(wire(action))), "UNSUPPORTED_ACTION", action);
+  }
+  const { session: ungranted } = makeSession({ grantedCapabilities: ["diagnostics.ready"] });
+  assert.equal(await code(ungranted.handle(wire("backend.records.list", { collection: "note" }))), "PERMISSION_DENIED");
+  assert.equal(await code(ungranted.handle(wire("settings.own", { operation: "get" }))), "PERMISSION_DENIED");
+  assert.equal(session.context().userID, null);
+});
+
+test("records: shell builds the path, JS cannot smuggle URL, header or collection", async () => {
+  const { session, seen } = makeSession();
+  const reply = JSON.parse(await session.handle(wire("backend.records.list", { collection: "note", query: "a&limit=9999#x", sort: "title" })));
+  assert.equal(reply.ok, true);
+  assert.deepEqual(seen, [
+    "GET /v1/modules/digital.modula.diagnostic/records/note?limit=50&recordState=active&sort=title&direction=asc&q=a%26limit%3D9999%23x",
+  ]);
+  for (const params of [
+    { collection: "note", url: "https://evil.example" },
+    { collection: "note", headers: { Authorization: "x" } },
+    { collection: "finance" },
+    { collection: "../finance" },
+    { collection: "note", limit: 9999 },
+    { collection: "note", sort: "ownerId" },
+    { collection: "note", cursor: "1;drop" },
+    { collection: "note", query: "x".repeat(201) },
+  ]) {
+    assert.equal(await code(session.handle(wire("backend.records.list", params))), "INVALID_BACKEND_REQUEST", JSON.stringify(params));
+  }
+  assert.equal(seen.length, 1);
+});
+
+test("records shapes mirror ModuleBackendRequest", () => {
+  const parse = (a: string, p: Record<string, unknown>) => parseRecordsRequest(a, p, "digital.modula.diagnostic", ["note"]);
+  assert.deepEqual(parse("backend.records.create", { collection: "note", data: { title: "t" } }), {
+    method: "POST", path: "/v1/modules/digital.modula.diagnostic/records/note", body: { data: { title: "t" } },
+  });
+  assert.equal(parse("backend.records.update", { collection: "note", recordID: "r1", data: {}, expectedRevision: 1.5 }), null);
+  assert.equal(parse("backend.records.update", { collection: "note", recordID: "r1", data: {}, expectedRevision: true }), null);
+  assert.equal(parse("backend.records.get", { collection: "note", recordID: "../../me" }), null);
+  assert.equal(parse("backend.records.delete", { collection: "note", recordID: "r1", expectedRevision: 0 }), null);
+  assert.equal(parse("backend.records.create", { collection: "note", data: [] }), null);
+});
+
+test("navigation never takes a URL", async () => {
+  const { session } = makeSession();
+  for (const params of [
+    { route: "https://evil.example" }, { route: "home", url: "https://evil.example" },
+    { route: "profile" }, { route: "profile", userId: "a/b" }, { route: "admin" },
+  ]) {
+    assert.equal(await code(session.handle(wire("navigation.open", params))), "INVALID_ROUTE", JSON.stringify(params));
+  }
+});
+
+test("settings are namespaced per account and module, and capped", async () => {
+  const storage = memoryStorage();
+  const handlers = { settingsStorage: storage };
+  const a = makeSession({ handlers }).session;
+  const b = makeSession({ handlers, accountScope: "account-2" }).session;
+  const c = makeSession({ handlers, moduleID: "digital.modula.other" }).session;
+  await a.handle(wire("settings.own", { operation: "set", values: { secret: "mine" } }));
+  assert.deepEqual(JSON.parse(await b.handle(wire("settings.own", { operation: "get" }))).data, { values: {} });
+  const cWire = JSON.stringify({ version: "0.1.0", moduleID: "digital.modula.other", surfaceToken: TOKEN, action: "settings.own", params: { operation: "get" } });
+  assert.deepEqual(JSON.parse(await c.handle(cWire)).data, { values: {} });
+  assert.equal(await code(a.handle(wire("settings.own", { operation: "set", values: { big: "x".repeat(40_000) } }))), "INVALID_PAYLOAD");
+  assert.equal(await code(a.handle(wire("settings.own", { operation: "get", key: "../other" }))), "INVALID_PAYLOAD");
+});
+
+test("quotas: window, in-flight backend, oversize reply", async () => {
+  const { session } = makeSession({ limits: { maxRequestsPerWindow: 3 } });
+  for (let i = 0; i < 3; i++) await session.handle(wire("diagnostics.ready"));
+  assert.equal(await code(session.handle(wire("diagnostics.ready"))), "HOST_RATE_LIMITED");
+
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const { session: slow } = makeSession({
+    limits: { maxInFlightBackend: 2 },
+    handlers: { backend: async () => (await gate, { items: [] }) },
+  });
+  const first = slow.handle(wire("backend.records.list", { collection: "note" }));
+  const second = slow.handle(wire("backend.records.list", { collection: "note" }));
+  assert.equal(await code(slow.handle(wire("backend.records.list", { collection: "note" }))), "HOST_RATE_LIMITED");
+  release();
+  assert.equal(JSON.parse(await first).ok, true);
+  assert.equal(JSON.parse(await second).ok, true);
+
+  const { session: big } = makeSession({
+    limits: { maxReplyBytes: 100 },
+    handlers: { backend: async () => ({ blob: "x".repeat(500) }) },
+  });
+  assert.equal(await code(big.handle(wire("backend.records.list", { collection: "note" }))), "RESPONSE_TOO_LARGE");
+});
+
+test("expiry, revocation and account change discard replies", async () => {
+  let now = 1_000_000;
+  const { session } = makeSession({ now: () => now });
+  now += 15 * 60_000;
+  assert.equal(await code(session.handle(wire("diagnostics.ready"))), "SESSION_EXPIRED");
+
+  let current = true;
+  const { session: changing } = makeSession({
+    handlers: {
+      isAccountCurrent: () => current,
+      backend: async () => ((current = false), { items: ["old account data"] }),
+    },
+  });
+  const reply = await changing.handle(wire("backend.records.list", { collection: "note" }));
+  assert.equal(JSON.parse(reply).error.code, "SESSION_REVOKED");
+  assert.ok(!reply.includes("old account"));
+
+  const { session: revoked } = makeSession();
+  revoked.revoke();
+  assert.equal(await code(revoked.handle(wire("diagnostics.ready"))), "SESSION_REVOKED");
+});
+
+test("shell backend: bearer stays shell-side, backend text never crosses", async () => {
+  const calls: { url: string; init?: { headers?: Record<string, string> } }[] = [];
+  const fetchFn: FetchFn = async (url, init) => {
+    calls.push({ url, init });
+    return url.includes("missing")
+      ? { ok: false, status: 404, json: async () => ({ ok: false, error: { code: "X", message: "row 42 in table secrets" } }) }
+      : { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  };
+  const backend = createShellBackend({ fetchFn, getAccessToken: () => "shell-bearer-token" });
+  const { session } = makeSession({ handlers: { backend } });
+  const ok = await session.handle(wire("backend.records.list", { collection: "note" }));
+  assert.equal(calls[0]?.init?.headers?.["Authorization"], "Bearer shell-bearer-token");
+  assert.ok(calls[0]?.url.startsWith("https://api.modula.digital/v1/modules/"));
+  assert.ok(!ok.includes("shell-bearer-token") && !ok.includes("api.modula.digital"));
+
+  const missing = createShellBackend({ fetchFn, getAccessToken: () => "t", apiOrigin: "https://missing.example" });
+  const { session: s2 } = makeSession({ handlers: { backend: missing } });
+  const reply = await s2.handle(wire("backend.records.list", { collection: "note" }));
+  assert.equal(JSON.parse(reply).error.code, "BACKEND_NOT_FOUND");
+  assert.ok(!reply.includes("secrets"));
+
+  const signedOut = createShellBackend({ fetchFn, getAccessToken: () => null });
+  const { session: s3 } = makeSession({ handlers: { backend: signedOut } });
+  assert.equal(await code(s3.handle(wire("backend.records.list", { collection: "note" }))), "BACKEND_UNAUTHENTICATED");
+});
+
+test("origin isolation: same origin and plain http refuse, CSP closes the network", () => {
+  assert.throws(() => validateContributionUrl("https://app.modula.digital/modules/x", "https://app.modula.digital"));
+  assert.throws(() => validateContributionUrl("http://modules.example/x", "https://app.modula.digital"));
+  assert.throws(() => validateContributionUrl("https://u:p@modules.example/x", "https://app.modula.digital"));
+  assert.equal(validateContributionUrl("http://localhost:5174/", "http://localhost:5173").origin, "http://localhost:5174");
+  assert.equal(SANDBOX, "allow-scripts allow-same-origin");
+  const csp = contributionContentSecurityPolicy("https://app.modula.digital");
+  assert.ok(csp.includes("connect-src 'none'"));
+  assert.ok(csp.includes("frame-ancestors https://app.modula.digital"));
+  assert.ok(!csp.includes("script-src 'self' 'unsafe-inline'"));
+});

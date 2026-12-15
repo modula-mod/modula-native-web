@@ -1,0 +1,139 @@
+// Mounting one contribution surface in a sandboxed iframe.
+//
+// Isolation is the origin, not the sandbox attribute alone. The host
+// refuses a contribution URL on the shell's own origin, because
+// allow-scripts + allow-same-origin on the embedder's origin would let the
+// frame remove its own sandbox. On a distinct origin that pair is the
+// ordinary arrangement: the frame runs its scripts, keeps its own (empty,
+// cookieless) origin, and can reach nothing of the shell's — no DOM, no
+// storage, no token. Everything else stays denied: no top navigation, no
+// popups, no forms, no downloads, no modals, no pointer lock, and an empty
+// Permissions Policy (`allow=""`).
+//
+// Production needs one origin per contribution (ideally per release),
+// served cookieless with the CSP below as a header — frame-ancestors only
+// works as a header. In development a second localhost port is a genuinely
+// distinct origin, so the same boundary is exercised; a same-origin path
+// is not isolation and this code will not mount it.
+
+import { LIMITS } from "./contract";
+import type { BridgeSession, SettingsStorage } from "./bridge";
+
+export const SANDBOX = "allow-scripts allow-same-origin";
+export const CONTEXT_MESSAGE = "modula.host.context";
+
+/** Production CSP for a contribution document, sent as a header by
+ *  whatever serves the contribution origin. connect-src 'none' is the
+ *  point: the bridge is the only way out. style-src keeps 'unsafe-inline'
+ *  because React Native Web injects its stylesheet; scripts get no such
+ *  allowance. */
+export function contributionContentSecurityPolicy(shellOrigin: string): string {
+  return [
+    "default-src 'none'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    "connect-src 'none'",
+    "worker-src 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    `frame-ancestors ${shellOrigin}`,
+  ].join("; ");
+}
+
+function isLoopback(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+}
+
+/** Fail closed on anything that is not a distinct, trustworthy origin. */
+export function validateContributionUrl(raw: string, shellOrigin: string): URL {
+  const url = new URL(raw);
+  if (url.username || url.password) throw new Error("Contribution URL must not carry credentials");
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(url.hostname))) {
+    throw new Error("Contribution URL must be https (http only on loopback, for development)");
+  }
+  if (url.origin === new URL(shellOrigin).origin) {
+    throw new Error("Contribution must be served from a different origin than the shell");
+  }
+  return url;
+}
+
+export function localSettingsStorage(): SettingsStorage {
+  return {
+    read: (key) => localStorage.getItem(key),
+    write: (key, value) => localStorage.setItem(key, value),
+    remove: (key) => localStorage.removeItem(key),
+  };
+}
+
+export interface MountOptions {
+  url: string;
+  session: BridgeSession;
+  title: string;
+  /** The surface never said diagnostics.ready inside the watchdog. */
+  onWatchdog?: () => void;
+  readyWatchdogMs?: number;
+}
+
+export interface MountedSurface {
+  iframe: HTMLIFrameElement;
+  /** Revoke first, then remove: no reply is delivered to a dead surface. */
+  teardown: () => void;
+}
+
+export function mountContribution(container: HTMLElement, options: MountOptions): MountedSurface {
+  const url = validateContributionUrl(options.url, location.origin);
+  const iframe = document.createElement("iframe");
+  iframe.title = options.title;
+  iframe.setAttribute("sandbox", SANDBOX);
+  iframe.setAttribute("allow", "");
+  iframe.referrerPolicy = "no-referrer";
+  iframe.style.cssText = "border:0;width:100%;height:100%;display:block";
+
+  let torn = false;
+  const onMessage = (event: MessageEvent) => {
+    // Exact origin, exact window, one transferred port, one wire string.
+    // Anything else is not this surface talking.
+    if (torn || event.origin !== url.origin || event.source !== iframe.contentWindow) return;
+    const port = event.ports[0];
+    if (!port || typeof event.data !== "string") return;
+    void options.session.handle(event.data).then((wire) => {
+      if (!torn) port.postMessage(wire);
+      port.close();
+    });
+  };
+  window.addEventListener("message", onMessage);
+
+  iframe.addEventListener("load", () => {
+    // The context (and its surface token) goes only to this frame, only
+    // at the contribution's exact origin.
+    iframe.contentWindow?.postMessage(
+      { type: CONTEXT_MESSAGE, context: options.session.context() },
+      url.origin,
+    );
+  });
+
+  const watchdog = setTimeout(() => {
+    if (!torn && !options.session.ready) {
+      options.session.revoke();
+      options.onWatchdog?.();
+    }
+  }, options.readyWatchdogMs ?? LIMITS.readyWatchdogMs);
+
+  iframe.src = url.href;
+  container.appendChild(iframe);
+
+  return {
+    iframe,
+    teardown: () => {
+      if (torn) return;
+      torn = true;
+      clearTimeout(watchdog);
+      options.session.revoke();
+      window.removeEventListener("message", onMessage);
+      iframe.remove();
+    },
+  };
+}
