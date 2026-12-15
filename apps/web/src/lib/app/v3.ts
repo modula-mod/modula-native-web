@@ -2,9 +2,10 @@
 // fd79f336d97bf38c0810b962714933fd6f23fd2d *source handlers* (migration
 // 187) on 2026-12-15 — feeds/service.ts, discovery/topic-feeds.ts,
 // audio-rooms, settings-v2 insights, stories, channels, modules/
-// registry-service.ts, module-reviews, handle-rarity, gubic and
-// starter-packs. Every normaliser below reads the DTO those handlers
-// actually return; tests/v3.test.ts pins each shape. Only registered
+// registry-service.ts, module-reviews, handle-rarity, gubic,
+// starter-packs and app/register-collections-drafts-routes.ts. Every
+// normaliser below reads the DTO those handlers actually return;
+// tests/v3.test.ts pins each shape. Only registered
 // routes appear here. No chat/E2EE, payments, contribution running,
 // Moliboo chat or signing call exists in this file.
 import {
@@ -78,7 +79,7 @@ export function normalizeFeedItems(v: unknown): FeedItemsPage {
     nextCursor,
     hasMore: bool(r.hasMore) || nextCursor !== null,
     skippedKinds,
-    // Topic Local with no profile location: "no-location", not an empty list.
+    // Topic Local with no identity location: "no-location", not an empty list.
     unavailableReason: str(r.unavailableReason) ?? null,
   };
 }
@@ -172,7 +173,7 @@ const simple = (v: unknown): Simple => {
       str(r.author),
       str(r.ownerHandle) ? `@${str(r.ownerHandle)}` : undefined,
       str(r.kind),
-      bool(r.requiresLocation) ? "needs your profile location" : undefined,
+      bool(r.requiresLocation) ? "needs your identity location" : undefined,
     ].filter(Boolean).join(" · "),
     count: opt(r.memberCount) ?? opt(r.itemCount),
     pinned: bool(r.pinned), followed: bool(r.followed),
@@ -182,6 +183,14 @@ const simple = (v: unknown): Simple => {
 export interface Draft {
   id: string; text: string; audience: string; state: string;
   version: number; updatedAt: string;
+}
+/** A collection-items cursor page. The deployed item DTO
+ *  (domains/collections/service.ts itemDto) carries `available` and a
+ *  nullable `post` — a deleted save or a post the viewer can no longer
+ *  see — so unavailable items are counted and said plainly, never
+ *  dropped into a false empty collection. */
+export interface CollectionItemsPage extends Page<Post> {
+  unavailableItems: number;
 }
 export interface Reel {
   id: string; caption: string; author: Identity; post: Post | null;
@@ -556,12 +565,23 @@ export function createV3Api(session: SessionLike) {
     saves: (cursor?: string | null) =>
       get(`/v1/saves${qs({ limit: 20, cursor })}`).then((v) => page(v, normalizePost)),
     collections: () => get(`/v1/me/collections${qs({ limit: 50 })}`).then((v) => page(v, simple)),
-    collectionItems: (id: string) =>
-      get(`/v1/me/collections/${enc(id)}/items${qs({ limit: 50 })}`)
-        .then((v) => page(v, (x) => (row(x).post ? normalizePost(row(x).post) : null)).items
-          .filter((x): x is Post => !!x)),
-    drafts: () =>
-      get(`/v1/me/drafts${qs({ limit: 50 })}`).then((v) => page(v, (x) => {
+    // Both lists are real cursor pages on the deployed server
+    // (app/register-collections-drafts-routes.ts: pageQuery limit 1–50 +
+    // cursor, transport/pagination.ts toCursorPage {items, nextCursor,
+    // hasMore}). Collection items page by `${position}|${id}`
+    // (domains/collections/service.ts listItems), drafts by
+    // `${updatedAt}|${id}` (domains/drafts/service.ts list); the cursor
+    // is opaque here and passed back exactly as returned. A failed page
+    // rejects — it is never turned into an empty list.
+    collectionItems: (id: string, cursor?: string | null): Promise<CollectionItemsPage> =>
+      get(`/v1/me/collections/${enc(id)}/items${qs({ limit: 50, cursor })}`)
+        .then((v) => {
+          const p = page(v, (x) => (row(x).post ? normalizePost(row(x).post) : null));
+          const items = p.items.filter((x): x is Post => !!x);
+          return { ...p, items, unavailableItems: p.items.length - items.length };
+        }),
+    drafts: (cursor?: string | null) =>
+      get(`/v1/me/drafts${qs({ limit: 50, cursor })}`).then((v) => page(v, (x) => {
         const r = row(x);
         return {
           id: str(r.id) ?? "", text: typeof r.text === "string" ? r.text : "",

@@ -401,3 +401,106 @@ test("liquid picker and theme-matched blur are present", () => {
   assert.match(css, /var\(--chrome\)/);
   assert.match(css, /overscroll-behavior:contain/);
 });
+
+// --- Collection items / drafts cursor pages (PR #17 re-review residuals) ---
+// Deployed fd79f336: app/register-collections-drafts-routes.ts pageQuery
+// (limit 1-50, cursor) + transport/pagination.ts toCursorPage
+// {items, nextCursor, hasMore}. Items page by `${position}|${id}`
+// (domains/collections/service.ts listItems/itemDto, post nullable with
+// `available`), drafts by `${updatedAt}|${id}` (domains/drafts/service.ts
+// list/toDto). The first 50 must never pass as the whole list.
+
+test("collection items keep the cursor, count unavailable items, and page on", async () => {
+  const item = (id: string, position: number, p: unknown) => ({
+    id, collectionId: "col1", postId: `post-${id}`, position,
+    available: p !== null, post: p, version: 1,
+    addedAt: "2026-12-15T09:00:00.000Z", updatedAt: "2026-12-15T09:00:00.000Z",
+  });
+  const f = fake({
+    "/v1/me/collections/col1/items?limit=50": {
+      items: [item("i49", 48, null), item("i50", 49, { ...post("p50", "Fiftieth"), saved: true })],
+      nextCursor: "49|i50", hasMore: true,
+    },
+    "/v1/me/collections/col1/items?limit=50&cursor=49%7Ci50": {
+      items: [item("i51", 50, { ...post("p51", "Fifty-first"), saved: true })],
+      nextCursor: null, hasMore: false,
+    },
+  });
+  const api = createV3Api(f.session);
+  const first = await api.collectionItems("col1");
+  assert.deepEqual(first.items.map((x) => [x.id, x.text]), [["p50", "Fiftieth"]]);
+  assert.equal(first.unavailableItems, 1, "an unavailable item is counted, not dropped silently");
+  assert.equal(first.nextCursor, "49|i50");
+  assert.equal(first.hasMore, true);
+  const second = await api.collectionItems("col1", first.nextCursor);
+  assert.deepEqual(second.items.map((x) => x.id), ["p51"]);
+  assert.equal(second.unavailableItems, 0);
+  assert.equal(second.nextCursor, null);
+  assert.equal(second.hasMore, false);
+  assert.equal(f.calls.at(-1)!.path, "/v1/me/collections/col1/items?limit=50&cursor=49%7Ci50");
+});
+
+test("drafts keep the cursor and page on with the server cursor exactly", async () => {
+  const draft = (id: string, text: string, updatedAt: string) => ({
+    id, idempotencyKey: null, text, feed: "following", audience: "public",
+    replyPermission: "everyone", content: [], publishToAtproto: false,
+    state: "editing", publishedPostId: null, version: 2,
+    createdAt: "2026-12-14T09:00:00.000Z", updatedAt,
+  });
+  const f = fake({
+    "/v1/me/drafts?limit=50": {
+      items: [draft("d50", "Fiftieth draft", "2026-12-15T10:00:00.000Z")],
+      nextCursor: "2026-12-15T10:00:00.000Z|d50", hasMore: true,
+    },
+    "/v1/me/drafts?limit=50&cursor=2026-12-15T10%3A00%3A00.000Z%7Cd50": {
+      items: [draft("d51", "Older draft", "2026-12-15T09:00:00.000Z")],
+      nextCursor: null, hasMore: false,
+    },
+  });
+  const api = createV3Api(f.session);
+  const first = await api.drafts();
+  assert.deepEqual(first.items.map((x) => [x.id, x.text, x.state, x.version]),
+    [["d50", "Fiftieth draft", "editing", 2]]);
+  assert.equal(first.nextCursor, "2026-12-15T10:00:00.000Z|d50");
+  assert.equal(first.hasMore, true);
+  const second = await api.drafts(first.nextCursor);
+  assert.deepEqual(second.items.map((x) => x.id), ["d51"]);
+  assert.equal(second.nextCursor, null);
+  assert.equal(second.hasMore, false);
+});
+
+test("a failed collection or draft page rejects, never an empty list", async () => {
+  const f = fake({
+    "/v1/me/collections/col1/items?limit=50&cursor=49%7Ci50":
+      apiError(500, "SERVER_ERROR", "Unable to list collection items"),
+    "/v1/me/drafts?limit=50": apiError(500, "SERVER_ERROR", "Unable to list drafts"),
+  });
+  const api = createV3Api(f.session);
+  await assert.rejects(() => api.collectionItems("col1", "49|i50"), /Unable to list collection items/);
+  await assert.rejects(() => api.drafts(), /Unable to list drafts/);
+});
+
+test("topic location wording says identity, not profile", async () => {
+  // domains/discovery/topic-feeds.ts toDto; GET /v1/topics answers {items}.
+  const f = fake({
+    "/v1/topics": { items: [{
+      slug: "local", title: "Local", description: "", icon: null, kind: "local",
+      tags: [], requiresLocation: true, sortOrder: 2,
+    }] },
+  });
+  const topics = await createV3Api(f.session).topics();
+  assert.match(topics[0].meta, /needs your identity location/);
+  assert.ok(!/profile/.test(topics[0].meta));
+});
+
+test("surfaces sequence requests and continue collection and draft cursors", () => {
+  const surfaces = src("Surfaces.svelte");
+  assert.match(surfaces, /createRequestSequencer\(\)/);
+  assert.match(surfaces, /surfaceRequests\.begin\(\)/);
+  assert.match(surfaces, /surfaceRequests\.capture\(\)/);
+  assert.match(surfaces, /v3\.collectionItems\(selected\.id,cur\)/);
+  assert.match(surfaces, /v3\.drafts\(cur\)/);
+  assert.match(surfaces, /Load more drafts/);
+  assert.match(surfaces, /detailError/, "a failed detail load is an error, not an empty list");
+  assert.match(surfaces, /unavailableCollectionItems/);
+});

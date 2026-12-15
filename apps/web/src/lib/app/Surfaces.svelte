@@ -3,6 +3,7 @@
   import Avatar from "./Avatar.svelte"; import Icon from "./Icon.svelte"; import PostRow from "./PostRow.svelte"; import SectionState from "./SectionState.svelte";
   import { appErrorMessage, relativeTime, safeWebUrl, type AppApi, type Identity, type Post } from "./api";
   import { channelCanEngage, feedPageNotice, pollPercent, storyRingLabel, CREATOR_VIEW_KEYS, type AudioRooms, type Channel, type ChannelMessage, type Community, type CreatorInsights, type Draft, type Reel, type Simple, type StarterPackFollow, type StoryRailEntry, type V3Api } from "./v3";
+  import { createRequestSequencer } from "./requests";
   export type Surface="channels"|"communities"|"reels"|"saved"|"drafts"|"feeds"|"packs"|"rooms"|"stories"|"creator"|"topics";
   let {view,api,v3,myHandle,onIdentity,go}:{view:Surface;api:AppApi;v3:V3Api;myHandle:string;onIdentity:(h:string)=>void;go:(v:string)=>void}=$props();
   let loadState = $state<"loading"|"ready"|"error">("loading");
@@ -15,48 +16,59 @@
   let drafts = $state<Draft[]>([]); let reels = $state<Reel[]>([]); let selectedReel = $state("");
   let people = $state<Identity[]>([]); let rooms = $state<AudioRooms|null>(null);
   let collectionsError = $state(""); let collectionsMore = $state(false); let feedNotice = $state("");
+  let detailError = $state(""); let unavailableCollectionItems = $state(0);
+  // One generation per load/open of this surface; load-more captures the
+  // generation that produced its cursor, so a slow page can never land
+  // under a collection or list the person has already left.
+  const surfaceRequests = createRequestSequencer();
   let packResult = $state<StarterPackFollow|null>(null); let unavailableMembers = $state(0);
   let creator = $state<CreatorInsights|null>(null);
   let stories = $state<StoryRailEntry[]>([]);
   let title = $state(""); let description = $state(""); let draft = $state("");
   let pollA = $state(""); let pollB = $state(""); let selected = $state<Simple|null>(null); let query = $state("");
   const shownItems=$derived(items.filter(i=>!query||`${i.title} ${i.description} ${i.meta}`.toLowerCase().includes(query.toLowerCase())));
-  async function load(){loadState="loading";error="";channel=null;community=null;selected=null;posts=[];cursor=null;more=false;feedNotice="";packResult=null;collectionsError="";try{
-    if(view==="channels"){const p=await v3.channels(filter);channels=p.items;cursor=p.nextCursor;more=p.hasMore}
-    else if(view==="communities"){const p=await v3.communities();communities=p.items;cursor=p.nextCursor;more=p.hasMore}
-    else if(view==="reels"){reels=await v3.reels();selectedReel=reels[0]?.id??""}
+  async function load(){const current=surfaceRequests.begin();loadState="loading";error="";channel=null;community=null;selected=null;posts=[];cursor=null;more=false;feedNotice="";packResult=null;collectionsError="";detailError="";unavailableCollectionItems=0;try{
+    if(view==="channels"){const p=await v3.channels(filter);if(!current())return;channels=p.items;cursor=p.nextCursor;more=p.hasMore}
+    else if(view==="communities"){const p=await v3.communities();if(!current())return;communities=p.items;cursor=p.nextCursor;more=p.hasMore}
+    else if(view==="reels"){const r=await v3.reels();if(!current())return;reels=r;selectedReel=reels[0]?.id??""}
     else if(view==="saved"){const [p,c]=await Promise.allSettled([v3.saves(),v3.collections()]);
+      if(!current())return;
       if(p.status==="rejected") throw p.reason;
       posts=p.value.items;cursor=p.value.nextCursor;more=p.value.hasMore;
       // A collections failure is said, never a false "no collections".
       if(c.status==="fulfilled"){items=c.value.items;collectionsMore=c.value.hasMore} else {items=[];collectionsError=appErrorMessage(c.reason)}}
-    else if(view==="drafts")drafts=(await v3.drafts()).items;
-    else if(view==="feeds")items=await v3.feeds();
-    else if(view==="packs")items=await v3.starterPacks();
-    else if(view==="rooms")rooms=await v3.audioRooms();
-    else if(view==="topics")items=await v3.topics();
-    else if(view==="stories")stories=await v3.stories();
-    else if(view==="creator")creator=await v3.creator();
-    loadState="ready"}catch(e){error=appErrorMessage(e);loadState="error"}}
-  async function act(key:string,fn:()=>Promise<void>){if(busy)return;busy=key;action="";try{await fn()}catch(e){action=appErrorMessage(e)}finally{busy=""}}
-  async function openChannel(c:Channel){channel=c;loadState="loading";try{channel=await v3.channel(c.id);const p=await v3.channelMessages(c.id);messages=p.items;cursor=p.nextCursor;more=p.hasMore;loadState="ready"}catch(e){error=appErrorMessage(e);loadState="error"}}
-  async function openCommunity(c:Community){community=c;loadState="loading";try{community=await v3.community(c.id);const p=await v3.communityPosts(c.id);posts=p.items;cursor=p.nextCursor;more=p.hasMore;loadState="ready"}catch(e){error=appErrorMessage(e);loadState="error"}}
-  async function openItem(i:Simple){selected=i;posts=[];people=[];cursor=null;more=false;feedNotice="";packResult=null;unavailableMembers=0;await act(i.id,async()=>{
-    if(view==="feeds"||view==="topics"){const p=view==="feeds"?await v3.feedItems(i.id):await v3.topicItems(i.id);posts=p.items;cursor=p.nextCursor;more=p.hasMore;feedNotice=feedPageNotice(p)}
-    else if(view==="packs"){const d=await v3.starterPack(i.id);selected=d.pack;people=d.members;unavailableMembers=d.unavailableMembers}
-    else if(view==="saved")posts=await v3.collectionItems(i.id);
-  })}
+    else if(view==="drafts"){const p=await v3.drafts();if(!current())return;drafts=p.items;cursor=p.nextCursor;more=p.hasMore}
+    else if(view==="feeds"){const r=await v3.feeds();if(!current())return;items=r}
+    else if(view==="packs"){const r=await v3.starterPacks();if(!current())return;items=r}
+    else if(view==="rooms"){const r=await v3.audioRooms();if(!current())return;rooms=r}
+    else if(view==="topics"){const r=await v3.topics();if(!current())return;items=r}
+    else if(view==="stories"){const r=await v3.stories();if(!current())return;stories=r}
+    else if(view==="creator"){const r=await v3.creator();if(!current())return;creator=r}
+    if(current())loadState="ready"}catch(e){if(current()){error=appErrorMessage(e);loadState="error"}}}
+  // A stale generation neither assigns nor reports its error; a current
+  // load-more failure leaves the items and cursor untouched, so the same
+  // page can simply be retried — never a false empty list.
+  async function act(key:string,fn:()=>Promise<void>,current?:()=>boolean){if(busy)return;busy=key;action="";try{await fn()}catch(e){if(!current||current())action=appErrorMessage(e)}finally{if(busy===key)busy=""}}
+  async function openChannel(c:Channel){if(busy)return;const current=surfaceRequests.begin();channel=c;cursor=null;more=false;detailError="";loadState="loading";try{const d=await v3.channel(c.id);if(!current())return;channel=d;const p=await v3.channelMessages(c.id);if(!current())return;messages=p.items;cursor=p.nextCursor;more=p.hasMore;loadState="ready"}catch(e){if(current()){error=appErrorMessage(e);loadState="error"}}}
+  async function openCommunity(c:Community){if(busy)return;const current=surfaceRequests.begin();community=c;cursor=null;more=false;detailError="";loadState="loading";try{const d=await v3.community(c.id);if(!current())return;community=d;const p=await v3.communityPosts(c.id);if(!current())return;posts=p.items;cursor=p.nextCursor;more=p.hasMore;loadState="ready"}catch(e){if(current()){error=appErrorMessage(e);loadState="error"}}}
+  async function openItem(i:Simple){if(busy)return;const current=surfaceRequests.begin();selected=i;posts=[];people=[];cursor=null;more=false;feedNotice="";packResult=null;unavailableMembers=0;detailError="";unavailableCollectionItems=0;await act(i.id,async()=>{try{
+    if(view==="feeds"||view==="topics"){const p=view==="feeds"?await v3.feedItems(i.id):await v3.topicItems(i.id);if(!current())return;posts=p.items;cursor=p.nextCursor;more=p.hasMore;feedNotice=feedPageNotice(p)}
+    else if(view==="packs"){const d=await v3.starterPack(i.id);if(!current())return;selected=d.pack;people=d.members;unavailableMembers=d.unavailableMembers}
+    else if(view==="saved"){const p=await v3.collectionItems(i.id);if(!current())return;posts=p.items;cursor=p.nextCursor;more=p.hasMore;unavailableCollectionItems=p.unavailableItems}
+  }catch(e){if(current())detailError=appErrorMessage(e)}},current)}
   const fresh=<T extends {id:string}>(old:T[],next:T[])=>[...old,...next.filter(x=>!old.some(y=>y.id===x.id))];
   // Every cursor page can be continued — no list silently truncates.
-  async function loadMore(){if(!cursor)return;await act("more",async()=>{
-    if(channel){const p=await v3.channelMessages(channel.id,cursor);messages=fresh(messages,p.items);cursor=p.nextCursor;more=p.hasMore}
-    else if(community){const p=await v3.communityPosts(community.id,cursor);posts=fresh(posts,p.items);cursor=p.nextCursor;more=p.hasMore}
-    else if(selected&&(view==="feeds"||view==="topics")){const p=view==="feeds"?await v3.feedItems(selected.id,cursor):await v3.topicItems(selected.id,cursor);posts=fresh(posts,p.items);cursor=p.nextCursor;more=p.hasMore;feedNotice=feedPageNotice(p)}
-    else if(view==="channels"){const p=await v3.channels(filter,cursor);channels=fresh(channels,p.items);cursor=p.nextCursor;more=p.hasMore}
-    else if(view==="communities"){const p=await v3.communities(cursor);communities=fresh(communities,p.items);cursor=p.nextCursor;more=p.hasMore}
-    else if(view==="saved"&&!selected){const p=await v3.saves(cursor);posts=fresh(posts,p.items);cursor=p.nextCursor;more=p.hasMore}
-  })}
-  async function moreRooms(status:"live"|"scheduled"){if(!rooms)return;const cur=rooms[status].nextCursor;if(!cur)return;await act(status,async()=>{const p=await v3.audioRoomsPage(status,cur);rooms={...rooms!,[status]:{...p,items:fresh(rooms![status].items,p.items)}}})}
+  async function loadMore(){if(!cursor)return;const cur=cursor;const current=surfaceRequests.capture();await act("more",async()=>{
+    if(channel){const p=await v3.channelMessages(channel.id,cur);if(!current())return;messages=fresh(messages,p.items);cursor=p.nextCursor;more=p.hasMore}
+    else if(community){const p=await v3.communityPosts(community.id,cur);if(!current())return;posts=fresh(posts,p.items);cursor=p.nextCursor;more=p.hasMore}
+    else if(selected&&(view==="feeds"||view==="topics")){const p=view==="feeds"?await v3.feedItems(selected.id,cur):await v3.topicItems(selected.id,cur);if(!current())return;posts=fresh(posts,p.items);cursor=p.nextCursor;more=p.hasMore;feedNotice=feedPageNotice(p)}
+    else if(selected&&view==="saved"){const p=await v3.collectionItems(selected.id,cur);if(!current())return;posts=fresh(posts,p.items);cursor=p.nextCursor;more=p.hasMore;unavailableCollectionItems+=p.unavailableItems}
+    else if(view==="channels"){const p=await v3.channels(filter,cur);if(!current())return;channels=fresh(channels,p.items);cursor=p.nextCursor;more=p.hasMore}
+    else if(view==="communities"){const p=await v3.communities(cur);if(!current())return;communities=fresh(communities,p.items);cursor=p.nextCursor;more=p.hasMore}
+    else if(view==="saved"&&!selected){const p=await v3.saves(cur);if(!current())return;posts=fresh(posts,p.items);cursor=p.nextCursor;more=p.hasMore}
+    else if(view==="drafts"){const p=await v3.drafts(cur);if(!current())return;drafts=fresh(drafts,p.items);cursor=p.nextCursor;more=p.hasMore}
+  },current)}
+  async function moreRooms(status:"live"|"scheduled"){if(!rooms)return;const cur=rooms[status].nextCursor;if(!cur)return;const current=surfaceRequests.capture();await act(status,async()=>{const p=await v3.audioRoomsPage(status,cur);if(!current()||!rooms)return;rooms={...rooms,[status]:{...p,items:fresh(rooms[status].items,p.items)}}},current)}
   onMount(load);
   const labels:Record<Surface,[string,string]>={channels:["Channels","Announcements from creators. Follow, react and vote — channels have no replies by design."],communities:["Communities","Real communities, members and posts."],reels:["Reels","Video posts, one player at a time."],saved:["Saved","Your saved posts and collections, once — never duplicated."],drafts:["Drafts","Unfinished posts saved to modula."],feeds:["My Feeds","Built-in and custom feeds from the server."],packs:["My Starter Packs","Starter packs you made. There is no pack discovery on the server yet, so none is invented here."],rooms:["Audio Rooms","Live and scheduled rooms. Joining audio is not in the browser yet."],stories:["Stories","The real stories rail. The viewer stays in the app until web media playback is proven."],creator:["Creator Studio","Real insights for the last 28 days. No payments or payouts here."],topics:["Topics","Curated topic feeds from modula."]};
 </script>
@@ -118,6 +130,7 @@
    <form class="v3-compose" onsubmit={(e)=>{e.preventDefault();act("draft",async()=>{await v3.saveDraft(draft);draft="";await load()})}}><label>New draft<textarea bind:value={draft} rows="3" maxlength="5000" required></textarea></label><button class="button primary">Save draft</button></form>
    {#if !drafts.length}<SectionState kind="empty" title="No drafts" message="Saved drafts will live here."/>{/if}
    {#each drafts as d(d.id)}<article class="v3-row"><div><p>{d.text||"Empty draft"}</p><small>{d.state} · {d.audience} · {relativeTime(d.updatedAt)}</small></div><span><button class="button primary small" disabled={!!busy||d.state!=="editing"} onclick={()=>act(d.id,async()=>{await v3.publishDraft(d);await load()})}>Publish</button> <button class="button secondary small" disabled={!!busy} onclick={()=>act(d.id,async()=>{await v3.deleteDraft(d);drafts=drafts.filter(x=>x.id!==d.id)})}>Delete</button></span></article>{/each}
+   {#if more&&cursor}<p class="load-more"><button class="button secondary" disabled={!!busy} onclick={loadMore}>Load more drafts</button></p>{/if}
 
  {:else if view==="stories"}
    {#if !stories.length}<SectionState kind="empty" title="No stories right now" message="The rail is empty, honestly."/>{/if}
@@ -167,12 +180,14 @@
      {#if packResult}<p class="hub-note" role="status">Followed {packResult.summary.followed} · {packResult.summary.pending} requested · {packResult.summary.alreadyFollowing} already following · {packResult.summary.skipped} skipped · {packResult.summary.feedsFollowed} feeds followed · {packResult.followerCount} pack followers.</p>{/if}
      {#if unavailableMembers}<p class="hub-note">{unavailableMembers} member{unavailableMembers===1?"":"s"} cannot be shown to you.</p>{/if}
      {#each people as p(p.id||p.handle)}<button class="person-row v3-person" onclick={()=>onIdentity(p.handle)}><Avatar identity={p} size={42}/><span><strong>{p.displayName}</strong><small>@{p.handle}</small></span></button>{/each}
-     {#if !people.length&&!unavailableMembers}<SectionState kind="empty" title="Nobody in this pack" message="This pack has no members yet."/>{/if}
+     {#if !people.length&&!unavailableMembers&&!detailError&&!busy}<SectionState kind="empty" title="Nobody in this pack" message="This pack has no members yet."/>{/if}
    {/if}
+   {#if detailError}<p class="inline-error padded" role="alert">This did not load: {detailError}</p>{/if}
+   {#if view==="saved"&&selected&&unavailableCollectionItems}<p class="hub-note padded" role="status">{unavailableCollectionItems} saved item{unavailableCollectionItems===1?"":"s"} in this collection cannot be shown to you.</p>{/if}
    {#if feedNotice}<p class="hub-note padded" role="status">{feedNotice}</p>{/if}
    {#if view!=="packs"}
      {#if posts.length}{#each posts as post(post.id)}<PostRow {post} {api} {myHandle} {onIdentity}/>{/each}
-     {:else if (view==="saved"||selected)&&!feedNotice}<SectionState kind="empty" title="No posts here" message="Nothing real is in this list yet."/>{/if}
+     {:else if (view==="saved"||selected)&&!feedNotice&&!detailError&&!busy&&!unavailableCollectionItems}<SectionState kind="empty" title="No posts here" message="Nothing real is in this list yet."/>{/if}
      {#if more&&cursor}<p class="load-more"><button class="button secondary" disabled={!!busy} onclick={loadMore}>Load more</button></p>{/if}
    {/if}
  {/if}
