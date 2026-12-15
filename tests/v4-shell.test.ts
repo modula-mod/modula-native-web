@@ -15,7 +15,8 @@ import {
   pinnedFeedThings, viewTitle,
 } from "../apps/web/src/lib/app/chrome";
 import { normalizeChannel, normalizeCommunity, type Simple } from "../apps/web/src/lib/app/v3";
-import { hashFor, parseHash } from "../apps/web/src/lib/app/registry";
+import { activityDestination, hashFor, parseHash } from "../apps/web/src/lib/app/registry";
+import { normalizeNotification } from "../apps/web/src/lib/app/api";
 
 const feed = (id: string, title: string, pinned: boolean): Simple => ({
   id, title, description: "", meta: "modula", count: null, pinned,
@@ -142,4 +143,19 @@ test("Standard chats are mounted for real: rail door, lazy dispatch, no stub", (
   // .composer strips the textarea border and focus outline).
   assert.ok(!chats.includes('class="panel"') && !chats.includes('class="composer"'));
   assert.ok(chats.includes('class="chat-composer"'));
+});
+
+test("activity rows keep their resource and open only proven doors", () => {
+  const item = normalizeNotification({ id: "n1", type: "story-reply", body: "replied",
+    resourceType: "conversation", resourceId: "conv-1", deepLink: "modula://native-only",
+    actor: { handle: "ana", displayName: "Ana" }, readAt: null, createdAt: "2026-12-15T20:00:00.000Z" });
+  assert.equal(item.resourceType, "conversation");
+  assert.equal(item.resourceId, "conv-1");
+  assert.ok(!JSON.stringify(item).includes("native-only"));
+  assert.deepEqual(activityDestination({ resourceType: item.resourceType,
+    resourceId: item.resourceId, actorHandle: item.actor?.handle }),
+    { view: "chats", params: { id: "conv-1" } });
+  const shell = readFileSync("apps/web/src/lib/app/Shell.svelte", "utf8");
+  assert.match(shell, /function openActivity\(item: ActivityItem\) \{\s+void markRead\(item\);/);
+  assert.ok(shell.includes("onclick={() => openActivity(item)}"));
 });

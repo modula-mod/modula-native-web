@@ -158,3 +158,39 @@ export function hashFor(view: ViewId, params: RouteParams = {}): string {
   });
   return `#${segments.join("/")}`;
 }
+
+/** The deep-link facts of one notifications row (search.ts
+ *  activityResource / api.ts ActivityItem). */
+export interface ActivityResource {
+  resourceType?: string;
+  resourceId?: string;
+  actorHandle?: string;
+}
+
+/**
+ * Only mappings the deployed writers prove:
+ *   post         comments/service.ts, posts/writes.ts, quotes, reactions
+ *                and post mentions all carry the post id → #post/<id>
+ *   conversation stories/service.ts story reply carries the conversation
+ *                id → #chats/<id>
+ *   profile      profiles/writes.ts follow/follow-request: resourceId is
+ *                the *target* profile id (you), so the door is the actor's
+ *                handle, never the id → #identity/<handle>
+ *   comment (mentions/service.ts: the id is a comment, not its post),
+ *   story, admin_send and anything unknown → null, no invented route.
+ * The server deepLink is native-shaped and deliberately not read.
+ */
+export function activityDestination(
+  resource: ActivityResource,
+): { view: ViewId; params: RouteParams } | null {
+  if (resource.resourceType === "post" && resource.resourceId) {
+    return { view: "post", params: { id: resource.resourceId } };
+  }
+  if (resource.resourceType === "conversation" && resource.resourceId) {
+    return { view: "chats", params: { id: resource.resourceId } };
+  }
+  if (resource.resourceType === "profile" && resource.actorHandle) {
+    return { view: "identity", params: { handle: resource.actorHandle } };
+  }
+  return null;
+}

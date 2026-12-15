@@ -28,7 +28,7 @@
 //               request minus query/cursor, round-tripped exactly below.
 //   activity    domains/notifications/repository.ts list rows carry
 //               resourceType?/resourceId?/actor{handle,…}? (api.ts
-//               ActivityItem drops them today; see activityDestination).
+//               kept on ActivityItem; see activityDestination).
 //
 // Request budget, stated: panel mount = recent + saved (2 reads);
 // suggestions = at most one debounced read per pause in typing, never
@@ -43,7 +43,8 @@
 // result cannot deep-link its Hub detail; note/vault-folder/module-record
 // have no web surface and are labelled, never fake-opened.
 import { affiliationLabels, type SessionLike } from "../../api";
-import type { RouteParams, ViewId } from "../../registry";
+import type { ActivityResource, RouteParams, ViewId } from "../../registry";
+export type { ActivityResource };
 import type { Command } from "../../workspace";
 import { enc, row, rows, str, strings } from "../contract";
 
@@ -386,15 +387,9 @@ export function highlightParts(text: string, query: string): TextPart[] {
 
 // --- Activity deep links (pure; B1 wires the callback) ------------------------
 
-export interface ActivityResource {
-  resourceType?: string;
-  resourceId?: string;
-  actorHandle?: string;
-}
-
 /** The resource fields of one notifications row (repository.ts list):
- *  resourceType/resourceId/actor.handle. api.ts drops them today, so B1's
- *  api.ts hunk keeps exactly these three and calls the mapping below. */
+ *  resourceType/resourceId/actor.handle. api.ts keeps the first two on
+ *  ActivityItem and the handle on actor; Shell calls the mapping. */
 export function activityResource(value: unknown): ActivityResource {
   const r = row(value);
   return {
@@ -404,30 +399,7 @@ export function activityResource(value: unknown): ActivityResource {
   };
 }
 
-/**
- * Only mappings the deployed writers prove:
- *   post         comments/service.ts, posts/writes.ts, quotes, reactions
- *                and post mentions all carry the post id → #post/<id>
- *   conversation stories/service.ts story reply carries the conversation
- *                id → #chats/<id>
- *   profile      profiles/writes.ts follow/follow-request: resourceId is
- *                the *target* profile id (you), so the door is the actor's
- *                handle, never the id → #identity/<handle>
- *   comment (mentions/service.ts: the id is a comment, not its post),
- *   story, admin_send and anything unknown → null, no invented route.
- * The server deepLink is native-shaped and deliberately not read.
- */
-export function activityDestination(
-  resource: ActivityResource,
-): { view: ViewId; params: RouteParams } | null {
-  if (resource.resourceType === "post" && resource.resourceId) {
-    return { view: "post", params: { id: resource.resourceId } };
-  }
-  if (resource.resourceType === "conversation" && resource.resourceId) {
-    return { view: "chats", params: { id: resource.resourceId } };
-  }
-  if (resource.resourceType === "profile" && resource.actorHandle) {
-    return { view: "identity", params: { handle: resource.actorHandle } };
-  }
-  return null;
-}
+// The mapping itself lives in registry.ts (already eager in Shell), so
+// wiring activity doors does not pull this lazy search module into the
+// initial bundle. Re-exported here, where the leaf defined and tests it.
+export { activityDestination } from "../../registry";

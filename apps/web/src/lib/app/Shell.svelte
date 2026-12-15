@@ -71,7 +71,7 @@
   import { createRequestSequencer } from "./requests";
   import { createV3Api, isNotFound } from "./v3";
   import {
-    DISPATCH_VIEWS, SURFACE_VIEWS, hashFor, parseHash,
+    DISPATCH_VIEWS, SURFACE_VIEWS, activityDestination, hashFor, parseHash,
     type RouteParams, type ShellView, type ViewId,
   } from "./registry";
   import type { SurfaceProps } from "./domains/contract";
@@ -455,6 +455,21 @@
     } catch (e) {
       activityError = appErrorMessage(e);
     }
+  }
+
+  // Final-integration gate from #32, now that post, chats and identity are
+  // all real: a proven resource opens its surface (a conversation row
+  // opens #chats/<id>, where an encrypted chat still fails closed to the
+  // phone state); comment/story/unknown rows only mark read, no invented
+  // route. Marking read never blocks the door.
+  function openActivity(item: ActivityItem) {
+    void markRead(item);
+    const dest = activityDestination({
+      resourceType: item.resourceType,
+      resourceId: item.resourceId,
+      actorHandle: item.actor?.handle,
+    });
+    if (dest) go(dest.view, dest.params);
   }
 
   async function markAllRead() {
@@ -1091,7 +1106,7 @@
           <SectionState kind="empty" title="Nothing in the loaded pages matches" message="Search and filters look only at activity already loaded here. Load more, or clear them." />
         {/if}
         {#each shownActivity as item (item.id)}
-          <button type="button" class="activity-row" class:unread={!item.readAt} onclick={() => markRead(item)}>
+          <button type="button" class="activity-row" class:unread={!item.readAt} onclick={() => openActivity(item)}>
             {#if item.actor}<Avatar identity={item.actor} size={42} />
             {:else}<span class="activity-mark"><Icon name="activity" size={20} /></span>{/if}
             <span class="activity-copy">

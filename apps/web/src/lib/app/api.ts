@@ -634,6 +634,11 @@ export interface ActivityItem {
   title?: string;
   actor: Identity | null;
   aggregateCount?: number;
+  /** Deployed notifications list row (repository.ts): the only deep-link
+   *  facts kept. registry.ts activityDestination maps proven types only;
+   *  the native-shaped server deepLink is deliberately not read. */
+  resourceType?: string;
+  resourceId?: string;
   readAt: string | null;
   createdAt: string;
 }
@@ -647,6 +652,8 @@ export function normalizeNotification(value: unknown): ActivityItem {
     title: str(r.title),
     actor: r.actor ? normalizeIdentity(r.actor) : null,
     aggregateCount: optNum(r.aggregateCount),
+    resourceType: str(r.resourceType),
+    resourceId: str(r.resourceId),
     readAt: str(r.readAt) ?? null,
     createdAt: str(r.createdAt) ?? "",
   };
