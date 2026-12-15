@@ -112,17 +112,82 @@ export const documentTitle = (view: ViewId, companionName?: string | null) =>
   `${viewTitle(view, companionName)} · modula`;
 
 /**
- * Tab bar hides scrolling down past the header, returns scrolling up, and
- * never hides while focus is inside it (an invisible focus stop is the
- * defect this replaces). Small jitters change nothing.
+ * Hide-on-scroll, native FeedChromeHidePolicy numbers exactly (PR-only
+ * native direction, not phone-approved): visible within 32 of the top;
+ * hide only at offset >= 140 after 64 of sustained downward travel; show
+ * after 36 up; a direction change resets travel; the first sample only
+ * seeds, so a restored-deep page never starts stranded. Focus inside the
+ * chrome, or a caller that knows keyboard/screen-reader navigation is in
+ * use, keeps it visible — an invisible focus stop is never acceptable.
  */
-export function nextTabBarHidden(
-  hidden: boolean, y: number, lastY: number, focusInside = false,
-): boolean {
-  if (focusInside || y <= 170) return false;
-  if (y > lastY + 4) return true;
-  if (y < lastY - 4) return false;
-  return hidden;
+export interface ChromeHideState { hidden: boolean; lastY: number | null; travel: number }
+export const initialChromeHide = (): ChromeHideState => ({ hidden: false, lastY: null, travel: 0 });
+
+export function nextChromeHide(
+  state: ChromeHideState, y: number,
+  options: { focusInside?: boolean; keepVisible?: boolean } = {},
+): ChromeHideState {
+  if (options.focusInside || options.keepVisible || y <= 32) {
+    return { hidden: false, lastY: y, travel: 0 };
+  }
+  if (state.lastY === null) return { hidden: false, lastY: y, travel: 0 };
+  const delta = y - state.lastY;
+  if (delta === 0) return state;
+  const travel = Math.sign(delta) === Math.sign(state.travel) ? state.travel + delta : delta;
+  let hidden = state.hidden;
+  if (!hidden && y >= 140 && travel >= 64) hidden = true;
+  else if (hidden && travel <= -36) hidden = false;
+  return { hidden, lastY: y, travel };
+}
+
+/**
+ * Tabs-away hysteresis, native exactly: the feed-name capsule appears in
+ * the bar when offset > tabsHeight + 8 and leaves at offset <= tabsHeight,
+ * so the in-scroll capsules and the bar capsule are never both the control
+ * and the boundary cannot flicker.
+ */
+export function nextTabsAway(away: boolean, offset: number, tabsHeight: number): boolean {
+  if (offset > tabsHeight + 8) return true;
+  if (offset <= tabsHeight) return false;
+  return away;
+}
+
+/**
+ * The 320px joint-width rule (web adaptation): one header row always, never
+ * a wrap and never a dropped action. Screenshot-measured: beside the
+ * wordmark at 390px the capsule read "F…", which is no control at all, so
+ * the replacement band is wider than the map's first estimate. The capsule truncates beside the
+ * wordmark, and at <= 430px it replaces the wordmark only while the tabs
+ * are away; the sidebar button and the action group never move.
+ */
+export function headerCapsuleLayout(
+  width: number, away: boolean,
+): "hidden" | "beside-wordmark" | "replaces-wordmark" {
+  if (!away) return "hidden";
+  return width <= 430 ? "replaces-wordmark" : "beside-wordmark";
+}
+
+/**
+ * Mobile sidebar contents: native order, web-real routes only. Every id is
+ * a registry destination mounted for real in this build (Shell, Surfaces,
+ * Dispatch or the Modules panel); native-only rows are absent, not greyed
+ * fakes, and a cut registry entry loses its row with it. Settings and the
+ * identity live in the footer, as native has them, so they are searchable
+ * through the footer doors rather than duplicated here.
+ */
+export const SIDEBAR_SECTIONS: readonly { label: string | null; ids: readonly string[] }[] = [
+  { label: null, ids: ["home", "chats", "activity", "discover", "modules", "moliboo", "in-mail"] },
+  { label: "Library", ids: ["saved", "drafts", "feeds", "channels", "communities", "stories", "reels"] },
+  { label: "Explore", ids: ["topics", "packs", "rooms", "creator", "goals", "reports"] },
+];
+
+export function sidebarSections(query = ""): { label: string | null; items: Destination[] }[] {
+  const needle = query.trim().toLowerCase();
+  return SIDEBAR_SECTIONS.map((section) => ({
+    label: section.label,
+    items: chromeDestinations(section.ids).filter((d) =>
+      !needle || `${d.label} ${d.keywords}`.toLowerCase().includes(needle)),
+  })).filter((section) => section.items.length > 0);
 }
 
 /** The loaders B1 wires from the existing v3 client — no new routes. */

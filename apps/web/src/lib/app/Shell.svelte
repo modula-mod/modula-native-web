@@ -1,6 +1,7 @@
 <script lang="ts">
-  // The modula web shell. Desktop: nav rail, centre column, context rail.
-  // Mobile: bottom tab bar. Modules is a full-body panel sliding up, Search a
+  // The modula web shell (R2). Desktop: quiet sidebar and a 680px centre,
+  // no right rail on Home. Mobile: labelled sidebar button, full-viewport
+  // frost sidebar, floating glass capsule plus identity circle. Modules is a full-body panel sliding up, Search a
   // full-body panel sliding down — neither is a sheet or a modal card.
   //
   // Views live in shell state plus the hash, never in a page reload: the
@@ -20,7 +21,8 @@
   import Rail from "./Rail.svelte";
   import CentreHead from "./CentreHead.svelte";
   import TabBar from "./TabBar.svelte";
-  import { nextTabBarHidden } from "./chrome";
+  import Sidebar from "./Sidebar.svelte";
+  import { initialChromeHide, nextChromeHide } from "./chrome";
   import Settings from "./Settings.svelte";
   // SearchPanel and Moliboo load lazily at their doors below: neither is on
   // Home, and the QA initial-bundle budget (scripts/qa) is a real gate.
@@ -44,7 +46,6 @@
     type Identity,
     type OwnedIdentity,
     type Post,
-    type PostAudience,
     type FollowRequest,
     type Installed,
   } from "./api";
@@ -96,7 +97,9 @@
 
   let view = $state<View>("home");
   let params = $state<RouteParams>({});
-  let tabsHidden = $state(false); let lastY = 0;
+  let chromeHide = $state(initialChromeHide());
+  let sidebarOpen = $state(false);
+  let sidebarInvoker: HTMLElement | null = null;
   let online = $state(true);
   let identityTab = $state("posts");
   let identityView = $state("all");
@@ -126,9 +129,6 @@
   let feedCursor = $state<string | null>(null);
   let feedMore = $state(false);
   let loadingMore = $state(false);
-  let draft = $state("");
-  let audience = $state<PostAudience>("public");
-  let posting = $state(false);
   let postError = $state("");
 
   // Discover
@@ -348,29 +348,6 @@
     if (mode === feedMode && feedState === "ready") return;
     feedMode = mode;
     void loadFeed(mode);
-  }
-
-  async function submitPost(event: SubmitEvent) {
-    event.preventDefault();
-    const text = draft.trim();
-    if (!text || posting) return;
-    posting = true;
-    postError = "";
-    const feedAtPost = feedRequests.capture();
-    try {
-      const created = await api.createPost(text, audience);
-      draft = "";
-      // Only into the feed the person posted from, never a mode they have
-      // since switched to.
-      if (feedAtPost()) {
-        if (created.id && feedMode !== "modules") posts = [created, ...posts.filter((p) => p.id !== created.id)];
-        feedState = "ready";
-      }
-    } catch (e) {
-      postError = appErrorMessage(e);
-    } finally {
-      posting = false;
-    }
   }
 
   async function loadDiscover() {
@@ -638,12 +615,9 @@
     if (id === "settings") return goSettings();
     if (id.startsWith("settings-")) return goSettings(id.slice(9) as SettingsSectionId);
     if (id === "identity") return openIdentity(myHandle);
-    if (id === "post") {
-      go("home");
-      await tick();
-      document.getElementById("composer")?.focus();
-      return;
-    }
+    // Home carries a quiet prompt now; writing happens in the real
+    // compose surface (image, polls, drafts), not an open form in the feed.
+    if (id === "post") return go("compose");
     go(id as ViewId);
   }
 
@@ -665,6 +639,7 @@
     settingsTarget = next === "settings" && nextParams.section && isSettingsSection(nextParams.section) ? nextParams.section : null;
     if (next === "identity") void loadIdentity(nextParams.handle || myHandle);
     else ensure(next);
+    chromeHide = initialChromeHide();
     if (location.hash !== hash) pushState(hash, {});
     window.scrollTo({ top: 0 });
   }
@@ -673,11 +648,24 @@
   const openPost = (id: string) => { if (id) go("post", { id }); };
   const surface = (): SurfaceProps => ({ session, api, v3, myHandle, params, go, onIdentity: openIdentity, onPost: openPost });
 
+  function openSidebar(from?: Event) {
+    // One panel at a time, as native has it.
+    panel = null;
+    sidebarInvoker = (from?.currentTarget as HTMLElement) ?? (document.activeElement as HTMLElement);
+    sidebarOpen = true;
+  }
+  function closeSidebar() {
+    sidebarOpen = false;
+    if (sidebarInvoker?.isConnected) sidebarInvoker.focus();
+    sidebarInvoker = null;
+  }
+
   async function openPanel(which: "search" | "modules", from?: Event) {
     const candidate = (from?.currentTarget as HTMLElement) ?? (document.activeElement as HTMLElement);
     // A command run from inside a panel (Modules from search) points at a
     // button that is about to unmount; keep the invoker that opened it.
     if (!(panelElement && candidate && panelElement.contains(candidate))) invoker = candidate;
+    sidebarOpen = false;
     panel = which;
     if (which === "modules" && location.hash !== "#modules") pushState("#modules", {});
     await tick();
@@ -743,7 +731,7 @@
     void loadWaiting();
     void loadMoliboo();
     void loadActivity();
-    void loadDiscover();
+    // Discover is not on Home boot: its surface loads it when opened.
     void api.appearance().then(applyAppearance, () => {});
     void (async () => {
       // Preferences load on their own, never inside the feed's stale-
@@ -781,6 +769,7 @@
         if (event.key === "Escape") closeShortcuts();
         return;
       }
+      if (sidebarOpen) return; // the dialog owns Esc, Tab and every shortcut
       if (event.key === "Escape" && panel) closePanel();
       else if ((event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) || (event.key === "/" && !typing)) {
         event.preventDefault();
@@ -795,14 +784,23 @@
       }
     };
     online = navigator.onLine;
-    const onScroll = () => { const y = window.scrollY; tabsHidden = nextTabBarHidden(tabsHidden, y, lastY); lastY = y; };
+    let keyboardNav = false;
+    const onScroll = () => {
+      chromeHide = nextChromeHide(chromeHide, window.scrollY, { keepVisible: keyboardNav || sidebarOpen || panel !== null });
+    };
+    const onNavKey = (e: KeyboardEvent) => { if (e.key === "Tab") { keyboardNav = true; chromeHide = nextChromeHide(chromeHide, window.scrollY, { keepVisible: true }); } };
+    const onPointer = () => { keyboardNav = false; };
     const onOnline = () => (online = true); const onOffline = () => (online = false);
     window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("keydown", onNavKey);
+    window.addEventListener("pointerdown", onPointer);
     window.addEventListener("online", onOnline); window.addEventListener("offline", onOffline);
     window.addEventListener("hashchange", onHash);
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("keydown", onNavKey);
+      window.removeEventListener("pointerdown", onPointer);
       window.removeEventListener("online", onOnline); window.removeEventListener("offline", onOffline);
       window.removeEventListener("hashchange", onHash);
       window.removeEventListener("keydown", onKey);
@@ -891,9 +889,9 @@
   {/each}
 {/snippet}
 
-<div class="shell" class:collapsed>
+<div class="shell" class:collapsed class:shell-home={view === "home"} inert={sidebarOpen} aria-hidden={sidebarOpen || undefined}>
   <Rail
-    {view} {panel} {collapsed} {unread} {me} {myHandle}
+    {view} {panel} {collapsed} {unread} activityLoaded={activityState === "ready"} {me} {myHandle}
     companionName={companion?.name ?? null}
     viewingOwnIdentity={view === "identity" && viewingHandle === myHandle}
     {go} {openPanel} onIdentity={openIdentity} onToggleSidebar={toggleSidebar}
@@ -904,6 +902,7 @@
     <CentreHead
       {view} companionName={companion?.name ?? null} {feedMode} onFeedMode={setFeedMode}
       {feedFilters} onFeedFilter={setFeedFilter} {feedPrefsState} {feedPrefsError} {filterError}
+      {unread} activityLoaded={activityState === "ready"} {sidebarOpen} onOpenSidebar={openSidebar}
       {go} {openPanel} loadFeeds={v3.feeds}
     />
 
@@ -929,36 +928,12 @@
     {/if}
 
     {#if view === "home"}
-      <form class="composer" onsubmit={submitPost}>
-        {#if me}<Avatar identity={me} size={42} />{/if}
-        <div class="composer-main">
-          <label class="visually-hidden" for="composer">Write a post</label>
-          <textarea
-            id="composer"
-            bind:value={draft}
-            rows="2"
-            maxlength="5000"
-            placeholder="What is happening in your world?"
-          ></textarea>
-          {#if postError}<p class="inline-error" role="alert">{postError}</p>{/if}
-          <div class="composer-row">
-            <label class="audience">
-              <span class="visually-hidden">Who can see this post</span>
-              <select bind:value={audience}>
-                <option value="public">Everyone</option>
-                <option value="followers">Followers</option>
-                <option value="private">Only me</option>
-              </select>
-            </label>
-            <span class="char-count" class:near={draft.length > 4500}>
-              {draft.length ? `${draft.length.toLocaleString("en-GB")} / 5,000` : ""}
-            </span>
-            <button class="button primary" type="submit" disabled={!draft.trim() || posting}>
-              {posting ? "Posting…" : "Post"}
-            </button>
-          </div>
-        </div>
-      </form>
+      <button type="button" class="composer-prompt" onclick={() => go("compose")}>
+        {#if me}<Avatar identity={me} size={36} />{/if}
+        <span>What's on your mind?</span>
+        <Icon name="compose" size={18} />
+      </button>
+      {#if postError}<p class="inline-error padded" role="alert">{postError}</p>{/if}
 
       {#if feedState === "loading"}
         <SectionState kind="loading" rows={5} />
@@ -1361,12 +1336,8 @@
     {/if}
   </main>
 
+  {#if view !== "home"}
   <aside class="context" aria-label="Context">
-    <button type="button" class="search-entry" onclick={(e) => openPanel("search", e)}>
-      <Icon name="search" size={19} />
-      <span>Search or command</span>
-      <kbd>⌘K</kbd>
-    </button>
 
     <section class="context-card waiting-card" aria-label="Waiting on you">
       <p class="eyebrow">Waiting on you</p>
@@ -1422,9 +1393,16 @@
       </p>
     </section>
   </aside>
+  {/if}
 
-  <TabBar {view} {panel} hidden={tabsHidden} {unread} {me} {myHandle} {go} {openPanel} onIdentity={openIdentity} />
+  <TabBar {view} {panel} hidden={chromeHide.hidden} {unread} activityLoaded={activityState === "ready"} {me} {myHandle} {go} {openPanel} onIdentity={openIdentity} />
 </div>
+
+{#if sidebarOpen}
+  <Sidebar {view} {panel} {unread} activityLoaded={activityState === "ready"} {me} {myHandle}
+    companionName={companion?.name ?? null} {go} {openPanel}
+    onIdentity={openIdentity} onClose={closeSidebar} />
+{/if}
 
 {#if panel}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

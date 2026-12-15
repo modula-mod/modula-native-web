@@ -1,0 +1,91 @@
+// Web design restart R2 chrome: the pure policies (tabs-away hysteresis,
+// 320px joint width, sidebar routes) and source guards for the faults
+// Andrei saw — no sidebar button, a wrapping double header, an opaque
+// slab bar, teal Open links and chips. Native hide numbers are pinned in
+// v4-shell.test.ts beside the policy's other callers.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  headerCapsuleLayout, nextTabsAway, sidebarSections,
+} from "../apps/web/src/lib/app/chrome";
+import { DESTINATIONS } from "../apps/web/src/lib/app/registry";
+
+const read = (name: string) =>
+  readFileSync(new URL(`../apps/web/src/lib/app/${name}`, import.meta.url), "utf8");
+
+test("tabs away: exact 8px hysteresis, never both, no flicker", () => {
+  assert.equal(nextTabsAway(false, 52, 44), false);
+  assert.equal(nextTabsAway(false, 53, 44), true);
+  assert.equal(nextTabsAway(true, 45, 44), true); // inside the band, stays
+  assert.equal(nextTabsAway(true, 44, 44), false);
+  assert.equal(nextTabsAway(false, 0, 44), false);
+});
+
+test("320px: capsule replaces the wordmark only while away, never wraps", () => {
+  assert.equal(headerCapsuleLayout(320, false), "hidden");
+  assert.equal(headerCapsuleLayout(320, true), "replaces-wordmark");
+  assert.equal(headerCapsuleLayout(390, true), "replaces-wordmark"); // screenshot: "F…" is no control
+  assert.equal(headerCapsuleLayout(500, true), "beside-wordmark");
+  assert.equal(headerCapsuleLayout(1440, true), "beside-wordmark");
+  const css = read("shell.css");
+  assert.match(css, /\.centre-head-row \{[^}]*flex-wrap: nowrap/);
+  assert.doesNotMatch(read("CentreHead.svelte"), /flex-wrap:\s*wrap/);
+});
+
+test("sidebar: web-real registry routes only, searchable, no fakes", () => {
+  const ids = new Set(DESTINATIONS.map((d) => d.id));
+  const all = sidebarSections().flatMap((s) => s.items);
+  assert.ok(all.length >= 15);
+  assert.ok(all.every((d) => ids.has(d.id)));
+  assert.equal(new Set(all.map((d) => d.id)).size, all.length);
+  for (const real of ["home", "chats", "activity", "saved", "drafts", "channels", "moliboo"]) {
+    assert.ok(all.some((d) => d.id === real), real);
+  }
+  // Detail views that need an object are never sidebar rows.
+  assert.ok(!all.some((d) => d.id === "post" || d.id === "hashtag"));
+  assert.deepEqual(sidebarSections("drafts").flatMap((s) => s.items.map((d) => d.id)), ["drafts"]);
+  assert.deepEqual(sidebarSections("no-such-thing"), []);
+});
+
+test("sidebar dialog: frost, trap, Esc, focus return, no edge swipe", () => {
+  const [sidebar, shell, head, css] = [
+    read("Sidebar.svelte"), read("Shell.svelte"), read("CentreHead.svelte"), read("shell.css"),
+  ];
+  assert.match(head, /aria-label="Open sidebar" aria-haspopup="dialog" aria-expanded=\{sidebarOpen\}/);
+  assert.match(sidebar, /role="dialog" aria-modal="true" aria-label="Sidebar"/);
+  assert.match(sidebar, /event\.key === "Escape"/);
+  assert.match(sidebar, /event\.key !== "Tab"/);
+  assert.match(sidebar, /closeButton\?\.focus\(\)/);
+  assert.match(sidebar, /document\.body\.style\.overflow = "hidden"/);
+  assert.match(shell, /inert=\{sidebarOpen\}/);
+  assert.match(shell, /sidebarInvoker\?\.isConnected\) sidebarInvoker\.focus\(\)/);
+  assert.match(css, /\.sidebar-frost \{[^}]*position: fixed; inset: 0/);
+  // The browser owns the edges: no touch strip pretending to be native.
+  assert.doesNotMatch(sidebar + head, /touchstart|pointerdown.*clientX|edge-swipe/);
+  assert.doesNotMatch(sidebar, /\bModula\b|\{@html\}/);
+});
+
+test("header and posts: no slab doors, no Open, chips, share or fake badges", () => {
+  const [head, post, tabs, shell, css] = [
+    read("CentreHead.svelte"), read("PostRow.svelte"), read("TabBar.svelte"),
+    read("Shell.svelte"), read("shell.css"),
+  ];
+  assert.match(head, /<h1 class="visually-hidden">Home<\/h1>/);
+  assert.match(head, /Brand flower=\{0\}/);
+  assert.match(head, /not a liquid melt/);
+  assert.match(head, /activityLoaded && unread > 0/); // no badge before load
+  assert.doesNotMatch(head, /messages.*badge|⌘K/);
+  assert.doesNotMatch(post, />Open<\/button>|chip affiliation|name="send"|Share/);
+  assert.match(post, /aria-label="Post actions"/);
+  assert.ok(post.indexOf('name="heart"') < post.indexOf('name="comment"'));
+  assert.ok(post.indexOf('name="comment"') < post.indexOf('name="repost"'));
+  assert.ok(post.indexOf('name="repost"') < post.indexOf('name="save"'));
+  assert.match(tabs, /tab-capsule/);
+  assert.match(tabs, /identity-circle/);
+  assert.doesNotMatch(tabs, /<span class="nav-label">Identity<\/span>/);
+  assert.match(shell, /view !== "home"[\s\S]*class="context"/);
+  assert.doesNotMatch(shell, /void loadDiscover\(\);\n    void api\.appearance/);
+  assert.doesNotMatch(css, /\.tab-bar \{[^}]*border-top/);
+  assert.match(css, /\.shell-home \{ grid-template-columns: 320px minmax\(0, var\(--readable\)\); \}/);
+});

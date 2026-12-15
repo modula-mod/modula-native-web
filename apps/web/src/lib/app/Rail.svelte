@@ -18,7 +18,7 @@
   import type { IconName, ShellView } from "./registry";
 
   let {
-    view, panel, collapsed, unread, me, myHandle, companionName = null,
+    view, panel, collapsed, unread, activityLoaded = false, me, myHandle, companionName = null,
     viewingOwnIdentity = false, go, openPanel, onIdentity, onToggleSidebar,
     loaders, mainId = "centre",
   }: {
@@ -26,6 +26,7 @@
     panel: "search" | "modules" | null;
     collapsed: boolean;
     unread: number;
+    activityLoaded?: boolean;
     me: Identity | null;
     myHandle: string;
     companionName?: string | null;
@@ -85,12 +86,12 @@
     class="nav-item"
     class:on={id === "modules" ? panel === "modules" : view === id && !panel}
     aria-current={id !== "modules" && view === id && !panel ? "page" : undefined}
-    aria-label={id === "activity" && unread > 0 ? `${label}, ${unread} unread on the loaded page` : label}
+    aria-label={id === "activity" && activityLoaded && unread > 0 ? `${label}, ${unread} unread on the loaded page` : label}
     onclick={(e) => (id === "modules" ? openPanel("modules", e) : go(id as ShellView))}
   >
     <span class="nav-icon">
-      <Icon name={icon} size={23} filled={id === "home" && view === "home" && !panel} />
-      {#if id === "activity" && unread > 0}<span class="nav-badge" aria-hidden="true">{unread > 99 ? "99+" : unread}</span>{/if}
+      <Icon name={icon} size={19} filled={id === "home" && view === "home" && !panel} />
+      {#if id === "activity" && activityLoaded && unread > 0}<span class="nav-badge" aria-hidden="true">{unread > 99 ? "99+" : unread}</span>{/if}
     </span>
     <span class="nav-label">{label}</span>
   </button>
@@ -109,9 +110,8 @@
   <nav class="rail-nav" aria-label="Main">
     {#each primary as d (d.id)}{@render navItem(d.id, d.label, d.icon)}{/each}
     <button type="button" class="nav-item" aria-label="Search" onclick={(e) => openPanel("search", e)}>
-      <span class="nav-icon"><Icon name="search" size={23} /></span>
+      <span class="nav-icon"><Icon name="search" size={19} /></span>
       <span class="nav-label">Search</span>
-      <kbd class="nav-kbd">⌘K</kbd>
     </button>
 
     {#if collapsed}
@@ -174,7 +174,7 @@
     <button type="button" class="identity-capsule" class:on={viewingOwnIdentity}
       onclick={() => onIdentity(myHandle)}
       aria-label="Your identity{me?.focusLabel ? `, ${me.focusLabel}` : ''}">
-      {#if me}<Avatar identity={me} size={40} />{:else}<span class="avatar placeholder"></span>{/if}
+      {#if me}<Avatar identity={me} size={36} />{:else}<span class="avatar placeholder"></span>{/if}
       <span class="capsule-copy">
         <strong><bdi>{me?.displayName ?? `@${myHandle}`}</bdi></strong>
         <small>
@@ -201,8 +201,7 @@
   .rail-link { min-height: 44px; }
   .thing-section { margin-inline-start: 8px; }
   .thing-section summary {
-    padding: 0 10px; color: var(--text-3); font-size: 0.82rem;
-    font-weight: 720; letter-spacing: 0.06em; text-transform: uppercase;
+    padding: 0 10px; color: var(--text-3); font-size: 0.8125rem; font-weight: 600;
   }
   .thing bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .thing-note { padding: 4px 14px 8px; color: var(--text-3); font-size: 0.88rem; }

@@ -4,6 +4,8 @@
   // text pretending to be a logo, never a placeholder mark. CSS picks the
   // wordmark that matches the active theme; both are the same silhouette.
   let {
+    // flower={0} is the shell wordmark alone (native Home/sidebar); the
+    // flower keeps collapsed-rail and app-icon roles only.
     flower = 38,
     wordmark = true,
     label = "",
@@ -15,7 +17,7 @@
      before the wordmark. Intrinsic sizes (wordmark 297x83 in the SVG itself)
      reserve the box before the asset lands, so the header does not jump. -->
 <span class="brand" dir="ltr" role={label ? "img" : undefined} aria-label={label || undefined}>
-  <img
+  {#if flower > 0}<img
     class="brand-flower"
     src="/modula-flower.png"
     alt=""
@@ -23,7 +25,7 @@
     height={flower}
     decoding="async"
     draggable="false"
-  />
+  />{/if}
   {#if wordmark}
     <img class="brand-wordmark brand-wordmark-light" src="/modula-wordmark.svg" alt="" width="297" height="83" decoding="async" draggable="false" />
     <img class="brand-wordmark brand-wordmark-dark" src="/modula-wordmark-dark.svg" alt="" width="297" height="83" decoding="async" draggable="false" />

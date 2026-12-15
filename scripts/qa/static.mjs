@@ -20,7 +20,8 @@ const buildAt = args.indexOf("--build");
 const buildDir = buildAt >= 0 ? args[buildAt + 1] : "apps/web/build";
 const cssPath = "apps/web/src/lib/app/shell.css";
 
-const css = readFileSync(cssPath, "utf8");
+// R0 tokens first, then shell: the cascade the app imports.
+const css = readFileSync("apps/web/src/lib/app/styles/tokens.css", "utf8") + readFileSync(cssPath, "utf8");
 const contrast = auditContrast(css);
 const { known, fresh, worsened } = classifyContrastFailures(contrast.failures);
 const fixed = [...KNOWN_CONTRAST_FAILURES.keys()].filter((k) => !contrast.failures.some((f) => f.key === k));

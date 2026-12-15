@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   channelThings, chromeDestinations, communityThings, documentTitle,
-  draftThings, firstPageNote, nextTabBarHidden, pickerFeeds,
+  draftThings, firstPageNote, initialChromeHide, nextChromeHide, pickerFeeds,
   pinnedFeedThings, viewTitle,
 } from "../apps/web/src/lib/app/chrome";
 import { normalizeChannel, normalizeCommunity, type Simple } from "../apps/web/src/lib/app/v3";
@@ -86,12 +86,27 @@ test("titles and doors derive from the registry; a cut slice loses its door", ()
     ["home", "chats"]);
 });
 
-test("tab bar: hides down, returns up, never hides under focus or at top", () => {
-  assert.equal(nextTabBarHidden(false, 400, 300), true);
-  assert.equal(nextTabBarHidden(true, 300, 400), false);
-  assert.equal(nextTabBarHidden(true, 402, 400), true); // jitter
-  assert.equal(nextTabBarHidden(true, 100, 400), false);
-  assert.equal(nextTabBarHidden(false, 400, 300, true), false);
+test("chrome hide: native 32/140/64/36, seeded, never under focus", () => {
+  let state = initialChromeHide();
+  state = nextChromeHide(state, 500); // first sample only seeds
+  assert.equal(state.hidden, false);
+  state = nextChromeHide(state, 563);
+  assert.equal(state.hidden, false); // 63 down is not 64
+  state = nextChromeHide(state, 564);
+  assert.equal(state.hidden, true);
+  state = nextChromeHide(state, 529);
+  assert.equal(state.hidden, true); // 35 up is not 36
+  state = nextChromeHide(state, 528);
+  assert.equal(state.hidden, false);
+  assert.equal(nextChromeHide({ hidden: true, lastY: 500, travel: 80 }, 32).hidden, false);
+  assert.equal(nextChromeHide({ hidden: false, lastY: 60, travel: 0 }, 139).hidden, false);
+  assert.equal(nextChromeHide({ hidden: false, lastY: 300, travel: 0 }, 400, { focusInside: true }).hidden, false);
+  assert.equal(nextChromeHide({ hidden: false, lastY: 300, travel: 0 }, 400, { keepVisible: true }).hidden, false);
+  // A direction change resets travel: down 50, up 10, down 60 never hides.
+  let turn = nextChromeHide(initialChromeHide(), 200);
+  turn = nextChromeHide(turn, 250); turn = nextChromeHide(turn, 240);
+  turn = nextChromeHide(turn, 300);
+  assert.equal(turn.hidden, false);
 });
 
 test("leaf components: lazy loads, no pill, inert hidden bar, honest errors", () => {
@@ -107,7 +122,9 @@ test("leaf components: lazy loads, no pill, inert hidden bar, honest errors", ()
   assert.match(rail, /could not be loaded/);
   assert.match(head, /document\.title = documentTitle/);
   assert.match(head, /aria-expanded=\{pickerOpen\}/);
-  assert.doesNotMatch(head, /class="feed-tabs"|role="tablist"|view === "home" && scrolled/);
+  assert.doesNotMatch(head, /class="feed-tabs"|role="tablist"/);
+  assert.match(head, /Open sidebar/);
+  assert.match(head, /feed-capsules/);
   assert.match(tabs, /inert=\{effectiveHidden\}/);
   assert.match(tabs, /aria-hidden=\{effectiveHidden/);
 });
