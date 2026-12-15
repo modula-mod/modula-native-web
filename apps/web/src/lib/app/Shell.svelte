@@ -67,9 +67,9 @@
     type WaitingSource,
   } from "./workspace";
   import { createRequestSequencer } from "./requests";
-  import { createV3Api } from "./v3";
+  import { createV3Api, isNotFound } from "./v3";
 
-  type View = "home" | "discover" | "activity" | "identity" | "moliboo" | "settings" | "channels" | "communities" | "reels" | "saved" | "drafts" | "feeds" | "packs" | "rooms" | "stories" | "board" | "creator" | "topics";
+  type View = "home" | "discover" | "activity" | "identity" | "moliboo" | "settings" | "channels" | "communities" | "reels" | "saved" | "drafts" | "feeds" | "packs" | "rooms" | "stories" | "creator" | "topics";
   type Load = "idle" | "loading" | "ready" | "error";
 
   const api = createAppApi(session);
@@ -81,6 +81,9 @@
   const discoverRequests = createRequestSequencer();
   const activityRequests = createRequestSequencer();
   const identityRequests = createRequestSequencer();
+  // Tabs get their OWN generation: a rapid tab/view/sort switch must stale
+  // the older tab response, which capture() on the identity load never did.
+  const identityTabRequests = createRequestSequencer();
   const searchRequests = createRequestSequencer();
   const molibooRequests = createRequestSequencer();
   const myHandle = $derived(session.account?.primaryHandle ?? "");
@@ -96,6 +99,8 @@
   let identityPeople = $state<Identity[]>([]);
   let identityTabState = $state<Load>("ready");
   let identityCursor = $state<string | null>(null);
+  let identityTabNotice = $state("");
+  let identityMoreBusy = $state(false);
   let panel = $state<"search" | "modules" | null>(null);
   let panelElement = $state<HTMLElement | null>(null);
   let searchInput = $state<HTMLInputElement | null>(null);
@@ -217,14 +222,14 @@
     identity: "Identity",
     moliboo: "Moliboo",
     settings: "Settings", channels: "Channels", communities: "Communities", reels: "Reels",
-    saved: "Saved", drafts: "Drafts", feeds: "My Feeds", packs: "Starter Packs",
-    rooms: "Audio Rooms", stories: "Stories", board: "Board", creator: "Creator Studio", topics: "Topics",
+    saved: "Saved", drafts: "Drafts", feeds: "My Feeds", packs: "My Starter Packs",
+    rooms: "Audio Rooms", stories: "Stories", creator: "Creator Studio", topics: "Topics",
   };
   const feedLabels: Record<FeedMode,string> = { forYou:"For You", following:"Following", modules:"Modules" };
   async function loadIdentityTab(tab = identityTab) {
     if (!identity) return;
-    identityTab = tab; identityTabState = "loading"; identityPostsError = "";
-    const isCurrent = identityRequests.capture();
+    identityTab = tab; identityTabState = "loading"; identityPostsError = ""; identityTabNotice = ""; identityCursor = null;
+    const isCurrent = identityTabRequests.begin();
     try {
       if (tab === "followers" || tab === "following") {
         const p = await v3.people(identity.handle, tab); if (!isCurrent()) return;
@@ -234,7 +239,35 @@
         if (!isCurrent()) return; identityPosts = p.items.filter(x=>x.id); identityCursor = p.nextCursor;
       }
       identityTabState = "ready";
-    } catch(e){ if(isCurrent()){identityPostsError=appErrorMessage(e); identityTabState="error"; identityPosts=[]; identityPeople=[];} }
+    } catch(e){
+      if (!isCurrent()) return;
+      identityPosts = []; identityPeople = [];
+      // Private likes answer 404 by design (no enumeration) — that is a
+      // private-or-unavailable state, never "Profile not found".
+      if (tab === "likes" && isNotFound(e)) {
+        identityTabNotice = "These likes are private or unavailable.";
+        identityTabState = "ready";
+      } else { identityPostsError = appErrorMessage(e); identityTabState = "error"; }
+    }
+  }
+  async function loadMoreIdentityTab() {
+    if (!identity || !identityCursor || identityMoreBusy) return;
+    identityMoreBusy = true;
+    const isCurrent = identityTabRequests.capture();
+    const tab = identityTab;
+    try {
+      if (tab === "followers" || tab === "following") {
+        const p = await v3.people(identity.handle, tab, identityCursor); if (!isCurrent()) return;
+        identityPeople = [...identityPeople, ...p.items.filter(x => !identityPeople.some(y => (y.id || y.handle) === (x.id || x.handle)))];
+        identityCursor = p.nextCursor;
+      } else {
+        const p = await v3.identityPage(identity.handle, tab, identityCursor, tab==="posts"?identityView:undefined, tab==="posts"?identitySort:undefined);
+        if (!isCurrent()) return;
+        identityPosts = [...identityPosts, ...p.items.filter(x => x.id && !identityPosts.some(y => y.id === x.id))];
+        identityCursor = p.nextCursor;
+      }
+    } catch(e){ if (isCurrent()) identityPostsError = appErrorMessage(e); }
+    finally { identityMoreBusy = false; }
   }
 
   function applyAppearance(next: Appearance) {
@@ -441,11 +474,12 @@
 
   async function loadIdentity(handle: string) {
     const isCurrent = identityRequests.begin();
+    identityTabRequests.begin();
     viewingHandle = handle;
     identityState = "loading";
     identityError = "";
     identityPostsError = "";
-    editing = false; identityTab="posts"; identityView="all"; identitySort="recent";
+    editing = false; identityTab="posts"; identityView="all"; identitySort="recent"; identityTabNotice=""; identityCursor=null; identityTabState="ready";
     const [person, theirPosts, mine] = await Promise.allSettled([
       api.identity(handle),
       api.identityPosts(handle),
@@ -453,7 +487,7 @@
     ]);
     // Open A then B quickly and A must never land under B's navigation.
     if (!isCurrent()) return;
-    if (theirPosts.status === "fulfilled") identityPosts = theirPosts.value.items.filter((p) => p.id);
+    if (theirPosts.status === "fulfilled") { identityPosts = theirPosts.value.items.filter((p) => p.id); identityCursor = theirPosts.value.nextCursor; }
     else {
       identityPosts = [];
       identityPostsError = appErrorMessage(theirPosts.reason);
@@ -711,7 +745,7 @@
       settingsTarget = isSettingsSection(section) ? section : null;
       return;
     }
-    if ((["home","discover","activity","identity","moliboo","settings","channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","board","creator","topics"] as string[]).includes(hash)) {
+    if ((["home","discover","activity","identity","moliboo","settings","channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","creator","topics"] as string[]).includes(hash)) {
       view = hash as View;
       ensure(view);
     }
@@ -914,7 +948,7 @@
       </button>
       {#if !collapsed}
       <details class="rail-section" open><summary>Explore</summary>
-        {#each [["channels","Channels"],["communities","Communities"],["reels","Reels"],["topics","Topics"],["stories","Stories"],["rooms","Audio Rooms"],["packs","Starter Packs"]] as [id,label]}
+        {#each [["channels","Channels"],["communities","Communities"],["reels","Reels"],["topics","Topics"],["stories","Stories"],["rooms","Audio Rooms"],["packs","My Starter Packs"]] as [id,label]}
           <button type="button" class="rail-link" class:on={view===id} onclick={()=>go(id as View)}>{label}</button>{/each}
       </details>
       <details class="rail-section" open><summary>Your things</summary>
@@ -1114,7 +1148,7 @@
         <SectionState kind="error" title="Discover did not load" message={discoverError} retry={loadDiscover} />
       {:else}
         <nav class="discover-doors" aria-label="Discover">
-          {#each [["reels","Reels","Video posts"],["channels","Channels","Creators"],["communities","Communities","People together"],["topics","Topics","Curated feeds"],["packs","Starter Packs","Find your people"],["stories","Stories","Right now"]] as [id,label,hint]}
+          {#each [["reels","Reels","Video posts"],["channels","Channels","Creators"],["communities","Communities","People together"],["topics","Topics","Curated feeds"],["packs","My Starter Packs","Packs you made"],["stories","Stories","Right now"]] as [id,label,hint]}
             <button type="button" onclick={() => go(id as View)}><strong>{label}</strong><small>{hint}</small></button>{/each}
         </nav>
         {#if discoverData.topics.length}
@@ -1385,7 +1419,9 @@
             {#if identityPeople.length}{#each identityPeople as person}{@render personRow(person)}{/each}
             {:else if !identityPostsError}<SectionState kind="empty" title="Nobody here yet" message="The server returned nobody for this list." />{/if}
           {/if}
-          {#if identityPostsError}
+          {#if identityTabNotice}
+            <SectionState kind="empty" title="Private likes" message={identityTabNotice} />
+          {:else if identityPostsError && !identityPosts.length && !identityPeople.length}
             <p class="inline-error padded" role="alert">{identityPostsError}</p>
           {:else if identityTabState==="loading" || identityTab==="followers" || identityTab==="following"}<span></span>
           {:else if identityPosts.length === 0}
@@ -1401,10 +1437,16 @@
               />
             {/each}
           {/if}
+          {#if identityPostsError && (identityPosts.length || identityPeople.length)}
+            <p class="inline-error padded" role="alert">{identityPostsError}</p>
+          {/if}
+          {#if identityCursor && identityTabState !== "loading"}
+            <p class="load-more"><button class="button secondary" disabled={identityMoreBusy} onclick={loadMoreIdentityTab}>Load more</button></p>
+          {/if}
         </section>
       {/if}
 
-    {:else if ["channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","board","creator","topics"].includes(view)}
+    {:else if ["channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","creator","topics"].includes(view)}
       {#key view}
         {#await import("./Surfaces.svelte")}
           <SectionState kind="loading" rows={4} />

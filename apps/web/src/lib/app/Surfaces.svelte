@@ -2,8 +2,8 @@
   import { onMount } from "svelte";
   import Avatar from "./Avatar.svelte"; import Icon from "./Icon.svelte"; import PostRow from "./PostRow.svelte"; import SectionState from "./SectionState.svelte";
   import { appErrorMessage, relativeTime, safeWebUrl, type AppApi, type Identity, type Post } from "./api";
-  import { pollPercent, type Channel, type ChannelMessage, type Community, type Draft, type Reel, type Simple, type V3Api } from "./v3";
-  export type Surface="channels"|"communities"|"reels"|"saved"|"drafts"|"feeds"|"packs"|"rooms"|"stories"|"board"|"creator"|"topics";
+  import { channelCanEngage, feedPageNotice, pollPercent, storyRingLabel, CREATOR_VIEW_KEYS, type AudioRooms, type Channel, type ChannelMessage, type Community, type CreatorInsights, type Draft, type Reel, type Simple, type StarterPackFollow, type StoryRailEntry, type V3Api } from "./v3";
+  export type Surface="channels"|"communities"|"reels"|"saved"|"drafts"|"feeds"|"packs"|"rooms"|"stories"|"creator"|"topics";
   let {view,api,v3,myHandle,onIdentity,go}:{view:Surface;api:AppApi;v3:V3Api;myHandle:string;onIdentity:(h:string)=>void;go:(v:string)=>void}=$props();
   let loadState = $state<"loading"|"ready"|"error">("loading");
   let error = $state(""); let action = $state(""); let busy = $state("");
@@ -13,37 +13,52 @@
   let communities = $state<Community[]>([]); let community = $state<Community|null>(null);
   let posts = $state<Post[]>([]); let items = $state<Simple[]>([]);
   let drafts = $state<Draft[]>([]); let reels = $state<Reel[]>([]); let selectedReel = $state("");
-  let people = $state<Identity[]>([]); let boardIds = $state<string[]>([]);
-  let creator = $state<Record<string,unknown>>({});
-  let stories = $state<Array<{id:string;title:string;handle:string;seen:boolean}>>([]);
+  let people = $state<Identity[]>([]); let rooms = $state<AudioRooms|null>(null);
+  let collectionsError = $state(""); let collectionsMore = $state(false); let feedNotice = $state("");
+  let packResult = $state<StarterPackFollow|null>(null); let unavailableMembers = $state(0);
+  let creator = $state<CreatorInsights|null>(null);
+  let stories = $state<StoryRailEntry[]>([]);
   let title = $state(""); let description = $state(""); let draft = $state("");
   let pollA = $state(""); let pollB = $state(""); let selected = $state<Simple|null>(null); let query = $state("");
   const shownItems=$derived(items.filter(i=>!query||`${i.title} ${i.description} ${i.meta}`.toLowerCase().includes(query.toLowerCase())));
-  async function load(){loadState="loading";error="";channel=null;community=null;selected=null;posts=[];try{
+  async function load(){loadState="loading";error="";channel=null;community=null;selected=null;posts=[];cursor=null;more=false;feedNotice="";packResult=null;collectionsError="";try{
     if(view==="channels"){const p=await v3.channels(filter);channels=p.items;cursor=p.nextCursor;more=p.hasMore}
     else if(view==="communities"){const p=await v3.communities();communities=p.items;cursor=p.nextCursor;more=p.hasMore}
     else if(view==="reels"){reels=await v3.reels();selectedReel=reels[0]?.id??""}
-    else if(view==="saved"){const [p,c]=await Promise.all([v3.saves(),v3.collections().catch(()=>({items:[],nextCursor:null,hasMore:false}))]);posts=p.items;cursor=p.nextCursor;more=p.hasMore;items=c.items}
+    else if(view==="saved"){const [p,c]=await Promise.allSettled([v3.saves(),v3.collections()]);
+      if(p.status==="rejected") throw p.reason;
+      posts=p.value.items;cursor=p.value.nextCursor;more=p.value.hasMore;
+      // A collections failure is said, never a false "no collections".
+      if(c.status==="fulfilled"){items=c.value.items;collectionsMore=c.value.hasMore} else {items=[];collectionsError=appErrorMessage(c.reason)}}
     else if(view==="drafts")drafts=(await v3.drafts()).items;
     else if(view==="feeds")items=await v3.feeds();
-    else if(view==="packs")items=(await v3.starterPacks()).items;
-    else if(view==="rooms")items=(await v3.audioRooms()).items;
+    else if(view==="packs")items=await v3.starterPacks();
+    else if(view==="rooms")rooms=await v3.audioRooms();
     else if(view==="topics")items=await v3.topics();
     else if(view==="stories")stories=await v3.stories();
-    else if(view==="board")boardIds=(await v3.board()).ids;
     else if(view==="creator")creator=await v3.creator();
     loadState="ready"}catch(e){error=appErrorMessage(e);loadState="error"}}
   async function act(key:string,fn:()=>Promise<void>){if(busy)return;busy=key;action="";try{await fn()}catch(e){action=appErrorMessage(e)}finally{busy=""}}
   async function openChannel(c:Channel){channel=c;loadState="loading";try{channel=await v3.channel(c.id);const p=await v3.channelMessages(c.id);messages=p.items;cursor=p.nextCursor;more=p.hasMore;loadState="ready"}catch(e){error=appErrorMessage(e);loadState="error"}}
   async function openCommunity(c:Community){community=c;loadState="loading";try{community=await v3.community(c.id);const p=await v3.communityPosts(c.id);posts=p.items;cursor=p.nextCursor;more=p.hasMore;loadState="ready"}catch(e){error=appErrorMessage(e);loadState="error"}}
-  async function openItem(i:Simple){selected=i;posts=[];people=[];await act(i.id,async()=>{
-    if(view==="feeds")posts=(await v3.feedItems(i.id)).items;
-    else if(view==="topics")posts=(await v3.topicItems(i.id)).items;
-    else if(view==="packs"){const d=await v3.starterPack(i.id);selected=d.pack;people=d.members}
+  async function openItem(i:Simple){selected=i;posts=[];people=[];cursor=null;more=false;feedNotice="";packResult=null;unavailableMembers=0;await act(i.id,async()=>{
+    if(view==="feeds"||view==="topics"){const p=view==="feeds"?await v3.feedItems(i.id):await v3.topicItems(i.id);posts=p.items;cursor=p.nextCursor;more=p.hasMore;feedNotice=feedPageNotice(p)}
+    else if(view==="packs"){const d=await v3.starterPack(i.id);selected=d.pack;people=d.members;unavailableMembers=d.unavailableMembers}
     else if(view==="saved")posts=await v3.collectionItems(i.id);
   })}
+  const fresh=<T extends {id:string}>(old:T[],next:T[])=>[...old,...next.filter(x=>!old.some(y=>y.id===x.id))];
+  // Every cursor page can be continued — no list silently truncates.
+  async function loadMore(){if(!cursor)return;await act("more",async()=>{
+    if(channel){const p=await v3.channelMessages(channel.id,cursor);messages=fresh(messages,p.items);cursor=p.nextCursor;more=p.hasMore}
+    else if(community){const p=await v3.communityPosts(community.id,cursor);posts=fresh(posts,p.items);cursor=p.nextCursor;more=p.hasMore}
+    else if(selected&&(view==="feeds"||view==="topics")){const p=view==="feeds"?await v3.feedItems(selected.id,cursor):await v3.topicItems(selected.id,cursor);posts=fresh(posts,p.items);cursor=p.nextCursor;more=p.hasMore;feedNotice=feedPageNotice(p)}
+    else if(view==="channels"){const p=await v3.channels(filter,cursor);channels=fresh(channels,p.items);cursor=p.nextCursor;more=p.hasMore}
+    else if(view==="communities"){const p=await v3.communities(cursor);communities=fresh(communities,p.items);cursor=p.nextCursor;more=p.hasMore}
+    else if(view==="saved"&&!selected){const p=await v3.saves(cursor);posts=fresh(posts,p.items);cursor=p.nextCursor;more=p.hasMore}
+  })}
+  async function moreRooms(status:"live"|"scheduled"){if(!rooms)return;const cur=rooms[status].nextCursor;if(!cur)return;await act(status,async()=>{const p=await v3.audioRoomsPage(status,cur);rooms={...rooms!,[status]:{...p,items:fresh(rooms![status].items,p.items)}}})}
   onMount(load);
-  const labels:Record<Surface,[string,string]>={channels:["Channels","Announcements from creators. Follow, react and vote — channels have no replies by design."],communities:["Communities","Real communities, members and posts."],reels:["Reels","Video posts, one player at a time."],saved:["Saved","Your saved posts and collections, once — never duplicated."],drafts:["Drafts","Unfinished posts saved to modula."],feeds:["My Feeds","Built-in and custom feeds from the server."],packs:["Starter Packs","Packs you can preview before following anyone."],rooms:["Audio Rooms","Live and scheduled rooms. Joining audio is not in the browser yet."],stories:["Stories","The real stories rail. The viewer stays in the app until web media playback is proven."],board:["Board","Your saved Board layout. Widgets do not run on the web yet."],creator:["Creator Studio","Real insights for the last 28 days. No payments or payouts here."],topics:["Topics","Curated topic feeds from modula."]};
+  const labels:Record<Surface,[string,string]>={channels:["Channels","Announcements from creators. Follow, react and vote — channels have no replies by design."],communities:["Communities","Real communities, members and posts."],reels:["Reels","Video posts, one player at a time."],saved:["Saved","Your saved posts and collections, once — never duplicated."],drafts:["Drafts","Unfinished posts saved to modula."],feeds:["My Feeds","Built-in and custom feeds from the server."],packs:["My Starter Packs","Starter packs you made. There is no pack discovery on the server yet, so none is invented here."],rooms:["Audio Rooms","Live and scheduled rooms. Joining audio is not in the browser yet."],stories:["Stories","The real stories rail. The viewer stays in the app until web media playback is proven."],creator:["Creator Studio","Real insights for the last 28 days. No payments or payouts here."],topics:["Topics","Curated topic feeds from modula."]};
 </script>
 <section class="v3-surface">
  <header class="v3-head"><p class="eyebrow">modula</p><h2>{channel?.title??community?.name??selected?.title??labels[view][0]}</h2><p>{channel?.description||community?.description||selected?.description||labels[view][1]}</p>
@@ -66,29 +81,33 @@
        {:else if m.media.kind==="video"}<!-- svelte-ignore a11y_media_has_caption --><video class="v3-media" controls preload="none" src={safeWebUrl(m.media.url)}></video>
        {:else}<audio controls preload="none" src={safeWebUrl(m.media.url)}></audio>{/if}{/if}
      {#if m.poll}<div class="poll">{#if m.poll.question}<strong>{m.poll.question}</strong>{/if}
-       {#each m.poll.options as o(o.id)}<button class="poll-option" class:on={m.poll.viewerOptionId===o.id} disabled={m.poll.closed||!!busy||(!channel.followed&&!channel.owned)} onclick={()=>act(m.id,async()=>{const p=await v3.voteChannel(channel!.id,m.id,o.id);messages=messages.map(x=>x.id===m.id?{...x,poll:p}:x)})}>
+       {#each m.poll.options as o(o.id)}<button class="poll-option" class:on={m.poll.viewerOptionId===o.id} disabled={m.poll.closed||!!busy||!channelCanEngage(channel)} onclick={()=>act(m.id,async()=>{const p=await v3.voteChannel(channel!.id,m.id,o.id);messages=messages.map(x=>x.id===m.id?{...x,poll:p}:x)})}>
        <span>{o.text}</span><span>{pollPercent(o,m.poll.totalVotes)===null?"":`${pollPercent(o,m.poll.totalVotes)}%`}</span></button>{/each}
-       <small>{m.poll.closed?"Poll closed":`Closes ${new Date(m.poll.closesAt).toLocaleString("en-GB")}`}{m.poll.totalVotes!==null?` · ${m.poll.totalVotes} votes`:" · results hidden for now"}{!channel.followed&&!channel.owned?" · follow to vote":""}</small></div>{/if}
-     <footer><small>{relativeTime(m.createdAt)}</small><button class="text-link" aria-pressed={m.viewerReaction==="like"} disabled={!!busy||(!channel.followed&&!channel.owned)} onclick={()=>act(m.id,async()=>{const r=await v3.reactChannel(channel!.id,m.id,m.viewerReaction==="like"?null:"like");messages=messages.map(x=>x.id===m.id?{...x,reactionTotal:r.total,viewerReaction:r.viewerReaction}:x)})}><Icon name="heart" size={17}/> {m.reactionTotal||""}</button></footer>
+       <small>{m.poll.closed?"Poll closed":`Closes ${new Date(m.poll.closesAt).toLocaleString("en-GB")}`}{m.poll.totalVotes!==null?` · ${m.poll.totalVotes} votes`:" · results hidden for now"}{channel.owned?" · owners cannot vote in their own channel":!channel.followed?" · follow to vote":""}</small></div>{/if}
+     <footer><small>{relativeTime(m.createdAt)}</small><button class="text-link" aria-pressed={m.viewerReaction==="like"} disabled={!!busy||!channelCanEngage(channel)} title={channel.owned?"Owners cannot react in their own channel":!channel.followed?"Follow to react":""} onclick={()=>act(m.id,async()=>{const r=await v3.reactChannel(channel!.id,m.id,m.viewerReaction==="like"?null:"like");messages=messages.map(x=>x.id===m.id?r:x)})}><Icon name="heart" size={17}/> {m.reactionTotal||""}</button></footer>
    </article>{/each}
-   {#if more&&cursor}<p class="load-more"><button class="button secondary" onclick={()=>act("more",async()=>{const p=await v3.channelMessages(channel!.id,cursor);messages=[...messages,...p.items.filter(x=>!messages.some(y=>y.id===x.id))];cursor=p.nextCursor;more=p.hasMore})}>Load more</button></p>{/if}
+   {#if more&&cursor}<p class="load-more"><button class="button secondary" disabled={!!busy} onclick={loadMore}>Load more</button></p>{/if}
 
  {:else if community}
    <div class="v3-toolbar"><span>{community.memberCount.toLocaleString("en-GB")} members · {community.category} · {community.visibility}</span>
-   <button class="button primary small" disabled={!!busy||community.membership==="banned"} onclick={()=>act("join",async()=>{await v3.joinCommunity(community!.id,community!.membership==="none");community=await v3.community(community!.id)})}>{community.membership==="active"?"Leave":community.membership==="pending"?"Requested":"Join"}</button></div>
+   {#if community.membership==="pending"}<span class="chip quiet">Requested</span>{/if}
+   <button class="button primary small" disabled={!!busy||community.membership==="banned"} onclick={()=>act("join",async()=>{await v3.joinCommunity(community!.id,community!.membership==="none");community=await v3.community(community!.id)})}>{community.membership==="active"?"Leave":community.membership==="pending"?"Withdraw request":"Join"}</button></div>
    {#if !posts.length}<SectionState kind="empty" title="No community posts yet" message="Real posts will live here."/>{/if}
    {#each posts as post(post.id)}<PostRow {post} {api} {myHandle} {onIdentity}/>{/each}
+   {#if more&&cursor}<p class="load-more"><button class="button secondary" disabled={!!busy} onclick={loadMore}>Load more posts</button></p>{/if}
 
  {:else if view==="channels"}
    <div class="text-tabs" role="tablist" aria-label="Channels">{#each [["all","All"],["followed","Following"],["owned","Yours"]] as [id,label]}<button role="tab" aria-selected={filter===id} class:on={filter===id} onclick={()=>{filter=id;load()}}>{label}</button>{/each}</div>
    <details class="v3-create"><summary>Create a channel</summary><form onsubmit={(e)=>{e.preventDefault();act("create",async()=>{const c=await v3.createChannel(title,description);title="";description="";await openChannel(c)})}}><label>Title<input bind:value={title} maxlength="80" required/></label><label>Description<textarea bind:value={description} maxlength="280" rows="2"></textarea></label><button class="button primary">Create</button></form></details>
    {#if !channels.length}<SectionState kind="empty" title="No channels here" message="No invented channels, photos, unread counts or notifications."/>{/if}
    <div class="v3-grid">{#each channels as c(c.id)}<button class="v3-card" onclick={()=>openChannel(c)}><span class="v3-mark"><Icon name="spark" size={23}/></span><strong>{c.title}</strong><span>{c.description}</span><small>{c.followerCount} followers · {c.messageCount} posts{c.ownerHandle?` · @${c.ownerHandle}`:""}</small></button>{/each}</div>
+   {#if more&&cursor}<p class="load-more"><button class="button secondary" disabled={!!busy} onclick={loadMore}>Load more channels</button></p>{/if}
 
  {:else if view==="communities"}
    <details class="v3-create"><summary>Create a community</summary><form onsubmit={(e)=>{e.preventDefault();act("create",async()=>{const c=await v3.createCommunity(title,query||"General",description);await openCommunity(c)})}}><label>Name<input bind:value={title} maxlength="120" required/></label><label>Category<input bind:value={query} maxlength="80" placeholder="General"/></label><label>Description<textarea bind:value={description} rows="2"></textarea></label><button class="button primary">Create</button></form></details>
    {#if !communities.length}<SectionState kind="empty" title="No communities yet" message="When communities exist, they will be here."/>{/if}
    <div class="v3-grid">{#each communities as c(c.id)}<button class="v3-card" onclick={()=>openCommunity(c)}><span class="v3-mark"><Icon name="identity" size={23}/></span><strong>{c.name}</strong><span>{c.description}</span><small>{c.memberCount} members · {c.category}</small></button>{/each}</div>
+   {#if more&&cursor}<p class="load-more"><button class="button secondary" disabled={!!busy} onclick={loadMore}>Load more communities</button></p>{/if}
 
  {:else if view==="reels"}
    {#if !reels.length}<SectionState kind="empty" title="No reels yet" message="Real video posts will appear here."/>
@@ -102,21 +121,59 @@
 
  {:else if view==="stories"}
    {#if !stories.length}<SectionState kind="empty" title="No stories right now" message="The rail is empty, honestly."/>{/if}
-   <div class="v3-grid">{#each stories as s(s.id)}<article class="v3-card"><strong>{s.title}</strong><small>{s.handle?`@${s.handle} · `:""}{s.seen?"Seen":"New"}</small></article>{/each}</div>
- {:else if view==="board"}
-   <div class="v3-grid">{#each boardIds as id(id)}<article class="v3-card"><span class="v3-mark"><Icon name="modules"/></span><strong>{id.replace(/[-_]+/g," ")}</strong><small>Saved layout only — no widget is running on web</small></article>{/each}</div>
+   <div class="v3-grid">{#each stories as st(st.id)}<article class="v3-card"><strong>{st.title}</strong><small>{st.handle?`@${st.handle} · `:""}{storyRingLabel(st)} · {st.itemCount} {st.itemCount===1?"story":"stories"}</small></article>{/each}</div>
+ {:else if view==="rooms"}
+   {#if !rooms?.enabled}<SectionState kind="empty" title="Audio Rooms are not available" message="The server says audio rooms are switched off right now."/>
+   {:else}
+     {#each [["live","Live now",rooms.live,rooms.liveError],["scheduled","Scheduled",rooms.scheduled,rooms.scheduledError]] as [status,label,roomPage,roomError]}
+       <h3 class="section-title">{label}</h3>
+       {#if roomError}<p class="inline-error padded" role="alert">{label} rooms did not load: {appErrorMessage(roomError)}</p>
+       {:else if !(roomPage as typeof rooms.live).items.length}<p class="hub-note">No {status} rooms right now.</p>
+       {:else}<div class="v3-grid">{#each (roomPage as typeof rooms.live).items as r(r.id)}<article class="v3-card"><strong>{r.title}</strong><span>{r.description}</span><small>{r.status}{r.hostHandle?` · @${r.hostHandle}`:""} · {r.speakerCount} speaking · {r.listenerCount} listening{#if r.scheduledAt} · {new Date(r.scheduledAt).toLocaleString("en-GB")}{/if}</small><small>Joining audio is not in the browser yet.</small></article>{/each}</div>{/if}
+       {#if (roomPage as typeof rooms.live).nextCursor}<p class="load-more"><button class="button secondary" disabled={!!busy} onclick={()=>moreRooms(status as "live"|"scheduled")}>Load more {status} rooms</button></p>{/if}
+     {/each}
+   {/if}
  {:else if view==="creator"}
-   <div class="v3-grid">{#each Object.entries(creator).filter(([,v])=>typeof v==="number"||typeof v==="string") as [k,v]}<article class="v3-card"><strong class="v3-number">{typeof v==="number"?v.toLocaleString("en-GB"):v}</strong><small>{k.replace(/([A-Z])/g," $1").toLowerCase()}</small></article>{/each}</div>
-   {#if !Object.keys(creator).length}<SectionState kind="empty" title="No insights yet" message="The server returned no creator figures."/>{/if}
+   {#if creator}
+     <div class="v3-grid">
+       {#each [["likes","Likes"],["reactions","Reactions"],["comments","Comments"],["shares","Shares"],["saves","Saves"],["newFollowers","New followers"],["posts","Posts"],["storyViews","Story views"],["postViews","Post views"],["profileViews","Identity views"],["reach","Reach"],["followers","Followers"]] as [k,label]}
+         <article class="v3-card">
+           {#if (CREATOR_VIEW_KEYS as readonly string[]).includes(k)&&!creator.viewTrackingSince}
+             <strong class="v3-number">Not tracked yet</strong>
+           {:else}<strong class="v3-number">{creator.totals[k].toLocaleString("en-GB")}</strong>{/if}
+           <small>{label}{k==="followers"?" · all time":` · last ${creator.days} days`}</small>
+         </article>
+       {/each}
+     </div>
+     <p class="hub-note">
+       {#if creator.viewTrackingSince}Views and reach are only recorded since {creator.viewTrackingSince}; days before that were never tracked, not zero.
+       {:else}No view has been recorded yet, so view figures are not tracked rather than zero.{/if}
+       {#if creator.notTracked.includes("impressions")} Impressions are not tracked at all — never estimated.{/if}
+     </p>
+     {#if creator.topPosts.length}<h3 class="section-title">Top posts</h3>
+       {#each creator.topPosts as t(t.postId)}<article class="v3-row"><div><p>{t.excerpt||t.kind}</p><small>{t.likes} likes · {t.reactions} reactions · {t.replies} replies · {t.reposts} reposts · {t.shares} shares · {t.saves} saves{#if creator.viewTrackingSince} · {t.views} views{/if}</small></div></article>{/each}
+     {/if}
+   {:else}<SectionState kind="empty" title="No insights yet" message="The server returned no creator figures."/>{/if}
  {:else}
-   {#if view==="saved"&&items.length&&!selected}<h3 class="section-title">Collections</h3><div class="chip-row padded-row">{#each items as i(i.id)}<button class="chip" onclick={()=>openItem(i)}>{i.title} · {i.count??0}</button>{/each}</div>{/if}
+   {#if view==="saved"&&collectionsError}<p class="inline-error padded" role="alert">Collections did not load: {collectionsError} Your saved posts below are still real.</p>{/if}
+   {#if view==="saved"&&items.length&&!selected}<h3 class="section-title">Collections</h3><div class="chip-row padded-row">{#each items as i(i.id)}<button class="chip" onclick={()=>openItem(i)}>{i.title} · {i.count??0}</button>{/each}</div>{#if collectionsMore}<p class="hub-note">Showing your first 50 collections.</p>{/if}{/if}
    {#if view!=="saved"&&!selected}<label class="search-field v3-search"><Icon name="search" size={18}/><span class="visually-hidden">Search loaded</span><input type="search" bind:value={query} placeholder="Search what loaded"/></label>
    {#if !shownItems.length}<SectionState kind="empty" title="Nothing here yet" message="Only real server results are shown."/>{/if}
-   <div class="v3-grid">{#each shownItems as i(i.id)}<article class="v3-card"><button class="v3-card-main" onclick={()=>view==="rooms"?undefined:openItem(i)}><strong>{i.title}</strong><span>{i.description}</span><small>{i.meta}{i.count!==null?` · ${i.count.toLocaleString("en-GB")}`:""}</small></button>
-     {#if view==="feeds"}<button class="text-link" onclick={()=>act(i.id,async()=>{await v3.pinFeed(i.id,!i.on);items=items.map(x=>x.id===i.id?{...x,on:!x.on}:x)})}>{i.on?"Unpin":"Pin"}</button>{/if}</article>{/each}</div>{/if}
-   {#if selected&&view==="packs"}<button class="button primary" disabled={!!busy} onclick={()=>act("pack",async()=>{await v3.followStarterPack(selected!.id);action=""})}>Follow this pack</button>
-     {#each people as p(p.id||p.handle)}<button class="person-row v3-person" onclick={()=>onIdentity(p.handle)}><Avatar identity={p} size={42}/><span><strong>{p.displayName}</strong><small>@{p.handle}</small></span></button>{/each}{/if}
-   {#if posts.length}{#each posts as post(post.id)}<PostRow {post} {api} {myHandle} {onIdentity}/>{/each}
-   {:else if view==="saved"||selected}<SectionState kind="empty" title="No posts here" message="Nothing real is in this list yet."/>{/if}
+   <div class="v3-grid">{#each shownItems as i(i.id)}<article class="v3-card"><button class="v3-card-main" onclick={()=>openItem(i)}><strong>{i.title}</strong><span>{i.description}</span><small>{i.meta}{i.count!==null?` · ${i.count.toLocaleString("en-GB")}`:""}</small></button>
+     {#if view==="feeds"}<button class="text-link" onclick={()=>act(i.id,async()=>{await v3.pinFeed(i.id,!i.pinned);items=items.map(x=>x.id===i.id?{...x,pinned:!x.pinned}:x)})}>{i.pinned?"Unpin":"Pin"}</button>{/if}</article>{/each}</div>{/if}
+   {#if selected&&view==="packs"}
+     <p class="hub-note">{selected.followed?"You already follow this pack. Applying it again only follows anyone new.":"You do not follow this pack yet."}</p>
+     <button class="button primary" disabled={!!busy} onclick={()=>act("pack",async()=>{packResult=await v3.followStarterPack(selected!.id);selected={...selected!,followed:packResult.followed}})}>{selected.followed?"Apply this pack again":"Follow this pack"}</button>
+     {#if packResult}<p class="hub-note" role="status">Followed {packResult.summary.followed} · {packResult.summary.pending} requested · {packResult.summary.alreadyFollowing} already following · {packResult.summary.skipped} skipped · {packResult.summary.feedsFollowed} feeds followed · {packResult.followerCount} pack followers.</p>{/if}
+     {#if unavailableMembers}<p class="hub-note">{unavailableMembers} member{unavailableMembers===1?"":"s"} cannot be shown to you.</p>{/if}
+     {#each people as p(p.id||p.handle)}<button class="person-row v3-person" onclick={()=>onIdentity(p.handle)}><Avatar identity={p} size={42}/><span><strong>{p.displayName}</strong><small>@{p.handle}</small></span></button>{/each}
+     {#if !people.length&&!unavailableMembers}<SectionState kind="empty" title="Nobody in this pack" message="This pack has no members yet."/>{/if}
+   {/if}
+   {#if feedNotice}<p class="hub-note padded" role="status">{feedNotice}</p>{/if}
+   {#if view!=="packs"}
+     {#if posts.length}{#each posts as post(post.id)}<PostRow {post} {api} {myHandle} {onIdentity}/>{/each}
+     {:else if (view==="saved"||selected)&&!feedNotice}<SectionState kind="empty" title="No posts here" message="Nothing real is in this list yet."/>{/if}
+     {#if more&&cursor}<p class="load-more"><button class="button secondary" disabled={!!busy} onclick={loadMore}>Load more</button></p>{/if}
+   {/if}
  {/if}
 </section>

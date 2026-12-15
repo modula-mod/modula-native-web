@@ -17,7 +17,7 @@
     type Product,
   } from "./api";
   import { createRequestSequencer } from "./requests";
-  import type { HandleCheck, ProductDetail, Simple, V3Api } from "./v3";
+  import { rarityLabel, type Gubic, type HandleCheck, type ProductDetail, type V3Api } from "./v3";
 
   let { api, v3 }: { api: AppApi; v3: V3Api } = $props();
 
@@ -33,9 +33,10 @@
   let detail = $state<ProductDetail | null>(null);
   let detailError = $state("");
   let nextCursor = $state<string | null>(null);
-  let games = $state<Simple[]>([]);
-  let categories = $state<Simple[]>([]);
-  let gubicError = $state("");
+  let gubic = $state<Gubic | null>(null);
+  // Derived district rule: Gubic exists only while gubic_play is
+  // available AND real games are listed.
+  const gubicDistrict = $derived(!!gubic?.enabled && gubic.games.length > 0);
   let handle = $state("");
   let handleResult = $state<HandleCheck | null>(null);
   let watchlist = $state<HandleCheck[]>([]);
@@ -43,7 +44,7 @@
   let busy = $state(false);
   async function openDetail(product: Product) {
     detail = null; detailError = ""; busy = true;
-    try { detail = await v3.productDetail(product.moduleId); }
+    try { detail = await v3.productDetail(product); }
     catch (e) { detailError = appErrorMessage(e); }
     finally { busy = false; }
   }
@@ -53,10 +54,18 @@
     catch(e){detailError=appErrorMessage(e)} finally{busy=false}
   }
   async function loadDoors() {
-    const g=await v3.gubic(); games=g.games; categories=g.categories; if(g.error) gubicError=appErrorMessage(g.error);
+    gubic = await v3.gubic();
     try{watchlist=await v3.watchlist()}catch(e){handleError=appErrorMessage(e)}
   }
   async function checkHandle(event: SubmitEvent){event.preventDefault();busy=true;handleError="";try{handleResult=await v3.checkHandle(handle)}catch(e){handleError=appErrorMessage(e)}finally{busy=false}}
+  async function toggleWatch(){
+    if(!handleResult||busy) return; busy=true; handleError="";
+    try{
+      await v3.watchHandle(handleResult.handle,!handleResult.watching);
+      handleResult={...handleResult,watching:!handleResult.watching};
+      watchlist=await v3.watchlist();
+    }catch(e){handleError=appErrorMessage(e)}finally{busy=false}
+  }
 
 
   const districts = $derived(deriveDistricts(products));
@@ -128,6 +137,8 @@
     {/if}
 
     {#if detailError}<p class="inline-error" role="alert">{detailError}</p>{/if}
+    {#if gubic?.capabilitiesError}<p class="inline-error" role="alert">Gubic availability did not load: {appErrorMessage(gubic.capabilitiesError)}</p>{/if}
+    {#if gubic?.gamesError}<p class="inline-error" role="alert">Gubic games did not load: {appErrorMessage(gubic.gamesError)}</p>{/if}
     {#if busy && !detail}<SectionState kind="loading" rows={2} />{/if}
     {#if detail}
       <section class="product-detail" aria-label="{detail.product.name} details">
@@ -137,32 +148,45 @@
         <p class="product-meta">{trustLabel(detail.product.trustLevel)}{detail.product.publisherName ? ` · ${detail.product.publisherName}` : ""} · {detail.product.productKind}</p>
         <p><span class="chip quiet">{productStateLabel(detail.product, installedById.get(detail.product.moduleId))}</span></p>
         <p class="hub-note">Vault Notes is the only genuinely downloadable product today, and no downloaded contribution runs on the web yet. There is no install or run button here until that is proven.</p>
+        {#if detail.installabilityReason}<p class="product-meta">Registry: {detail.installabilityReason} ({detail.installabilityStatus})</p>{/if}
         {#if detail.platforms.length}<h4>Platforms</h4><p>{detail.platforms.join(", ")}</p>{/if}
-        {#if detail.permissions.length}<h4>Permissions asked for</h4><ul>{#each detail.permissions as x}<li>{x}</li>{/each}</ul>{/if}
-        {#if detail.publisher}<h4>Publisher</h4><p><strong>{detail.publisher.title}</strong>{detail.publisher.description ? ` — ${detail.publisher.description}` : ""}</p>{/if}
+        {#if detail.permissions.length}<h4>Permissions asked for</h4><ul>{#each detail.permissions as x}<li><strong>{x.permission}</strong>{x.risk ? ` · ${x.risk} risk` : ""}{x.reason ? ` — ${x.reason}` : ""}</li>{/each}</ul>{/if}
+        <h4>Publisher</h4>
+        {#if detail.publisherError}<p class="inline-error" role="alert">Publisher record did not load: {appErrorMessage(detail.publisherError)}{detail.product.publisherName ? ` The detail names ${detail.product.publisherName}.` : ""}</p>
+        {:else if detail.publisher}<p><strong>{detail.publisher.displayName}</strong> · {trustLabel(detail.publisher.trustLevel)} · {detail.publisher.status}{detail.publisher.website ? ` · ${detail.publisher.website}` : ""}</p>
+        {:else if detail.product.publisherName}<p><strong>{detail.product.publisherName}</strong></p>
+        {:else}<p>No publisher was returned.</p>{/if}
         <h4>Versions</h4>
-        {#if detail.versions.length}{#each detail.versions as v}<article class="v3-row"><div><strong>{v.title}</strong><p>{v.description}</p><small>{v.meta}</small></div></article>{/each}
+        {#if detail.versionsError}<p class="inline-error" role="alert">Versions did not load: {appErrorMessage(detail.versionsError)}</p>
+        {:else if detail.versions.length}{#each detail.versions as v (v.releaseId || v.version)}<article class="v3-row"><div><strong>Version {v.version}</strong><small>{v.releaseChannel} · {v.releaseState}{v.publishedAt ? ` · ${new Date(v.publishedAt).toLocaleDateString("en-GB")}` : ""}</small></div></article>{/each}
         {:else}<p>No public versions were returned.</p>{/if}
         <h4>Reviews</h4>
-        {#if detail.reviews.length}{#each detail.reviews as r}<article class="v3-row"><div><strong>{r.title}</strong> <small>{r.meta}</small><p>{r.description}</p></div></article>{/each}
+        {#if detail.reviewsUnavailable}<p>Reviews open once a version is published.</p>
+        {:else if detail.reviewsError}<p class="inline-error" role="alert">Reviews did not load: {appErrorMessage(detail.reviewsError)}</p>
+        {:else if detail.reviews.length}
+          {#if detail.reviewAggregates}<p class="product-meta">{detail.reviewAggregates.count} review{detail.reviewAggregates.count === 1 ? "" : "s"}{detail.reviewAggregates.average !== null ? ` · average ${detail.reviewAggregates.average} / 5` : ""}</p>{/if}
+          {#each detail.reviews as r (r.reviewId)}<article class="v3-row"><div><strong>{r.authorHandle ? `@${r.authorHandle}` : "Review"}</strong> <small>{r.rating} / 5 · version {r.version}{r.isOwnReview ? " · yours" : ""}</small>{#if r.reviewText}<p>{r.reviewText}</p>{/if}</div></article>{/each}
+          {#if detail.reviewsNextCursor}<p class="hub-note">Showing the first {detail.reviews.length} reviews.</p>{/if}
         {:else}<p>No reviews yet — no invented ratings.</p>{/if}
       </section>
-    {:else if selected === "gubic"}
+    {:else if selected === "gubic" && gubicDistrict && gubic}
       <section class="product-detail"><p class="eyebrow">Gubic</p><h3>Games inside modula</h3>
       <p>Real Gubic catalogue results only. Games do not install or run in this browser yet.</p>
-      {#if gubicError}<p class="inline-error" role="alert">{gubicError}</p>{/if}
-      {#if categories.length}<div class="chip-row">{#each categories as c}<span class="chip quiet">{c.title}</span>{/each}</div>{/if}
-      {#if games.length}<div class="v3-grid">{#each games as g}<article class="v3-card"><strong>{g.title}</strong><span>{g.description}</span><small>{g.meta}</small></article>{/each}</div>
-      {:else}<SectionState kind="empty" title="No games listed yet" message="Gubic is here, but the live catalogue returned no games." />{/if}
+      {#if gubic.categoriesError}<p class="inline-error" role="alert">Categories did not load: {appErrorMessage(gubic.categoriesError)}</p>
+      {:else if gubic.categories.length}<div class="chip-row">{#each gubic.categories as c (c.category)}<span class="chip quiet">{c.category} · {c.gameCount}</span>{/each}</div>{/if}
+      <div class="v3-grid">{#each gubic.games as g (g.gameId)}<article class="v3-card"><strong>{g.title}</strong><span>{g.description}</span><small>{[g.publisherName, g.genre, g.categories.join(", "), g.availability, g.version ? `version ${g.version}` : ""].filter(Boolean).join(" · ")}</small></article>{/each}</div>
+      {#if gubic.gamesNextCursor}<p class="hub-note">Showing the first {gubic.games.length} games.</p>{/if}
       <button class="text-link" onclick={() => (selected="all")}>← All districts</button></section>
     {:else if selected === "handles"}
       <section class="product-detail"><p class="eyebrow">Handles</p><h3>Check a handle</h3>
       <p>One exact handle at a time. This is a check and private watchlist — nothing here buys, sells or reserves a name.</p>
       <form class="v3-compose" onsubmit={checkHandle}><label>Handle<input bind:value={handle} maxlength="64" placeholder="@name" required /></label><button class="button primary" disabled={busy}>Check</button></form>
       {#if handleError}<p class="inline-error" role="alert">{handleError}</p>{/if}
-      {#if handleResult}<article class="v3-row"><div><strong>@{handleResult.handle}</strong><p>{handleResult.status}{handleResult.rarity ? ` · ${handleResult.rarity}` : ""}</p></div>
-      <button class="button secondary small" onclick={async()=>{await v3.watchHandle(handleResult!.handle,!handleResult!.watching);watchlist=await v3.watchlist();handleResult={...handleResult!,watching:!handleResult!.watching}}}>{handleResult.watching?"Unwatch":"Watch"}</button></article>{/if}
-      <h4>Your watchlist</h4>{#if watchlist.length}{#each watchlist as w}<p>@{w.handle} <small>{w.status}{w.rarity?` · ${w.rarity}`:""}</small></p>{/each}{:else}<p>Nothing watched yet.</p>{/if}
+      {#if handleResult}<article class="v3-row"><div><strong>@{handleResult.handle}</strong>
+        <p>{handleResult.status}{handleResult.rarity ? ` · ${rarityLabel(handleResult.rarity)}` : ""}</p>
+        {#if handleResult.rarity}<small>Rarity is length and pattern only, never worth: {handleResult.rarity.factors.map(f => `${f.code} ${f.points >= 0 ? "+" : ""}${f.points}`).join(", ")}</small>{/if}</div>
+      <button class="button secondary small" disabled={busy} onclick={toggleWatch}>{handleResult.watching?"Unwatch":"Watch"}</button></article>{/if}
+      <h4>Your watchlist</h4>{#if watchlist.length}{#each watchlist as w}<p>@{w.handle} <small>{w.status}{w.rarity ? ` · ${rarityLabel(w.rarity)}` : ""}</small></p>{/each}{:else}<p>Nothing watched yet.</p>{/if}
       <button class="text-link" onclick={() => (selected="all")}>← All districts</button></section>
     {:else}
     <div class="hub-layout">
@@ -179,7 +203,7 @@
             <span>{district.title}</span><span class="district-count">{district.items.length}</span>
           </button>
         {/each}
-        <button type="button" class:on={selected === "gubic"} onclick={() => (selected = "gubic")}><span>Gubic</span><span class="district-count">{games.length || districts.find(d=>d.kind==="game")?.items.length || 0}</span></button>
+        {#if gubicDistrict && gubic}<button type="button" class:on={selected === "gubic"} onclick={() => (selected = "gubic")}><span>Gubic</span><span class="district-count">{gubic.games.length}</span></button>{/if}
         <button type="button" class:on={selected === "handles"} onclick={() => (selected = "handles")}><span>Handles</span><span class="district-count">{watchlist.length}</span></button>
         {#if installed.length}
           <button type="button" class:on={selected === "yours"} onclick={() => (selected = "yours")}>

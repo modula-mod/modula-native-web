@@ -12,7 +12,7 @@ export function brandCase(value: string): string {
 
 export type CommandId =
   | "home" | "discover" | "activity" | "modules" | "moliboo" | "identity"
-  | "settings" | "channels" | "communities" | "reels" | "saved" | "drafts" | "feeds" | "topics" | "board" | "creator" | "post" | "shortcuts" | "sidebar"
+  | "settings" | "channels" | "communities" | "reels" | "saved" | "drafts" | "feeds" | "topics" | "creator" | "post" | "shortcuts" | "sidebar"
   | "settings-appearance" | "settings-notifications" | "settings-data";
 
 export interface Command { id: CommandId; label: string; hint: string; keywords: string }

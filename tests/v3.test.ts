@@ -1,48 +1,403 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createV3Api, normalizeChannelMessage, pollPercent } from "../apps/web/src/lib/app/v3";
-import type { SessionLike } from "../apps/web/src/lib/app/api";
+import {
+  channelCanEngage,
+  createV3Api,
+  feedPageNotice,
+  isNotFound,
+  normalizeChannel,
+  normalizeChannelMessage,
+  pollPercent,
+  rarityLabel,
+  storyRingLabel,
+} from "../apps/web/src/lib/app/v3";
+import type { Product, SessionLike } from "../apps/web/src/lib/app/api";
+
+// Every fixture below is the fd79f336 source-handler DTO, field for field
+// (feeds FeedItem, audio {rooms}, creator totals, stories ringState,
+// channel message, registry detail/versions/reviews/publisher row, handle
+// rarity object, Gubic gameId/categories, own starter packs). Invented
+// shapes are what let PR #17 pass its gates while rendering blank.
 
 function fake(responses: Record<string, unknown>) {
-  const calls: Array<{path:string;method?:string;body?:string}> = [];
-  const session: SessionLike = {
-    async authedJson<T>(path:string):Promise<T>{calls.push({path}); if(!(path in responses)) throw new Error(path); return responses[path] as T;},
-    async authedFetch(path,init){calls.push({path,method:init?.method,body:init?.body}); const k=`${init?.method} ${path}`; if(!(k in responses)) throw new Error(k); return responses[k];},
+  const calls: Array<{ path: string; method?: string; body?: string }> = [];
+  const answer = (key: string) => {
+    if (!(key in responses)) throw new Error(`unexpected ${key}`);
+    const v = responses[key];
+    if (v instanceof Error) throw v;
+    return v;
   };
-  return {session,calls};
+  const session: SessionLike = {
+    async authedJson<T>(path: string): Promise<T> {
+      calls.push({ path });
+      return answer(path) as T;
+    },
+    async authedFetch(path, init) {
+      calls.push({ path, method: init?.method, body: init?.body });
+      return answer(`${init?.method} ${path}`);
+    },
+  };
+  return { session, calls };
 }
-test("channels use deployed list, follow, message and poll vote routes", async()=>{
-  const f=fake({
-    "/v1/channels?filter=followed&limit=20":{items:[{id:"c1",title:"Notes",description:"",followerCount:3,messageCount:2,followed:true,owned:false,version:1}],nextCursor:null,hasMore:false},
-    "DELETE /v1/channels/c1/follow":{channelId:"c1",followed:false,followerCount:2},
-    "POST /v1/channels/c1/messages/m1/poll/vote":{id:"p1",options:[{id:"a",text:"Yes",voteCount:3},{id:"b",text:"No",voteCount:1}],closesAt:"2026-12-16T00:00:00Z",closed:false,viewerOptionId:"a",totalVotes:4},
-  }); const api=createV3Api(f.session);
-  assert.equal((await api.channels("followed")).items[0].title,"Notes");
-  assert.deepEqual(await api.followChannel("c1",false),{followed:false,followerCount:2});
-  const poll=await api.voteChannel("c1","m1","a"); assert.equal(pollPercent(poll!.options[0],poll!.totalVotes),75);
-  assert.equal(JSON.parse(f.calls.at(-1)!.body!).optionId,"a");
+const apiError = (status: number, code: string, message: string) =>
+  Object.assign(new Error(message), { status, code });
+
+const post = (id: string, text: string) => ({
+  id, kind: "text", text, audience: "public",
+  author: { id: "pr1", actorId: "a1", handle: "ada", displayName: "Ada", kind: "person" },
+  createdAt: "2026-12-15T10:00:00.000Z", liked: false, saved: false, reposted: false,
+  likeCount: 7, reactionCount: 2, replyCount: 3, repostCount: 1, quoteCount: 0,
+  edited: false, media: [], content: [],
 });
-test("hidden poll counts stay hidden, never zero",()=>{
-  const m=normalizeChannelMessage({id:"m",kind:"poll",text:"Q",poll:{id:"p",options:[{id:"a",text:"A",voteCount:null}],totalVotes:null,closesAt:"x"},reactions:{total:0,viewerReaction:null}});
-  assert.equal(m.poll!.options[0].voteCount,null); assert.equal(pollPercent(m.poll!.options[0],null),null);
+
+test("channels use deployed list, follow, message and poll vote routes", async () => {
+  const f = fake({
+    "/v1/channels?filter=followed&limit=20": { items: [{ id: "c1", title: "Notes", description: "", icon: null, ownerHandle: "ada", followerCount: 3, messageCount: 2, followed: true, owned: false, version: 1, createdAt: "2026-12-15T00:00:00Z" }], nextCursor: null, hasMore: false },
+    "DELETE /v1/channels/c1/follow": { channelId: "c1", followed: false, followerCount: 2 },
+    "POST /v1/channels/c1/messages/m1/poll/vote": { id: "p1", messageId: "m1", question: null, options: [{ id: "a", text: "Yes", voteCount: 3 }, { id: "b", text: "No", voteCount: 1 }], closesAt: "2026-12-16T00:00:00Z", closed: false, viewerOptionId: "a", totalVotes: 4, allowVoteChanges: true },
+  });
+  const api = createV3Api(f.session);
+  assert.equal((await api.channels("followed")).items[0].title, "Notes");
+  assert.deepEqual(await api.followChannel("c1", false), { followed: false, followerCount: 2 });
+  const poll = await api.voteChannel("c1", "m1", "a");
+  assert.equal(pollPercent(poll!.options[0], poll!.totalVotes), 75);
+  assert.equal(JSON.parse(f.calls.at(-1)!.body!).optionId, "a");
 });
-test("identity views and saved use server routes",async()=>{
-  const f=fake({"/v1/profiles/ada/posts?limit=20&view=photos&sort=most-liked":{items:[],nextCursor:null,hasMore:false},"/v1/saves?limit=20":{items:[],nextCursor:null,hasMore:false}});
-  const api=createV3Api(f.session); await api.identityPage("ada","posts",null,"photos","most-liked"); await api.identityPage("ada","saved");
-  assert.equal(f.calls.length,2);
+
+test("channel react reads the full message DTO, reactions nested; only followers engage", async () => {
+  const f = fake({
+    "POST /v1/channels/c1/messages/m1/react": {
+      id: "m1", channelId: "c1", authorActorId: "a1", kind: "text", text: "Hello",
+      media: null, poll: null,
+      reactions: { total: 5, viewerReaction: "like", byType: { like: 5 } },
+      version: 1, createdAt: "2026-12-15T10:00:00Z", updatedAt: "2026-12-15T10:00:00Z",
+    },
+  });
+  const m = await createV3Api(f.session).reactChannel("c1", "m1", "like");
+  assert.equal(m.reactionTotal, 5);
+  assert.equal(m.viewerReaction, "like");
+  assert.equal(m.text, "Hello");
+  // Server: reacting/voting require following, and owners cannot follow
+  // their own channel — an enabled owner always got FORBIDDEN.
+  assert.equal(channelCanEngage(normalizeChannel({ id: "c", owned: true, followed: false })), false);
+  assert.equal(channelCanEngage(normalizeChannel({ id: "c", owned: false, followed: true })), true);
+  assert.equal(channelCanEngage(normalizeChannel({ id: "c", owned: false, followed: false })), false);
 });
-test("handle check is POST, no searched name in URL",async()=>{
-  const f=fake({"POST /v1/handles/check":{handle:"ada",status:"available",rarity:"rare",watching:false}});
-  const r=await createV3Api(f.session).checkHandle("@ada"); assert.equal(r.rarity,"rare"); assert.ok(!f.calls[0].path.includes("ada"));
+
+test("hidden poll counts stay hidden, never zero", () => {
+  const m = normalizeChannelMessage({ id: "m", kind: "poll", text: "Q", poll: { id: "p", options: [{ id: "a", text: "A", voteCount: null }], totalVotes: null, closesAt: "x" }, reactions: { total: 0, viewerReaction: null, byType: {} } });
+  assert.equal(m.poll!.options[0].voteCount, null);
+  assert.equal(pollPercent(m.poll!.options[0], null), null);
 });
-test("v3 has no fake chat, payment, install-run or html sink",()=>{
-  const src=["v3.ts","Surfaces.svelte","Hub.svelte","Shell.svelte"].map(x=>readFileSync(new URL(`../apps/web/src/lib/app/${x}`,import.meta.url),"utf8")).join("\n");
-  assert.ok(!src.includes("{@html")); assert.ok(!/\/v1\/(conversations|e2ee|commerce|creator\/payouts)/.test(src));
-  assert.ok(!/\/install["'`]/.test(src));
+
+test("feed items unwrap FeedItem payload; non-post kinds are said, not blank posts", async () => {
+  const f = fake({
+    "/v1/feeds/discover/items?limit=20": {
+      feedId: "discover", ranking: "chrono", nextCursor: "n2", hasMore: true,
+      items: [
+        { kind: "post", id: "p1", rankScore: 1.5, rankedAt: "2026-12-15T10:00:00Z", payload: post("p1", "Real text") },
+        { kind: "reel", id: "r1", rankScore: null, rankedAt: "2026-12-15T10:00:00Z", payload: { id: "r1", caption: "", post: post("p2", "Reel post") } },
+        { kind: "news", id: "n1", rankScore: null, rankedAt: "2026-12-15T10:00:00Z", payload: { id: "n1", title: "Headline", url: "https://example.com" } },
+        { kind: "live", id: "l1", rankScore: null, rankedAt: "2026-12-15T10:00:00Z", payload: { id: "l1", startedAt: "2026-12-15T10:00:00Z" } },
+        { kind: "suggested-profile", id: "a9", rankScore: null, rankedAt: "2026-12-15T10:00:00Z", payload: { id: "a9", handle: "sam" } },
+      ],
+    },
+  });
+  const p = await createV3Api(f.session).feedItems("discover");
+  assert.deepEqual(p.items.map((x) => [x.id, x.text, x.author.handle, x.likeCount]),
+    [["p1", "Real text", "ada", 7], ["p2", "Reel post", "ada", 7]]);
+  assert.deepEqual(p.skippedKinds, ["news", "live", "suggested-profile"]);
+  assert.equal(p.nextCursor, "n2");
+  assert.match(feedPageNotice(p), /3 items.*not posts \(news, live, suggested-profile\)/);
 });
-test("liquid picker and theme-matched blur are present",()=>{
-  const shell=readFileSync(new URL("../apps/web/src/lib/app/Shell.svelte",import.meta.url),"utf8");
-  const css=readFileSync(new URL("../apps/web/src/lib/app/shell.css",import.meta.url),"utf8");
-  assert.match(shell,/liquid-picker/); assert.match(css,/var\(--chrome\)/); assert.match(css,/overscroll-behavior:contain/);
+
+test("topic Local without a location says no-location, not an empty list", async () => {
+  const f = fake({
+    "/v1/topics/local/items?limit=20": {
+      items: [], nextCursor: null, hasMore: false, feedId: "topic:local", ranking: "chrono",
+      topicFeed: { slug: "local", title: "Local", description: "", icon: null, kind: "local", tags: [], requiresLocation: true, sortOrder: 2 },
+      unavailableReason: "no-location",
+    },
+  });
+  const p = await createV3Api(f.session).topicItems("local");
+  assert.equal(p.unavailableReason, "no-location");
+  assert.match(feedPageNotice(p), /needs a location/);
+});
+
+const room = (id: string, status: string) => ({
+  id, title: `Room ${id}`, description: "", status,
+  host: { id: "a1", handle: "ada", displayName: "Ada", avatarUrl: null, role: "host", state: "joined", handRaised: false, mutedByHost: false, joinedAt: null, leftAt: null },
+  coHosts: [], speakers: [], speakerCount: 1, listenerCount: 4,
+  scheduledAt: status === "scheduled" ? "2026-12-16T18:00:00Z" : null,
+  startedAt: status === "live" ? "2026-12-15T18:00:00Z" : null, endedAt: null,
+  recordingEnabled: false, viewerRole: null, version: 1,
+  createdAt: "2026-12-15T00:00:00Z", updatedAt: "2026-12-15T00:00:00Z",
+});
+
+test("audio rooms read {rooms} per status, gated on capabilities", async () => {
+  const off = fake({ "/v1/audio-rooms/capabilities": { capabilities: { enabled: false, maxSpeakers: 13, maxCoHosts: 2, recording: true } } });
+  const disabled = await createV3Api(off.session).audioRooms();
+  assert.equal(disabled.enabled, false);
+  assert.equal(off.calls.length, 1, "no list call while disabled");
+
+  const f = fake({
+    "/v1/audio-rooms/capabilities": { capabilities: { enabled: true, maxSpeakers: 13, maxCoHosts: 2, recording: true } },
+    "/v1/audio-rooms?status=live&limit=30": { rooms: [room("r1", "live")], nextCursor: "c2" },
+    "/v1/audio-rooms?status=scheduled&limit=30": apiError(500, "SERVER_ERROR", "boom"),
+  });
+  const r = await createV3Api(f.session).audioRooms();
+  assert.equal(r.live.items[0].hostHandle, "ada");
+  assert.equal(r.live.items[0].listenerCount, 4);
+  assert.equal(r.live.nextCursor, "c2");
+  assert.ok(r.scheduledError instanceof Error, "a failure is not an empty scheduled list");
+});
+
+test("creator insights render totals; untracked view days are null, impressions not tracked", async () => {
+  const day = (date: string, views: number) => ({
+    date, likes: 1, reactions: 0, comments: 0, shares: 0, saves: 0, newFollowers: 0,
+    posts: 0, storyViews: 0, postViews: views, profileViews: views, reach: views,
+  });
+  const f = fake({
+    "/v1/creator/insights?days=28": {
+      days: 28, generatedAt: "2026-12-15T20:00:00Z",
+      totals: { likes: 12, reactions: 3, comments: 4, shares: 1, saves: 2, newFollowers: 5, posts: 6, storyViews: 7, postViews: 9, profileViews: 9, reach: 9, followers: 40 },
+      viewTrackingSince: "2026-12-14",
+      series: [day("2026-12-13", 0), day("2026-12-14", 9)],
+      topPosts: [{ postId: "p1", kind: "text", excerpt: "Best", createdAt: "2026-12-14T00:00:00Z", likes: 12, reactions: 3, replies: 4, reposts: 1, shares: 1, saves: 2, views: 9 }],
+      notTracked: ["impressions"],
+    },
+  });
+  const c = await createV3Api(f.session).creator();
+  assert.equal(c.totals.likes, 12);
+  assert.equal(c.totals.followers, 40);
+  assert.equal(c.series[0].postViews, null, "before tracking: untracked, not zero");
+  assert.equal(c.series[0].likes, 1);
+  assert.equal(c.series[1].postViews, 9);
+  assert.deepEqual(c.notTracked, ["impressions"]);
+  assert.equal(c.topPosts[0].excerpt, "Best");
+});
+
+test("stories map ringState exactly and drop the add: owner entry", async () => {
+  const entry = (groupId: string, ringState: string, itemCount: number, unviewedCount: number, isOwner = false) => ({
+    groupId, ownerActorId: "a1", ownerProfileId: "pr1", displayName: "Ada", handle: "ada",
+    avatarUrl: null, ringState, itemCount, unviewedCount,
+    expiresAt: "2026-12-16T00:00:00Z", isOwner,
+  });
+  const f = fake({
+    "/v1/stories/rail": { items: [
+      entry("add:me", "owner", 0, 0, true),
+      entry("g1", "viewed", 2, 0),
+      entry("g2", "partial", 3, 1),
+      entry("g3", "unviewed", 1, 1),
+    ] },
+  });
+  const s = await createV3Api(f.session).stories();
+  assert.deepEqual(s.map((x) => x.id), ["g1", "g2", "g3"]);
+  assert.deepEqual(s.map(storyRingLabel), ["Seen", "1 still to see", "New"]);
+});
+
+const summary: Product = {
+  moduleId: "vault-notes", productKind: "module", name: "Vault Notes",
+  description: "Notes", publisherName: "modula", latestVersion: "2.1.0",
+  trustLevel: "firstParty", status: "published", installable: true, platforms: ["ios"],
+};
+const detailDto = {
+  registryReleaseId: "rel1",
+  // MPS projection only — deliberately not a catalogue summary.
+  product: { productStandard: "1.0", identity: { id: "vault-notes" } },
+  presentation: null, registryTrust: {},
+  moduleId: "vault-notes", productKind: "module", name: "Vault Notes",
+  description: "Notes, in detail",
+  publisher: { publisherId: "modula-pub", displayName: "modula" },
+  latestVersion: "2.1.0", latestStableVersion: "2.1.0",
+  newestPublishedVersion: "2.1.0", newestPublishedChannel: "stable",
+  releaseChannel: "stable", status: "published", trust: "firstParty",
+  license: "firstParty",
+  compatibility: { minimumGreenfieldVersion: "1.0.0", minimumModulaHostVersion: "1.0.0", protocolVersions: ["1"], platforms: ["ios", "web"] },
+  contributions: {},
+  permissions: [{ permission: "storage:own", reason: "Keep your notes", risk: "low" }],
+  installability: { moduleId: "vault-notes", release: { version: "2.1.0", releaseId: "rel1" }, status: "available", reasonCode: "module.available", reason: "Available" },
+  dependencies: [],
+};
+
+test("product detail is the top level, never the MPS projection; exact versions/reviews/publisher", async () => {
+  const f = fake({
+    "/v1/registry/products/vault-notes": detailDto,
+    "/v1/registry/modules/vault-notes/versions": [
+      { releaseId: "rel1", extensionId: null, moduleId: "vault-notes", version: "2.1.0", publisherId: "modula-pub", releaseState: "published", releaseChannel: "stable", manifest: {}, licenseStatus: "firstParty", trustLevel: "firstParty", publishedAt: "2026-12-01T00:00:00Z" },
+    ],
+    "/v1/registry/modules/vault-notes/reviews?limit=20": {
+      reviews: [{ reviewId: "rv1", moduleId: "vault-notes", version: "2.1.0", rating: 5, reviewText: "Lovely", authorHandle: "sam", isOwnReview: false, createdAt: "2026-12-02T00:00:00Z", updatedAt: "2026-12-02T00:00:00Z" }],
+      aggregates: { count: 1, average: 5, distribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 1 } },
+      nextCursor: null,
+    },
+    "/v1/registry/publishers/modula-pub": {
+      publisher_id: "modula-pub", display_name: "modula", website: null,
+      status: "verified", trust_level: "firstParty",
+      created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+      verified_at: "2026-01-01T00:00:00Z", suspended_at: null, revoked_at: null,
+    },
+  });
+  const d = await createV3Api(f.session).productDetail(summary);
+  assert.equal(d.product.name, "Vault Notes");
+  assert.equal(d.product.trustLevel, "firstParty", "trust, not a downgrade");
+  assert.equal(d.product.installable, true, "installability available");
+  assert.equal(d.product.publisherName, "modula");
+  assert.deepEqual(d.platforms, ["ios", "web"]);
+  assert.deepEqual(d.permissions, [{ permission: "storage:own", reason: "Keep your notes", risk: "low" }]);
+  assert.deepEqual(d.versions.map((v) => [v.version, v.releaseChannel, v.releaseState]),
+    [["2.1.0", "stable", "published"]]);
+  assert.equal(d.reviews[0].reviewText, "Lovely");
+  assert.deepEqual(d.reviewAggregates, { count: 1, average: 5 });
+  assert.equal(d.publisher?.displayName, "modula");
+  assert.equal(d.publisher?.trustLevel, "firstParty");
+});
+
+test("product detail partial failures are errors, never false empties; planned has no reviews call", async () => {
+  const f = fake({
+    "/v1/registry/products/vault-notes": detailDto,
+    "/v1/registry/modules/vault-notes/versions": apiError(500, "SERVER_ERROR", "versions down"),
+    "/v1/registry/modules/vault-notes/reviews?limit=20": apiError(500, "SERVER_ERROR", "reviews down"),
+    "/v1/registry/publishers/modula-pub": apiError(404, "NOT_FOUND", "Publisher not found"),
+  });
+  const d = await createV3Api(f.session).productDetail(summary);
+  assert.ok(d.versionsError instanceof Error);
+  assert.ok(d.reviewsError instanceof Error);
+  assert.ok(d.publisherError instanceof Error);
+  assert.equal(d.product.name, "Vault Notes", "the detail itself still renders");
+
+  const planned = fake({
+    "/v1/registry/products/soon": {
+      moduleId: "soon", productKind: "module", name: "Soon", description: "",
+      publisher: { publisherId: "modula", displayName: "modula" },
+      latestVersion: null, status: "planned", trust: "firstParty", license: "unknown",
+      compatibility: {}, contributions: {}, dependencies: [],
+      installability: { moduleId: "soon", release: null, status: "coming_soon", reasonCode: "module.coming_soon", reason: "Coming Soon" },
+    },
+    "/v1/registry/modules/soon/versions": [],
+    "/v1/registry/publishers/modula": apiError(404, "NOT_FOUND", "Publisher not found"),
+  });
+  const p = await createV3Api(planned.session).productDetail({ ...summary, moduleId: "soon", name: "Soon", latestVersion: null, status: "planned", installable: false, platforms: [] });
+  assert.equal(p.reviewsUnavailable, true);
+  assert.equal(p.installabilityStatus, "coming_soon");
+  assert.ok(!planned.calls.some((c) => c.path.includes("/reviews")));
+});
+
+test("handle rarity is the tier/score/factors object; check stays a POST", async () => {
+  const rarity = {
+    tier: "rare", score: 54, rarityVersion: 1,
+    factors: [{ code: "length", points: 46 }, { code: "letters_only", points: 8 }],
+  };
+  const f = fake({
+    "POST /v1/handles/check": { handle: "adaaaa", status: "available", rarity, watching: false },
+    "/v1/me/handle-watchlist": { items: [{ handle: "adaaaa", status: "available", rarity, watching: true, addedAt: "2026-12-15T00:00:00Z" }, { handle: "taken", status: "claimed", rarity: null, watching: true, addedAt: "2026-12-15T00:00:00Z" }] },
+  });
+  const api = createV3Api(f.session);
+  const r = await api.checkHandle("@adaaaa");
+  assert.deepEqual(r.rarity, rarity);
+  assert.equal(rarityLabel(r.rarity!), "rare · score 54 (rarity v1)");
+  assert.ok(!f.calls[0].path.includes("adaaaa"));
+  const w = await api.watchlist();
+  assert.equal(w[0].rarity?.tier, "rare");
+  assert.equal(w[1].rarity, null, "other people's names are not graded");
+});
+
+test("Gubic: capability-gated, gameId games and {category, gameCount} categories", async () => {
+  const unregistered = fake({ "/v1/gubic/capabilities": apiError(404, "NOT_FOUND", "not found") });
+  assert.equal((await createV3Api(unregistered.session).gubic()).enabled, false);
+  assert.equal(unregistered.calls.length, 1);
+
+  const caps = (available: boolean) => ({
+    schemaVersion: 1, tier: "core", purchase: { enabled: false, reason: "premium_purchase_disabled" },
+    capabilities: [{ id: "gubic_play", available, value: null, minimumRank: 0, reason: available ? "free_feature" : "future_feature_disabled" }],
+  });
+  const off = fake({ "/v1/gubic/capabilities": caps(false) });
+  assert.equal((await createV3Api(off.session).gubic()).enabled, false);
+  assert.equal(off.calls.length, 1, "no catalogue call while gubic_play is off");
+
+  const f = fake({
+    "/v1/gubic/capabilities": caps(true),
+    "/v1/gubic/games?limit=50": {
+      items: [{
+        gameId: "reed", title: "Reed", description: "A game",
+        publisher: { publisherId: "p1", displayName: "Maker", verified: true },
+        origin: "independent-publisher", genre: "puzzle", categories: ["cosy"],
+        runtime: { category: "native", engine: null, engineVersion: null, runtimePackageId: null, streamed: false },
+        release: { releaseId: "r1", version: "1.0.0", channel: "stable", publishedAt: null },
+        availability: "available", publicationStatus: "published", featured: false,
+      }],
+      nextCursor: null,
+    },
+    "/v1/gubic/categories": { items: [{ category: "cosy", gameCount: 1 }] },
+  });
+  const g = await createV3Api(f.session).gubic();
+  assert.equal(g.enabled, true);
+  assert.deepEqual(g.games.map((x) => [x.gameId, x.title, x.publisherName]), [["reed", "Reed", "Maker"]]);
+  assert.deepEqual(g.categories, [{ category: "cosy", gameCount: 1 }]);
+});
+
+test("starter packs are the caller's own bare array; follow answers its summary", async () => {
+  const f = fake({
+    "/v1/starter-packs": [{
+      id: "pack1", title: "Makers", description: "", icon: null,
+      ownerAccountId: "me", ownerHandle: "ada", memberCount: 2, feedCount: 1,
+      followerCount: 0, followed: false, shareUrl: "https://api.modula.digital/v1/starter-packs/pack1",
+      createdAt: "2026-12-15T00:00:00Z", updatedAt: "2026-12-15T00:00:00Z",
+    }],
+    "POST /v1/starter-packs/pack1/follow": {
+      packId: "pack1", followed: true, followerCount: 1,
+      members: [{ actorId: "a2", handle: "sam", status: "followed" }],
+      feeds: [],
+      summary: { followed: 1, pending: 0, alreadyFollowing: 1, skipped: 0, feedsFollowed: 1, feedsAlreadyFollowing: 0 },
+    },
+  });
+  const api = createV3Api(f.session);
+  const packs = await api.starterPacks();
+  assert.equal(packs[0].title, "Makers");
+  assert.equal(packs[0].count, 2);
+  const r = await api.followStarterPack("pack1");
+  assert.equal(r.followed, true);
+  assert.equal(r.summary.alreadyFollowing, 1);
+  assert.equal(r.summary.feedsFollowed, 1);
+});
+
+test("identity views and saved use server routes; private likes 404 is recognisable", async () => {
+  const f = fake({ "/v1/profiles/ada/posts?limit=20&view=photos&sort=most-liked": { items: [], nextCursor: null, hasMore: false, applied: { view: "photos", sort: "most-liked" } }, "/v1/saves?limit=20": { items: [], nextCursor: null, hasMore: false } });
+  const api = createV3Api(f.session);
+  await api.identityPage("ada", "posts", null, "photos", "most-liked");
+  await api.identityPage("ada", "saved");
+  assert.equal(f.calls.length, 2);
+  assert.equal(isNotFound(apiError(404, "NOT_FOUND", "Profile not found")), true);
+  assert.equal(isNotFound(apiError(500, "SERVER_ERROR", "x")), false);
+});
+
+const src = (x: string) =>
+  readFileSync(new URL(`../apps/web/src/lib/app/${x}`, import.meta.url), "utf8");
+
+test("no Board console, no fake chat/payment/install-run or html sink", () => {
+  const all = ["v3.ts", "Surfaces.svelte", "Hub.svelte", "Shell.svelte", "workspace.ts"].map(src).join("\n");
+  assert.ok(!all.includes("{@html"));
+  assert.ok(!/\/v1\/(conversations|e2ee|commerce|creator\/payouts|board)/.test(all));
+  assert.ok(!/"board"/.test(all), "Board is queued until widgets can run on web");
+  assert.ok(!/\/install["'`]/.test(all));
+});
+
+test("identity tabs have their own generation and load more; pending community is labelled", () => {
+  const shell = src("Shell.svelte");
+  assert.match(shell, /identityTabRequests\.begin\(\)/);
+  assert.match(shell, /loadMoreIdentityTab/);
+  assert.match(shell, /private or unavailable/);
+  const surfaces = src("Surfaces.svelte");
+  assert.match(surfaces, /Withdraw request/);
+  assert.match(surfaces, /My Starter Packs/);
+  assert.ok(!/view==="rooms"\?undefined/.test(surfaces), "no inert room button");
+});
+
+test("liquid picker and theme-matched blur are present", () => {
+  const shell = src("Shell.svelte");
+  const css = src("shell.css");
+  assert.match(shell, /liquid-picker/);
+  assert.match(css, /var\(--chrome\)/);
+  assert.match(css, /overscroll-behavior:contain/);
 });
