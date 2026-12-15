@@ -4,9 +4,13 @@
 //   - Sign in: POST /v1/sessions, then GET /v1/accounts/me with the access token.
 //   - Access token 15 min, refresh token 30 days, single-use with rotation.
 //   - Refresh is coalesced: concurrent callers share one in-flight refresh.
-//   - A 401 retries once after a refresh; a failed refresh ends the session.
-//   - Sign-out revokes server-side (up to 3 attempts, iOS rule) and always
-//     clears locally.
+//   - A 401 retries once after a refresh. Only a definitive refresh
+//     rejection (401 / unauthenticated) ends the session; a transient
+//     failure (network, 5xx, 429) keeps the tokens — they are the only
+//     copy — and is never retried blindly inside the same call, because
+//     the server may already have rotated the single-use refresh token.
+//   - Sign-out refreshes first when the access token has expired, revokes
+//     server-side (up to 3 attempts, iOS rule) and always clears locally.
 //
 // Token storage is a seam (D-W3 is still open). The M1 default is in-memory
 // only: closing the tab ends the session. That is the conservative default
@@ -17,6 +21,7 @@ import {
   ApiError,
   isAccessTokenValid,
   isRefreshTokenValid,
+  requestBlob,
   requestJson,
   type ApiClient,
   type FetchFn,
@@ -58,6 +63,22 @@ export interface SessionSnapshot {
 }
 
 const SIGN_OUT_ATTEMPTS = 3;
+
+/** The server definitively refused the credential: the session is over and
+ *  the tokens must go. A step-up challenge is not a refusal of the session
+ *  itself, so it never counts here. */
+function isDefinitiveRejection(error: unknown): boolean {
+  return error instanceof ApiError && error.isUnauthenticated && error.code !== "STEP_UP_REQUIRED";
+}
+
+/** A failure that says nothing about the credential: connectivity, a server
+ *  error, or a rate limit. Tokens survive these. */
+function isTransientFailure(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.code === "NETWORK_ERROR" || error.isRateLimited || error.status >= 500)
+  );
+}
 
 export class SessionManager {
   private readonly client: ApiClient;
@@ -121,7 +142,18 @@ export class SessionManager {
     this.setSnapshot({ status: "signed-out", account: null, error: message });
   }
 
-  /** One refresh for all concurrent callers; a failed refresh ends the session. */
+  /** One refresh for all concurrent callers. A definitive rejection ends
+   *  the session; a transient failure (network / 5xx / 429) keeps the
+   *  tokens and storage exactly as they were and simply surfaces the
+   *  error — no blind retry inside this call. A later call will present
+   *  the same single-use refresh token again, and that is safe either
+   *  way: if the request never reached the server (or was refused before
+   *  rotation), the later attempt rescues a session worth keeping; if
+   *  the server had already rotated it and the answer was lost, the
+   *  client holds nothing usable anyway — rotation revokes the prior
+   *  access tokens in the same transaction — so the reuse revoking the
+   *  family loses nothing and turns a zombie session into a clean
+   *  definitive 401. */
   private async refreshTokens(): Promise<SessionTokens> {
     if (this.refreshPromise) return this.refreshPromise;
     const current = this.tokens;
@@ -136,7 +168,12 @@ export class SessionManager {
         return fresh;
       })
       .catch((error: unknown) => {
-        this.endSession("Your session ended. Sign in again to continue.");
+        // Only a definitive rejection discards the only copy of the
+        // tokens. Transient (and any other non-definitive) failures keep
+        // this.tokens and storage untouched.
+        if (isDefinitiveRejection(error)) {
+          this.endSession("Your session ended. Sign in again to continue.");
+        }
         throw error;
       })
       .finally(() => {
@@ -155,9 +192,10 @@ export class SessionManager {
 
   /** Restore a saved session on launch: use the access token when it is
    *  still valid, refresh when it is not, and fall through to signed-out
-   *  when there is nothing usable. A connectivity failure leaves the
-   *  saved tokens in place and reports signed-out with an offline message;
-   *  the tokens are NOT cleared on a mere network error. */
+   *  when there is nothing usable. A transient failure (network, 5xx or
+   *  429 — including one during the refresh) leaves the saved tokens in
+   *  place and reports signed-out with an offline/unavailable message;
+   *  the tokens are NOT cleared on a mere transient error. */
   async restore(): Promise<void> {
     if (this.snapshotValue.busy) return;
     const saved = this.storage.load();
@@ -172,17 +210,20 @@ export class SessionManager {
       this.adoptSession(this.tokens as SessionTokens, account);
     } catch (error) {
       this.setSnapshot({ busy: false });
-      if (error instanceof ApiError && error.code === "NETWORK_ERROR") {
-        // Keep the saved tokens: a transient offline moment must not log
-        // the user out. Only the live session is dropped; storage is
-        // untouched, so the session stays restorable once connectivity
-        // returns. The snapshot reports signed-out with the offline message.
-        this.tokens = null;
-        this.refreshPromise = null;
+      if (isTransientFailure(error)) {
+        // Keep the saved tokens — in memory and in storage, including when
+        // the failure happened during the refresh itself: a transient
+        // network / 5xx / 429 moment must not log the user out or discard
+        // the only copy. The snapshot reports signed-out (the account
+        // could not be confirmed), so restore() can simply be tried again
+        // once Modula is reachable.
         this.setSnapshot({
           status: "signed-out",
           account: null,
-          error: "We couldn't reach Modula. Check your connection and try again.",
+          error:
+            error instanceof ApiError && error.code === "NETWORK_ERROR"
+              ? "We couldn't reach Modula. Check your connection and try again."
+              : "Modula is temporarily unavailable. Try again shortly.",
         });
       } else if (error instanceof ApiError && error.isUnauthenticated) {
         this.endSession("Your session ended. Sign in again to continue.");
@@ -211,12 +252,26 @@ export class SessionManager {
   }
 
   /** Revoke server-side (bounded retries while the bearer is still held),
-   *  then always clear locally — even when revocation never confirms. */
+   *  then always clear locally — even when revocation never confirms.
+   *  When the access token has expired but the refresh token is still
+   *  valid, refresh once first: revoking with a dead access token would
+   *  fail and leave the server session alive until expiry. A definitive
+   *  refresh rejection means the server session is already over, so that
+   *  is not an unconfirmed revocation; a transient refresh failure is. */
   async signOut(): Promise<void> {
     if (this.snapshotValue.busy) return;
-    const bearer = this.tokens?.accessToken;
+    const current = this.tokens;
+    let bearer = current?.accessToken;
     this.setSnapshot({ busy: true });
     let revocationError: unknown = null;
+    if (current && !isAccessTokenValid(current) && isRefreshTokenValid(current)) {
+      try {
+        bearer = (await this.refreshTokens()).accessToken;
+      } catch (error) {
+        bearer = undefined;
+        if (!isDefinitiveRejection(error)) revocationError = error;
+      }
+    }
     if (bearer) {
       for (let attempt = 0; attempt < SIGN_OUT_ATTEMPTS; attempt++) {
         try {
@@ -275,6 +330,52 @@ export class SessionManager {
    *  authedFetch, with the response cast to the caller's shape. */
   async authedJson<T>(path: string): Promise<T> {
     return (await this.authedFetch(path)) as T;
+  }
+
+  /** Authenticated binary GET for media. The bearer token stays inside the
+   *  manager — callers only ever receive the Blob — and it is only ever
+   *  sent to the API origin: relative paths resolve against that origin,
+   *  and any other origin is refused before a request is made. One refresh
+   *  + retry on a 401, exactly as authedFetch; non-OK responses throw the
+   *  server's ApiError. */
+  async authedBlob(url: string): Promise<Blob> {
+    const resolved = this.resolveApiUrl(url);
+    const bearer = await this.accessToken();
+    try {
+      return await this.rawBlob(resolved, bearer);
+    } catch (error) {
+      if (!(error instanceof ApiError) || !error.isUnauthenticated || error.code === "STEP_UP_REQUIRED") throw error;
+      const fresh = await this.refreshTokens();
+      return this.rawBlob(resolved, fresh.accessToken);
+    }
+  }
+
+  /** Resolve a media URL and prove it belongs to the API origin before any
+   *  credential goes near it. URL parsing (not string prefix checks) is the
+   *  guard, so protocol-relative, userinfo and look-alike-host URLs cannot
+   *  slip past; any userinfo on an otherwise valid URL is stripped. */
+  private resolveApiUrl(url: string): string {
+    let api: URL;
+    let resolved: URL;
+    try {
+      api = new URL(this.client.origin);
+      resolved = new URL(url, `${api.origin}/`);
+    } catch {
+      throw new ApiError(0, "INVALID_URL", "That media address is not valid.");
+    }
+    if (resolved.origin !== api.origin) {
+      throw new ApiError(0, "MEDIA_ORIGIN_NOT_ALLOWED", "Authenticated media can only be loaded from Modula.");
+    }
+    resolved.username = "";
+    resolved.password = "";
+    return resolved.toString();
+  }
+
+  private async rawBlob(url: string, bearer: string): Promise<Blob> {
+    return requestBlob(this.fetchImpl, url, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${bearer}` },
+    });
   }
 
   private async rawFetch(

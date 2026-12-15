@@ -20,6 +20,14 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # App-only artifact first: check:app syncs .svelte-kit to
+      # src/routes-app, build:app builds it and asserts the expected app
+      # routes are present and no other site's routes/markers are. The
+      # default check:web below re-syncs .svelte-kit to src/routes before
+      # the default build (vite build also runs SvelteKit's own sync), so
+      # the existing steps run exactly as before.
+      - run: npm run check:app
+      - run: npm run build:app
       - run: npm run check:web
       - run: npm run build
       - run: VITE_SIGNING_SITE=true npm run build
