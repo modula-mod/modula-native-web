@@ -1,13 +1,17 @@
 // Exercise the built, hydrated site with an isolated API transport. No request
 // leaves the browser. The backend suite covers authorization and real writes.
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolve, sep } from "node:path";
 import { chromium } from "playwright-core";
 
+const packHash = createHash("sha256").update("sample").digest("hex");
+const installation = {moduleId: "test.sample", version: "1.0.0", installationId: "i1"};
 const origin = "https://signing.test";
 const build = resolve("apps/web/build");
-const product = { productId: "test.sample", displayName: "Sample", state: "ACTIVE" };
+const product = { productId: "test.sample", publisherId: "example", displayName: "Sample", state: "ACTIVE" };
 const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
 
 async function openSite(t, width, operator = true, { programmeEntry = false, noHistory = false } = {}) {
@@ -19,6 +23,8 @@ async function openSite(t, width, operator = true, { programmeEntry = false, noH
   const writes = [];
   let lookups = 0;
   let confirmed = false;
+  let approved = false;
+  let jobState = "ready_for_signing";
   let samples = 0;
   const account = {
     account: { accountId: "target", handle: "builder", status: "active" },
@@ -80,6 +86,51 @@ async function openSite(t, width, operator = true, { programmeEntry = false, noH
         writes.push([request.method(), path, request.postDataJSON()]);
         organisations[0].state = "ACTIVE";
         return ok(organisations[0]);
+      case "/v1/modules/installed": return ok([{...installation, status: "enabled", permissionReviewRequired: false}]);
+      case "/v1/modules/test.sample/installation-descriptor":
+        return ok({ ...installation, enabled: true, launchEligible: true, permissionReview: { releaseId: "rel", status: "approved" },
+          currentRelease: { ...installation, releaseId: "rel", packageDigest: packHash, revoked: false,
+            signature: { algorithm: "Ed25519" }, trust: { verified: true, signatureState: "verified", signerRevoked: false },
+            artifacts: [{ kind: "module-package", access: "installation", immutable: true, digestAlgorithm: "sha256", digest: packHash, size: 6 }] } });
+      case "/v1/registry/artifacts/" + packHash:
+        if (!request.headers().authorization) errors.push("No authenticated download");
+        return route.fulfill({ contentType: "application/octet-stream", body: "sample" });
+      case "/v1/admin/developer/programme":
+        return ok({items: ["target", "signed-in"].map(accountId => ({programmeMembershipId: accountId, accountId, state: "PENDING", createdAt: expiresAt}))});
+      case "/v1/admin/developer/publishers":
+      case "/v1/admin/developer/products": return ok({items: []});
+      case "/v1/admin/developer/product-governance": return ok({requests: []});
+      case "/v1/admin/signing/grants":
+        if (request.method() === "GET") return ok({grants: [], events: []});
+        if (!confirmed) errors.push("Missing step-up");
+        writes.push(request.postDataJSON());
+        return ok({});
+      case "/v1/admin/developer/programme/target":
+        if (!confirmed) errors.push("Missing step-up");
+        writes.push(request.postDataJSON());
+        return ok({});
+      case "/v1/admin/signing/approval-candidates/job":
+        return ok({job_id: "job", module_id: "test.sample", state: approved ? "ready_for_signing" : "awaiting_approval",
+          source_repository: "example/sample", approval_candidate_sha256: packHash, release_tag: "sample-v1", approval_sha256: approved ? packHash : null});
+      case "/v1/admin/signing/approval-candidates/job/approve":
+        if (!confirmed) errors.push("Missing step-up");
+        writes.push(request.postDataJSON());
+        approved = true;
+        return ok({});
+      case "/v1/publisher/release-jobs/test-job":
+      case "/v1/publisher/release-jobs/test-job/sign":
+      case "/v1/publisher/release-jobs/test-job/publish": {
+        if (request.method() === "POST") {
+          writes.push([path, request.postDataJSON()]);
+          jobState = path.endsWith("/sign") ? "ready_for_review" : "published";
+        }
+        const signed = jobState !== "ready_for_signing";
+        return ok({jobId:"test-job", moduleId: "test.sample", sourceRepository:"example/sample", state:jobState,
+          releaseTag:"sample-v1", artifactSha256: packHash, validation:{passed:true},
+          signature:{state:signed ? "verified" : "unsigned"}, signing:{approval:{sha256:packHash},
+            receipt:signed ? {provider:"fixture",identityId:"example",statementSha256:packHash} : null},
+          logSummary:[], actions:{canRequestSigning:!signed,canPublish:jobState==="ready_for_review"}});
+      }
       case "/v1/developer/signing-grants":
         if (noHistory) return route.fulfill({ status: 503, json: { ok: false, error: { code: "UNAVAILABLE", message: "Unavailable" } } });
         return ok([]);
@@ -260,6 +311,7 @@ test("ordinary account receives no operator actions on direct navigation", async
 test("import a game manifest locally and select only a non-draft GitHub release", async t => {
   const { page, open, button, writes, errors } = await openSite(t, 390, false);
   await open("My publishing");
+  await page.getByText("Ask another grantor for a current signing grant under example.").waitFor();
   await page.locator("#import-product").setInputFiles({
     name: "modula.product.json", mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify({
@@ -305,3 +357,79 @@ for (const width of [390, 1440]) {
     assert.deepEqual(writes, []);
   });
 }
+
+for (const width of [390, 1440]) {
+  test("load, check and save an installed package at " + width + "px", async t => {
+    const { page, open, button, errors, writes } = await openSite(t, width, false);
+    await open("Packages");
+    await page.setInputFiles("#package-tgz", { name: "sample.tgz", mimeType: "application/gzip", buffer: Buffer.from("sample") });
+    await page.setInputFiles("#package-proof", { name: "sample-v1.provenance.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ productId: "test.sample", version: "1.0.0", repository: "test/sample",
+        releaseCommit: "a".repeat(40), releaseTag: "sample-v1", packageFile: "sample.tgz", packageChecksum: packHash })) });
+    await button("Check files").click();
+    await page.getByText(/Package and provenance match/).waitFor();
+    await button("Load installations").click();
+    const [download] = await Promise.all([page.waitForEvent("download"), button("Download .tgz").click()]);
+    assert.equal(download.suggestedFilename(), "test.sample-1.0.0.tgz");
+    assert.equal(await readFile(await download.path(), "utf8"), "sample");
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth));
+    await page.locator("header.mast").getByRole("link", {name: "Step-by-step guide"}).click();
+    await button("Panel").click();
+    await page.getByText(/panel picker/).waitFor();
+    await button("Tester").click();
+    assert.equal(await page.getByRole("link", {name: "Download a package"}).getAttribute("href"), "/?tab=packages");
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth));
+    assert.deepEqual(errors, []);
+    assert.deepEqual(writes, []);
+  });
+}
+
+test("operator membership, grant and exact-candidate controls send the reviewed values", async t => {
+  const { page, open, button, errors, writes } = await openSite(t, 1440);
+  await open("Builder governance");
+  await page.fill("#totp-code", "123456");
+  await button("Confirm identity").click();
+  await page.getByText("Self review blocked").waitFor();
+  await page.fill("#governance-reason", "Reviewed this application");
+  await button("Activate").click();
+  await page.getByText("Membership moved to ACTIVE.").waitFor();
+  await open("Signing grants");
+  await page.fill("#grantee-id", "target");
+  await page.getByLabel("Explicit first-party authority").check();
+  await page.fill("#grant-reason", "Access after review");
+  await button("Issue bounded grant").click();
+  await page.getByText("The bounded grant episode was recorded.").waitFor();
+  await open("Release approval");
+  await page.fill("#job-id", "job");
+  await button("Load candidate").click();
+  await page.fill("#evidence-reference", "review:sample");
+  assert.ok(await button("Approve exact candidate").isDisabled());
+  await page.getByLabel(/independently reviewed/).check();
+  await button("Approve exact candidate").click();
+  await page.getByText("The exact release candidate was approved and audited.").waitFor();
+  assert.deepEqual(writes, [
+    {state:"ACTIVE", reason:"Reviewed this application"},
+    {publisherId:"modula", accountId:"target", firstPartyAuthorized:true, probationary:false, reason:"Access after review"},
+    {candidateSha256:packHash, evidenceReference:"review:sample"},
+  ]);
+  assert.deepEqual(errors, []);
+});
+
+test("builder acknowledges signing and publication separately", async t => {
+  const { page, open, button, errors, writes } = await openSite(t, 390, false);
+  await open("My publishing");
+  await page.getByLabel("Job ID", {exact: true}).fill("test-job");
+  await button("Refresh job").click();
+  const review = page.getByLabel(/I reviewed this exact release/);
+  await review.waitFor();
+  assert.ok(await button("Request online signature").isDisabled());
+  await review.check();
+  await button("Request online signature").click();
+  await page.getByText(/Verified receipt/).waitFor();
+  assert.ok(await button("Request publication").isDisabled());
+  await review.check();
+  await button("Request publication").click();
+  await page.getByText("published", {exact:true}).waitFor();
+  assert.deepEqual(writes, ["sign","publish"].map(action => ["/v1/publisher/release-jobs/test-job/" + action, {permissionChangeAcknowledged:true}]));
+  assert.deepEqual(errors, []);
+});
