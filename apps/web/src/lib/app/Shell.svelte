@@ -67,11 +67,13 @@
     type WaitingSource,
   } from "./workspace";
   import { createRequestSequencer } from "./requests";
+  import { createV3Api, isNotFound } from "./v3";
 
-  type View = "home" | "discover" | "activity" | "identity" | "moliboo" | "settings";
+  type View = "home" | "discover" | "activity" | "identity" | "moliboo" | "settings" | "channels" | "communities" | "reels" | "saved" | "drafts" | "feeds" | "packs" | "rooms" | "stories" | "creator" | "topics";
   type Load = "idle" | "loading" | "ready" | "error";
 
   const api = createAppApi(session);
+  const v3 = createV3Api(session);
   // One stale-response guard per surface (requests.ts): a fresh load stales
   // every earlier request for that surface, load-more belongs to the load
   // that produced its cursor, and nothing assigns without checking.
@@ -79,11 +81,26 @@
   const discoverRequests = createRequestSequencer();
   const activityRequests = createRequestSequencer();
   const identityRequests = createRequestSequencer();
+  // Tabs get their OWN generation: a rapid tab/view/sort switch must stale
+  // the older tab response, which capture() on the identity load never did.
+  const identityTabRequests = createRequestSequencer();
   const searchRequests = createRequestSequencer();
   const molibooRequests = createRequestSequencer();
   const myHandle = $derived(session.account?.primaryHandle ?? "");
 
   let view = $state<View>("home");
+  let scrolled = $state(false); let tabsHidden = $state(false); let lastY = 0;
+  let pickerOpen = $state(false);
+  let filtersOpen = $state(false);
+  let online = $state(true);
+  let identityTab = $state("posts");
+  let identityView = $state("all");
+  let identitySort = $state("recent");
+  let identityPeople = $state<Identity[]>([]);
+  let identityTabState = $state<Load>("ready");
+  let identityCursor = $state<string | null>(null);
+  let identityTabNotice = $state("");
+  let identityMoreBusy = $state(false);
   let panel = $state<"search" | "modules" | null>(null);
   let panelElement = $state<HTMLElement | null>(null);
   let searchInput = $state<HTMLInputElement | null>(null);
@@ -143,7 +160,7 @@
   let searchQuery = $state("");
   let searchState = $state<Load>("idle");
   let searchError = $state("");
-  let searchResults = $state<SearchCard[]>([]);
+  let searchResults = $state<SearchCard[]>([]); let searchScope = $state("all");
 
   // Workspace (web v2): waiting-on-you, commands, filters, this-browser
   // layout choices. Sidebar/density/direction are layout only in
@@ -204,8 +221,54 @@
     activity: "Activity",
     identity: "Identity",
     moliboo: "Moliboo",
-    settings: "Settings",
+    settings: "Settings", channels: "Channels", communities: "Communities", reels: "Reels",
+    saved: "Saved", drafts: "Drafts", feeds: "My Feeds", packs: "My Starter Packs",
+    rooms: "Audio Rooms", stories: "Stories", creator: "Creator Studio", topics: "Topics",
   };
+  const feedLabels: Record<FeedMode,string> = { forYou:"For You", following:"Following", modules:"Modules" };
+  async function loadIdentityTab(tab = identityTab) {
+    if (!identity) return;
+    identityTab = tab; identityTabState = "loading"; identityPostsError = ""; identityTabNotice = ""; identityCursor = null;
+    const isCurrent = identityTabRequests.begin();
+    try {
+      if (tab === "followers" || tab === "following") {
+        const p = await v3.people(identity.handle, tab); if (!isCurrent()) return;
+        identityPeople = p.items; identityCursor = p.nextCursor;
+      } else {
+        const p = await v3.identityPage(identity.handle, tab, null, tab==="posts"?identityView:undefined, tab==="posts"?identitySort:undefined);
+        if (!isCurrent()) return; identityPosts = p.items.filter(x=>x.id); identityCursor = p.nextCursor;
+      }
+      identityTabState = "ready";
+    } catch(e){
+      if (!isCurrent()) return;
+      identityPosts = []; identityPeople = [];
+      // Private likes answer 404 by design (no enumeration) — that is a
+      // private-or-unavailable state, never "Profile not found".
+      if (tab === "likes" && isNotFound(e)) {
+        identityTabNotice = "These likes are private or unavailable.";
+        identityTabState = "ready";
+      } else { identityPostsError = appErrorMessage(e); identityTabState = "error"; }
+    }
+  }
+  async function loadMoreIdentityTab() {
+    if (!identity || !identityCursor || identityMoreBusy) return;
+    identityMoreBusy = true;
+    const isCurrent = identityTabRequests.capture();
+    const tab = identityTab;
+    try {
+      if (tab === "followers" || tab === "following") {
+        const p = await v3.people(identity.handle, tab, identityCursor); if (!isCurrent()) return;
+        identityPeople = [...identityPeople, ...p.items.filter(x => !identityPeople.some(y => (y.id || y.handle) === (x.id || x.handle)))];
+        identityCursor = p.nextCursor;
+      } else {
+        const p = await v3.identityPage(identity.handle, tab, identityCursor, tab==="posts"?identityView:undefined, tab==="posts"?identitySort:undefined);
+        if (!isCurrent()) return;
+        identityPosts = [...identityPosts, ...p.items.filter(x => x.id && !identityPosts.some(y => y.id === x.id))];
+        identityCursor = p.nextCursor;
+      }
+    } catch(e){ if (isCurrent()) identityPostsError = appErrorMessage(e); }
+    finally { identityMoreBusy = false; }
+  }
 
   function applyAppearance(next: Appearance) {
     appearance = next;
@@ -411,11 +474,12 @@
 
   async function loadIdentity(handle: string) {
     const isCurrent = identityRequests.begin();
+    identityTabRequests.begin();
     viewingHandle = handle;
     identityState = "loading";
     identityError = "";
     identityPostsError = "";
-    editing = false;
+    editing = false; identityTab="posts"; identityView="all"; identitySort="recent"; identityTabNotice=""; identityCursor=null; identityTabState="ready";
     const [person, theirPosts, mine] = await Promise.allSettled([
       api.identity(handle),
       api.identityPosts(handle),
@@ -423,7 +487,7 @@
     ]);
     // Open A then B quickly and A must never land under B's navigation.
     if (!isCurrent()) return;
-    if (theirPosts.status === "fulfilled") identityPosts = theirPosts.value.items.filter((p) => p.id);
+    if (theirPosts.status === "fulfilled") { identityPosts = theirPosts.value.items.filter((p) => p.id); identityCursor = theirPosts.value.nextCursor; }
     else {
       identityPosts = [];
       identityPostsError = appErrorMessage(theirPosts.reason);
@@ -480,7 +544,7 @@
     const isCurrent = searchRequests.begin();
     searchState = "loading";
     try {
-      const results = await api.search(query);
+      const results = await api.search(query, searchScope);
       if (!isCurrent()) return;
       searchResults = results;
       searchState = "ready";
@@ -681,7 +745,7 @@
       settingsTarget = isSettingsSection(section) ? section : null;
       return;
     }
-    if ((["home", "discover", "activity", "identity", "moliboo", "settings"] as string[]).includes(hash)) {
+    if ((["home","discover","activity","identity","moliboo","settings","channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","creator","topics"] as string[]).includes(hash)) {
       view = hash as View;
       ensure(view);
     }
@@ -750,9 +814,16 @@
         void runCommand("post");
       }
     };
+    online = navigator.onLine;
+    const onScroll = () => { const y=window.scrollY; const next=y>170; if(next!==scrolled){scrolled=next; if(!next)pickerOpen=false;} tabsHidden = y>170 && y>lastY+4 ? true : y<lastY-4 ? false : tabsHidden; lastY=y; };
+    const onOnline = () => (online = true); const onOffline = () => (online = false);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("online", onOnline); window.addEventListener("offline", onOffline);
     window.addEventListener("hashchange", onHash);
     window.addEventListener("keydown", onKey);
     return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("online", onOnline); window.removeEventListener("offline", onOffline);
       window.removeEventListener("hashchange", onHash);
       window.removeEventListener("keydown", onKey);
     };
@@ -875,6 +946,16 @@
         <span class="nav-label">Search</span>
         <kbd class="nav-kbd">⌘K</kbd>
       </button>
+      {#if !collapsed}
+      <details class="rail-section" open><summary>Explore</summary>
+        {#each [["channels","Channels"],["communities","Communities"],["reels","Reels"],["topics","Topics"],["stories","Stories"],["rooms","Audio Rooms"],["packs","My Starter Packs"]] as [id,label]}
+          <button type="button" class="rail-link" class:on={view===id} onclick={()=>go(id as View)}>{label}</button>{/each}
+      </details>
+      <details class="rail-section" open><summary>Your things</summary>
+        {#each [["feeds","My Feeds"],["saved","Saved"],["drafts","Drafts"],["creator","Creator Studio"]] as [id,label]}
+          <button type="button" class="rail-link" class:on={view===id} onclick={()=>go(id as View)}>{label}</button>{/each}
+      </details>
+      {/if}
       <button type="button" class="nav-item" aria-label={collapsed ? "Expand the sidebar" : "Collapse the sidebar"} aria-pressed={collapsed} onclick={toggleSidebar}>
         <span class="nav-icon"><Icon name="arrow-right" size={20} /></span>
         <span class="nav-label">{collapsed ? "Expand" : "Collapse"}</span>
@@ -910,11 +991,25 @@
           <Brand flower={30} />
         </span>
         <h1>{view === "moliboo" && companion?.name ? companion.name : titles[view]}</h1>
+        {#if view === "home" && scrolled}
+          <button type="button" class="liquid-feed" aria-expanded={pickerOpen} aria-haspopup="true" onclick={() => (pickerOpen = !pickerOpen)}>
+            {feedLabels[feedMode]} <span aria-hidden="true">{pickerOpen ? "▴" : "▾"}</span>
+          </button>
+        {/if}
         <button type="button" class="icon-button mobile-search" aria-label="Search" onclick={(e) => openPanel("search", e)}>
           <Icon name="search" size={21} />
         </button>
       </div>
-      {#if view === "home"}
+      {#if view === "home" && scrolled && pickerOpen}
+        <nav class="liquid-picker" aria-label="Choose a feed">
+          {#each [["forYou","For You"],["following","Following"],["modules","Modules"]] as [id,label]}
+            <button type="button" class:on={feedMode===id} aria-current={feedMode===id ? "true" : undefined}
+              onclick={() => { pickerOpen=false; setFeedMode(id as FeedMode); }}>{label}</button>
+          {/each}
+          <button type="button" onclick={() => { pickerOpen=false; go("feeds"); }}>My Feeds</button>
+        </nav>
+      {/if}
+      {#if view === "home" && !scrolled}
         <div class="feed-tabs" role="tablist" aria-label="Feed">
           {#each [["forYou", "For You"], ["following", "Following"], ["modules", "Modules"]] as [id, label] (id)}
             <button
@@ -927,10 +1022,11 @@
               {label}
             </button>
           {/each}
-          <details class="feed-filters">
-            <summary>
+          <div class="feed-filters">
+            <button type="button" class="filters-button" aria-expanded={filtersOpen} onclick={() => (filtersOpen = !filtersOpen)}>
               Filters{#if activeFeedFilterCount(feedFilters)} <span class="filter-count">{activeFeedFilterCount(feedFilters)}</span>{/if}
-            </summary>
+            </button>
+            {#if filtersOpen}
             <div class="filter-menu" role="group" aria-label="Feed filters">
               <p>Saved to your modula preferences. They shape the posts loaded here.</p>
               {#if feedPrefsState === "loading"}
@@ -945,11 +1041,14 @@
               <label><input type="checkbox" checked={feedFilters.hideModulePosts} disabled={feedPrefsState === "loading"} onchange={(e) => setFeedFilter("hideModulePosts", e.currentTarget.checked)} /> Hide module posts</label>
               {#if filterError}<p class="inline-error" role="alert">{filterError}</p>{/if}
             </div>
-          </details>
+            {/if}
+          </div>
         </div>
       {/if}
     </header>
 
+    {#if !online}<p class="offline-banner" role="status">You are offline. What is already loaded stays here; nothing will pretend to save until you are back.</p>{/if}
+    {#if session.status !== "signed-in" && session.status !== "restoring"}<p class="offline-banner" role="alert">Your session has ended. Sign in again — web sessions are memory-only for now.</p>{/if}
     {#if meError && view === "home"}
       <p class="inline-error padded" role="alert">Your identity did not load. {meError}</p>
     {/if}
@@ -1048,6 +1147,10 @@
       {:else if discoverState === "error"}
         <SectionState kind="error" title="Discover did not load" message={discoverError} retry={loadDiscover} />
       {:else}
+        <nav class="discover-doors" aria-label="Discover">
+          {#each [["reels","Reels","Video posts"],["channels","Channels","Creators"],["communities","Communities","People together"],["topics","Topics","Curated feeds"],["packs","My Starter Packs","Packs you made"],["stories","Stories","Right now"]] as [id,label,hint]}
+            <button type="button" onclick={() => go(id as View)}><strong>{label}</strong><small>{hint}</small></button>{/each}
+        </nav>
         {#if discoverData.topics.length}
           <section class="discover-section" aria-label="Trending">
             <h2>Trending</h2>
@@ -1192,7 +1295,8 @@
                 <button class="button secondary small" type="button" onclick={() => go("settings")}>
                   <Icon name="settings" size={17} /> Settings
                 </button>
-                <button class="button primary small" type="button" onclick={startEditing}>Edit identity</button>
+                <button class="button secondary small" type="button" aria-pressed={!editing} onclick={() => (editing=false)}>View</button>
+                <button class="button primary small" type="button" aria-pressed={editing} onclick={startEditing}>Edit</button>
               {:else if identity.id}
                 <button
                   class="button small"
@@ -1294,12 +1398,34 @@
           {/if}
         </section>
 
-        <section aria-label="Posts">
-          <h2 class="section-title">Posts</h2>
-          {#if identityPostsError}
+        <section aria-label="Identity content">
+          <div class="text-tabs identity-tabs" role="tablist" aria-label="Identity">
+            {#each [["posts","Posts"],["replies","Replies"],["likes","Likes"],...(ownIdentity?[["saved","Saved"]]:[]),["followers","Followers"],["following","Following"]] as [id,label]}
+              <button type="button" role="tab" aria-selected={identityTab===id} class:on={identityTab===id} onclick={() => loadIdentityTab(id)}>{label}</button>
+            {/each}
+          </div>
+          {#if identityTab==="posts"}
+            <div class="identity-view-row">
+              <label>View <select bind:value={identityView} onchange={() => loadIdentityTab("posts")}>
+                <option value="all">All</option><option value="text">Text</option><option value="media">Media</option><option value="photos">Photos</option><option value="videos">Videos</option>
+              </select></label>
+              <label>Sort <select bind:value={identitySort} onchange={() => loadIdentityTab("posts")}>
+                <option value="recent">Recent</option><option value="most-liked">Most liked</option>
+              </select></label>
+            </div>
+          {/if}
+          {#if identityTabState==="loading"}<SectionState kind="loading" rows={3} />
+          {:else if identityTab==="followers" || identityTab==="following"}
+            {#if identityPeople.length}{#each identityPeople as person}{@render personRow(person)}{/each}
+            {:else if !identityPostsError}<SectionState kind="empty" title="Nobody here yet" message="The server returned nobody for this list." />{/if}
+          {/if}
+          {#if identityTabNotice}
+            <SectionState kind="empty" title="Private likes" message={identityTabNotice} />
+          {:else if identityPostsError && !identityPosts.length && !identityPeople.length}
             <p class="inline-error padded" role="alert">{identityPostsError}</p>
+          {:else if identityTabState==="loading" || identityTab==="followers" || identityTab==="following"}<span></span>
           {:else if identityPosts.length === 0}
-            <SectionState kind="empty" title="No posts yet" message="When there are posts, they will live here." />
+            <SectionState kind="empty" title="Nothing here yet" message="Only real server results live here. Private likes stay private." />
           {:else}
             {#each identityPosts as post (post.id)}
               <PostRow
@@ -1311,9 +1437,26 @@
               />
             {/each}
           {/if}
+          {#if identityPostsError && (identityPosts.length || identityPeople.length)}
+            <p class="inline-error padded" role="alert">{identityPostsError}</p>
+          {/if}
+          {#if identityCursor && identityTabState !== "loading"}
+            <p class="load-more"><button class="button secondary" disabled={identityMoreBusy} onclick={loadMoreIdentityTab}>Load more</button></p>
+          {/if}
         </section>
       {/if}
 
+    {:else if ["channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","creator","topics"].includes(view)}
+      {#key view}
+        {#await import("./Surfaces.svelte")}
+          <SectionState kind="loading" rows={4} />
+        {:then module}
+          {@const Surfaces = module.default}
+          <Surfaces view={view as never} {api} {v3} {myHandle} onIdentity={openIdentity} go={(v) => go(v as View)} />
+        {:catch}
+          <SectionState kind="error" title="This surface did not load" message="Reloading signs you out for now, so try opening it again from navigation." />
+        {/await}
+      {/key}
     {:else if view === "moliboo"}
       <Moliboo
         {api}
@@ -1398,7 +1541,7 @@
     </section>
   </aside>
 
-  <nav class="tab-bar" aria-label="Main">
+  <nav class="tab-bar" class:tabs-hidden={tabsHidden} aria-label="Main">
     {@render navButton("home", "Home", "home")}
     {@render navButton("discover", "Discover", "discover")}
     {@render navButton("modules", "Modules", "modules")}
@@ -1453,6 +1596,7 @@
               bind:this={searchInput}
             />
           </div>
+          <label><span class="visually-hidden">Search scope</span><select bind:value={searchScope}><option value="all">Everything</option><option value="profiles">Identities</option><option value="posts">Posts</option><option value="modules">Modules</option></select></label>
           <button class="button primary" type="submit" disabled={!searchQuery.trim()}>Search modula</button>
         </form>
         <p class="palette-hint">Type to find a command, or press Enter to search identities, posts and modules for real.</p>
@@ -1502,7 +1646,7 @@
       </div>
     {:else}
       <div class="panel-body">
-        <Hub {api} />
+        <Hub {api} {v3} />
       </div>
     {/if}
   </div>
