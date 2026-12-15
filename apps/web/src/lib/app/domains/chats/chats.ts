@@ -332,6 +332,43 @@ export const stillStandardConversation = (
 ): current is Conversation =>
   current !== null && current.id === id && isStandard(current);
 
+/** One open-chat poll, with the current conversation re-checked after
+ *  every await. Re-reading the server row first is not enough on its own:
+ *  that list request may have been processed while the chat was still
+ *  plaintext and only its response delayed, while a send, edit or
+ *  load-older meanwhile answered CONVERSATION_ENCRYPTED and
+ *  becomeEncrypted cleared every plaintext row. Landing the stale
+ *  Standard row then would flip the phone state straight back to the
+ *  Standard UI, preview and composer included, and GET messages does not
+ *  itself refuse a now-encrypted thread — so a poll whose chat is no
+ *  longer the same still-Standard conversation drops its row entirely,
+ *  before assigning anything or fetching messages. A still-Standard
+ *  current chat whose fresh row is non-Standard still goes through
+ *  becomeEncrypted, and the messages page is gated again on the way in. */
+export async function pollStandardConversation(
+  captured: Conversation,
+  io: {
+    current: () => Conversation | null;
+    refreshRow: (c: Conversation) => Promise<Conversation | null>;
+    messages: (row: Conversation) => Promise<Page<ChatMessage>>;
+    becomeEncrypted: (row: Conversation) => void;
+    applyRow: (row: Conversation) => void;
+    applyMessages: (row: Conversation, page: Page<ChatMessage>) => Promise<void>;
+  },
+): Promise<void> {
+  const row = await io.refreshRow(captured);
+  if (!row) return;
+  if (!stillStandardConversation(io.current(), captured.id)) return;
+  if (!isStandard(row)) {
+    io.becomeEncrypted(row);
+    return;
+  }
+  io.applyRow(row);
+  const p = await io.messages(row);
+  if (!stillStandardConversation(io.current(), row.id)) return;
+  await io.applyMessages(row, p);
+}
+
 /** Merge a polled latest page into what is on screen: incoming wins per id
  *  (edits, unsends and reactions land), older loaded pages stay, order is
  *  sentAt then id — the handler's own (created_at, message_id) order. */

@@ -24,6 +24,7 @@
     pendingSendFor,
     orderConversations,
     pollDelayMs,
+    pollStandardConversation,
     stillStandardConversation,
     type ChatCapabilities,
     type ChatMessage,
@@ -237,12 +238,21 @@
         return;
       }
       const p = await api.messages(row);
+      // Same post-await gate as every other plaintext completion: if the
+      // chat stopped being this still-Standard conversation while the
+      // page was in flight, its messages are never assigned.
+      if (!stillStandardConversation(conversation, row.id)) {
+        convState = "ready";
+        return;
+      }
       messages = p.items;
       olderCursor = p.nextCursor;
       convState = "ready";
       if (row.unreadCount > 0 || row.markedUnread) {
         api.markRead(row).then(() => {
-          if (conversation?.id === row.id) conversation = { ...conversation, unreadCount: 0, markedUnread: false };
+          if (stillStandardConversation(conversation, row.id)) {
+            conversation = { ...conversation, unreadCount: 0, markedUnread: false };
+          }
         }).catch(() => { /* unread stays honest; the chat itself loaded */ });
       }
     } catch (e) {
@@ -354,20 +364,28 @@
     if (openId) {
       const c = conversation;
       if (!c || !isStandard(c) || convState !== "ready") return;
-      const row = await api.refreshRow(c);
-      if (!row) return;
-      if (!isStandard(row)) {
-        becomeEncrypted(row);
-        return;
-      }
-      conversation = row;
-      const p = await api.messages(row);
-      if (conversation?.id !== row.id || !isStandard(conversation)) return;
-      messages = mergeMessages(messages, p.items);
-      if (row.unreadCount > 0) {
-        await api.markRead(row).catch(() => {});
-        if (conversation?.id === row.id) conversation = { ...conversation, unreadCount: 0 };
-      }
+      // pollStandardConversation re-checks the current conversation
+      // after the row refresh and again after the messages page, so a
+      // stale Standard row processed before the chat was encrypted can
+      // never flip the phone state back or fetch its messages.
+      await pollStandardConversation(c, {
+        current: () => conversation,
+        refreshRow: (x) => api.refreshRow(x),
+        messages: (row) => api.messages(row),
+        becomeEncrypted,
+        applyRow: (row) => { conversation = row; },
+        applyMessages: async (row, p) => {
+          messages = mergeMessages(messages, p.items);
+          if (row.unreadCount > 0) {
+            await api.markRead(row).catch(() => {});
+            // A late mark-read must not clear the unread state of a chat
+            // that became encrypted while it was in flight.
+            if (stillStandardConversation(conversation, row.id)) {
+              conversation = { ...conversation, unreadCount: 0 };
+            }
+          }
+        },
+      });
     } else if (tab !== "requests" && listPages === 1 && listState === "ready") {
       await loadList(true);
     }

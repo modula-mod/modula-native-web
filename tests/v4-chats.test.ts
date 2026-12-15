@@ -13,6 +13,7 @@ import {
   pendingSendFor,
   orderConversations,
   pollDelayMs,
+  pollStandardConversation,
   stillStandardConversation,
   type Conversation,
 } from "../apps/web/src/lib/app/domains/chats/chats";
@@ -341,4 +342,112 @@ test("review 6361198850: a late message action merges no plaintext back after be
   const gate = src.indexOf("if (!stillStandardConversation(conversation, c.id)) return;");
   assert.ok(gate > -1 && src.indexOf("apply();", gate) > gate);
   assert.ok(src.includes("Promise<() => void>"), "actions return an apply step, they do not mutate first");
+});
+
+test("review 6361515616: becomeEncrypted during a pending poll refresh drops the stale Standard row", async () => {
+  const secret = "see you there";
+  const standard = normalizeConversation(convDto());
+  assert.equal(standard.lastMessage?.body, secret);
+  let open: Conversation | null = standard;
+  let messages = [normalizeMessage(msgDto())];
+  let messageFetches = 0;
+  // The list request was processed while the chat was still plaintext;
+  // only its response is delayed.
+  let resolveRefresh!: (row: Conversation | null) => void;
+  const pending = new Promise<Conversation | null>((r) => { resolveRefresh = r; });
+  const poll = pollStandardConversation(standard, {
+    current: () => open,
+    refreshRow: () => pending,
+    messages: async () => {
+      messageFetches += 1;
+      return { items: [normalizeMessage(msgDto({ body: secret }))], nextCursor: null, hasMore: false };
+    },
+    becomeEncrypted: (row) => { open = { ...row, lastMessage: null }; messages = []; },
+    applyRow: (row) => { open = row; },
+    applyMessages: async (_row, p) => { messages = mergeMessages(messages, p.items); },
+  });
+  // Meanwhile a send answers CONVERSATION_ENCRYPTED: becomeEncrypted
+  // clears every plaintext row and shows the phone state.
+  open = { ...normalizeConversation(convDto({ encryption: "e2ee" })), lastMessage: null };
+  messages = [];
+  // Then the stale Standard row lands, preview and all.
+  resolveRefresh(normalizeConversation(convDto({ unreadCount: 7 })));
+  await poll;
+  assert.equal(open?.encryption, "e2ee", "the stale row must not flip the phone state back to Standard");
+  assert.equal(open?.lastMessage, null, "no plaintext preview is restored");
+  assert.ok(!JSON.stringify(open).includes(secret));
+  assert.deepEqual(messages, [], "no plaintext messages merge back into memory");
+  assert.equal(messageFetches, 0, "messages are not even fetched for the dropped row");
+});
+
+test("review 6361515616: a still-Standard chat with a non-Standard fresh row becomes encrypted", async () => {
+  for (const encryption of ["e2ee", undefined, "something-new"]) {
+    const standard = normalizeConversation(convDto());
+    let open: Conversation | null = standard;
+    let messages = [normalizeMessage(msgDto())];
+    let messageFetches = 0;
+    let encryptedRows = 0;
+    await pollStandardConversation(standard, {
+      current: () => open,
+      refreshRow: async () => normalizeConversation(convDto({ encryption })),
+      messages: async () => {
+        messageFetches += 1;
+        return { items: [], nextCursor: null, hasMore: false };
+      },
+      becomeEncrypted: (row) => { encryptedRows += 1; open = { ...row, lastMessage: null }; messages = []; },
+      applyRow: (row) => { open = row; },
+      applyMessages: async (_row, p) => { messages = mergeMessages(messages, p.items); },
+    });
+    assert.equal(encryptedRows, 1, "the fresh non-Standard row goes through becomeEncrypted");
+    assert.notEqual(open?.encryption, "plaintext");
+    assert.equal(open?.lastMessage, null);
+    assert.deepEqual(messages, []);
+    assert.equal(messageFetches, 0);
+  }
+  // The ordinary poll still works: fresh Standard row applied, page merged.
+  // And becomeEncrypted landing during the messages fetch merges nothing.
+  for (const encryptDuringMessages of [false, true]) {
+    const standard = normalizeConversation(convDto());
+    let open: Conversation | null = standard;
+    let messages: ReturnType<typeof normalizeMessage>[] = [];
+    let resolveMessages!: (p: { items: ReturnType<typeof normalizeMessage>[]; nextCursor: null; hasMore: boolean }) => void;
+    const pending = new Promise<{ items: ReturnType<typeof normalizeMessage>[]; nextCursor: null; hasMore: boolean }>(
+      (r) => { resolveMessages = r; },
+    );
+    let messagesStarted = false;
+    const poll = pollStandardConversation(standard, {
+      current: () => open,
+      refreshRow: async () => normalizeConversation(convDto({ unreadCount: 1 })),
+      messages: () => { messagesStarted = true; return pending; },
+      becomeEncrypted: (row) => { open = { ...row, lastMessage: null }; messages = []; },
+      applyRow: (row) => { open = row; },
+      applyMessages: async (_row, p) => { messages = mergeMessages(messages, p.items); },
+    });
+    while (!messagesStarted) await Promise.resolve();
+    if (encryptDuringMessages) {
+      open = { ...normalizeConversation(convDto({ encryption: "e2ee" })), lastMessage: null };
+      messages = [];
+    }
+    resolveMessages({ items: [normalizeMessage(msgDto())], nextCursor: null, hasMore: false });
+    await poll;
+    if (encryptDuringMessages) {
+      assert.equal(open?.encryption, "e2ee");
+      assert.deepEqual(messages, [], "a page landing after becomeEncrypted merges nothing");
+    } else {
+      assert.equal(open?.encryption, "plaintext");
+      assert.equal(open?.unreadCount, 1);
+      assert.equal(messages.length, 1);
+    }
+  }
+  // Wiring: the surface polls through the gated step, and the remaining
+  // plaintext completions carry the same post-await gate (initial load
+  // page, both mark-read completions).
+  const src = readFileSync("apps/web/src/lib/app/domains/chats/Chats.svelte", "utf8");
+  assert.ok(src.includes("await pollStandardConversation(c, {"));
+  assert.ok(!src.includes("const row = await api.refreshRow(c);"),
+    "no ungated refreshRow completion is left in the surface");
+  assert.ok(src.includes("if (!stillStandardConversation(conversation, row.id)) {"),
+    "the initial messages page is gated before assignment");
+  assert.equal(src.split("if (stillStandardConversation(conversation, row.id)) {").length - 1, 2,
+    "both mark-read completions are gated on still-Standard");
 });
