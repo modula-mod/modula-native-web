@@ -473,8 +473,10 @@ for (const [name, refresh] of [
     await manager.restore();
     saved.accessExpiresAt = new Date(Date.now() - 1000).toISOString();
     await assert.rejects(manager.authedFetch("/v1/accounts/me"));
-    // Exactly one refresh attempt: the same single-use token is never
-    // retried blindly after an ambiguous response.
+    // Exactly one refresh attempt inside this call. A later call may
+    // present the same single-use token again — safe, because either it
+    // never rotated (the session is rescued) or nothing usable remains
+    // (the reuse becomes a clean definitive 401). See refreshTokens.
     assert.equal(refreshCalls, 1);
     assert.equal(manager.snapshot.status, "signed-in");
     assert.deepEqual(storage.load(), saved);

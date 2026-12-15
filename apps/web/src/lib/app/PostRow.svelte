@@ -2,8 +2,10 @@
   // One post, frameless: directly on the canvas, hairline separation, no card,
   // no drop blur, no shadow. Text is always rendered as text — there is no
   // {@html} anywhere in the web shell. Media goes through the authed blob
-  // loader; engagement and comments are the deployed routes, with the
-  // server's own counts coming back.
+  // loader, by kind: image stills and video posters load with the post,
+  // but original bytes (video up to 100 MiB) are fetched only when the
+  // person taps play, load or download. Engagement and comments are the
+  // deployed routes, with the server's own counts coming back.
   import { onMount, untrack } from "svelte";
   import { session } from "../session.svelte";
   import Avatar from "./Avatar.svelte";
@@ -11,12 +13,14 @@
   import SectionState from "./SectionState.svelte";
   import {
     appErrorMessage,
+    byteSizeLabel,
     countLabel,
     relativeTime,
     safeWebUrl,
     type AppApi,
     type Post,
     type PostComment,
+    type PostMedia,
   } from "./api";
   import { resolveMedia } from "./media";
 
@@ -37,8 +41,14 @@
   let current = $state<Post>(untrack(() => post));
   let actionError = $state("");
   let busy = $state("");
-  let mediaSrc = $state<Record<string, string>>({});
-  let mediaFailed = $state<Record<string, boolean>>({});
+  // Stills that loaded with the post, and originals the person asked for.
+  let displaySrc = $state<Record<string, string>>({});
+  let displayFailed = $state<Record<string, boolean>>({});
+  let originalSrc = $state<Record<string, string>>({});
+  let originalBusy = $state<Record<string, boolean>>({});
+  let originalError = $state<Record<string, string>>({});
+  const revokes: Array<() => void> = [];
+  let alive = true;
 
   let threadOpen = $state(false);
   let threadState = $state<"idle" | "loading" | "ready" | "error">("idle");
@@ -51,13 +61,14 @@
   const link = $derived(safeWebUrl(current.linkUrl));
 
   onMount(() => {
-    const revokes: Array<() => void> = [];
-    let alive = true;
+    // Only stills load with the post: an image preview or a video poster.
+    // Audio, files and video originals wait for an explicit tap.
     for (const item of current.media) {
-      resolveMedia(item.url, (url) => session.authedBlob(url))
+      if (!item.displayUrl) continue;
+      resolveMedia(item.displayUrl, (url) => session.authedBlob(url))
         .then((media) => {
           if (!media) {
-            if (alive) mediaFailed = { ...mediaFailed, [item.id]: true };
+            if (alive) displayFailed = { ...displayFailed, [item.id]: true };
             return;
           }
           if (!alive) {
@@ -65,10 +76,10 @@
             return;
           }
           revokes.push(media.revoke);
-          mediaSrc = { ...mediaSrc, [item.id]: media.src };
+          displaySrc = { ...displaySrc, [item.id]: media.src };
         })
         .catch(() => {
-          if (alive) mediaFailed = { ...mediaFailed, [item.id]: true };
+          if (alive) displayFailed = { ...displayFailed, [item.id]: true };
         });
     }
     return () => {
@@ -76,6 +87,59 @@
       for (const revoke of revokes) revoke();
     };
   });
+
+  /** Fetch the original bytes, once, because the person asked. Returns the
+   *  object URL (or external URL), or null with an honest error shown. */
+  async function loadOriginal(item: PostMedia): Promise<string | null> {
+    if (originalSrc[item.id]) return originalSrc[item.id];
+    if (!item.originalUrl || originalBusy[item.id]) return null;
+    originalBusy = { ...originalBusy, [item.id]: true };
+    originalError = { ...originalError, [item.id]: "" };
+    try {
+      const media = await resolveMedia(item.originalUrl, (url) => session.authedBlob(url));
+      if (!media) throw new Error("This file could not be loaded.");
+      if (!alive) {
+        media.revoke();
+        return null;
+      }
+      revokes.push(media.revoke);
+      originalSrc = { ...originalSrc, [item.id]: media.src };
+      return media.src;
+    } catch (error) {
+      if (alive) originalError = { ...originalError, [item.id]: appErrorMessage(error) };
+      return null;
+    } finally {
+      if (alive) originalBusy = { ...originalBusy, [item.id]: false };
+    }
+  }
+
+  async function download(item: PostMedia) {
+    const src = await loadOriginal(item);
+    if (!src) return;
+    const anchor = document.createElement("a");
+    anchor.href = src;
+    anchor.download = item.filename ?? `modula-${item.kind}`;
+    // A blob downloads in place; a genuinely external file opens in a new
+    // tab instead of navigating the memory-only session away.
+    anchor.target = "_blank";
+    anchor.rel = "noopener noreferrer";
+    anchor.click();
+  }
+
+  function kindLabel(item: PostMedia): string {
+    return item.kind === "pdf"
+      ? "PDF"
+      : item.kind === "audio"
+        ? "Audio"
+        : item.kind === "document"
+          ? "Document"
+          : "File";
+  }
+
+  function sizeNote(item: PostMedia): string {
+    const size = byteSizeLabel(item.byteSize);
+    return size ? ` · ${size}` : "";
+  }
 
   async function engage(action: "like" | "save" | "repost") {
     if (busy) return;
@@ -196,18 +260,94 @@
     {#if current.media.length}
       <div class="post-media count-{Math.min(4, current.media.length)}">
         {#each current.media as item (item.id)}
-          <figure>
-            {#if mediaSrc[item.id]}
-              {#if item.kind.toLowerCase().includes("video")}
-                <!-- svelte-ignore a11y_media_has_caption -->
-                <video src={mediaSrc[item.id]} controls preload="metadata"></video>
+          <figure class:media-wide={item.kind !== "image" && item.kind !== "video"}>
+            {#if item.kind === "image"}
+              {#if displaySrc[item.id] && !displayFailed[item.id]}
+                <img
+                  src={displaySrc[item.id]}
+                  alt={item.altText}
+                  loading="lazy"
+                  onerror={() => (displayFailed = { ...displayFailed, [item.id]: true })}
+                />
+              {:else if displayFailed[item.id] || !item.displayUrl}
+                <span class="media-unavailable">This image could not be loaded.</span>
               {:else}
-                <img src={mediaSrc[item.id]} alt={item.altText} loading="lazy" />
+                <span class="media-unavailable" role="status" aria-label="Loading image"></span>
               {/if}
-            {:else if mediaFailed[item.id]}
-              <span class="media-unavailable">This media could not be loaded.</span>
+            {:else if item.kind === "video"}
+              {#if originalSrc[item.id]}
+                <!-- svelte-ignore a11y_media_has_caption -->
+                <video
+                  src={originalSrc[item.id]}
+                  poster={displaySrc[item.id]}
+                  controls
+                  autoplay
+                  playsinline
+                ></video>
+              {:else}
+                <button
+                  type="button"
+                  class="video-poster"
+                  disabled={!item.originalUrl || originalBusy[item.id]}
+                  aria-label="Play video{sizeNote(item)}"
+                  onclick={() => loadOriginal(item)}
+                >
+                  {#if displaySrc[item.id] && !displayFailed[item.id]}
+                    <img
+                      src={displaySrc[item.id]}
+                      alt=""
+                      loading="lazy"
+                      onerror={() => (displayFailed = { ...displayFailed, [item.id]: true })}
+                    />
+                  {:else}
+                    <span class="media-unavailable" aria-hidden="true"></span>
+                  {/if}
+                  <span class="media-play">
+                    {originalBusy[item.id]
+                      ? "Loading video…"
+                      : item.originalUrl
+                        ? `Play video${sizeNote(item)}`
+                        : "This video is not available"}
+                  </span>
+                </button>
+              {/if}
+            {:else if item.kind === "audio"}
+              <div class="attachment-row">
+                <span class="attachment-copy">
+                  <strong>{item.filename ?? "Audio"}</strong>
+                  <small>Audio{sizeNote(item)}</small>
+                </span>
+                {#if originalSrc[item.id]}
+                  <audio src={originalSrc[item.id]} controls autoplay></audio>
+                {:else}
+                  <button
+                    type="button"
+                    class="button secondary small"
+                    disabled={!item.originalUrl || originalBusy[item.id]}
+                    onclick={() => loadOriginal(item)}
+                  >
+                    {originalBusy[item.id] ? "Loading…" : item.originalUrl ? "Load audio" : "Not available"}
+                  </button>
+                {/if}
+              </div>
             {:else}
-              <span class="media-unavailable" role="status" aria-label="Loading media"></span>
+              <div class="attachment-row">
+                <span class="attachment-copy">
+                  <strong>{item.filename ?? kindLabel(item)}</strong>
+                  <small>{kindLabel(item)}{sizeNote(item)}</small>
+                </span>
+                <button
+                  type="button"
+                  class="button secondary small"
+                  disabled={!item.originalUrl || originalBusy[item.id]}
+                  onclick={() => download(item)}
+                >
+                  {originalBusy[item.id] ? "Loading…" : item.originalUrl ? "Download" : "Not available"}
+                </button>
+              </div>
+            {/if}
+            {#if originalError[item.id]}
+              <p class="inline-error" role="alert">{originalError[item.id]}</p>
             {/if}
             {#if item.caption}<figcaption>{item.caption}</figcaption>{/if}
           </figure>

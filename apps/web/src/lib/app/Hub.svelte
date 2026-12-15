@@ -16,6 +16,7 @@
     type Installed,
     type Product,
   } from "./api";
+  import { createRequestSequencer } from "./requests";
 
   let { api }: { api: AppApi } = $props();
 
@@ -23,6 +24,8 @@
   let error = $state("");
   let installedError = $state("");
   let products = $state<Product[]>([]);
+  let catalogueTruncated = $state(false);
+  const hubRequests = createRequestSequencer();
   let installed = $state<Installed[]>([]);
   let selected = $state("all");
   let query = $state("");
@@ -44,13 +47,16 @@
   });
 
   async function load() {
+    const isCurrent = hubRequests.begin();
     loadState = "loading";
     installedError = "";
     const [catalogue, mine] = await Promise.allSettled([api.products(), api.installed()]);
+    if (!isCurrent()) return;
     if (mine.status === "fulfilled") installed = mine.value;
     else installedError = appErrorMessage(mine.reason);
     if (catalogue.status === "fulfilled") {
-      products = catalogue.value;
+      products = catalogue.value.items;
+      catalogueTruncated = catalogue.value.nextCursor !== null;
       loadState = "ready";
     } else {
       error = appErrorMessage(catalogue.reason);
@@ -71,7 +77,7 @@
       <p class="hub-honest">
         <Icon name="shield" size={16} />
         Installing and running modules is not on the web yet. You can browse the Hub here and
-        see what is already yours; installing happens in the app.
+        see what is already yours.
       </p>
     </div>
     <div class="search-field hub-search">
@@ -155,11 +161,20 @@
           </div>
         {/if}
 
+        {#if catalogueTruncated}
+          <p class="hub-note">
+            This is the first {products.length} in the catalogue, not all of it — the web does
+            not page through the rest yet.
+          </p>
+        {/if}
         {#if selected === "yours" && installed.length > yours.length}
           <p class="hub-note">
             {installed.length - yours.length} of yours
-            {installed.length - yours.length === 1 ? "is" : "are"} no longer listed in the public
-            catalogue. They stay yours — Modula never takes away what you already have.
+            {installed.length - yours.length === 1 ? "is" : "are"}
+            {catalogueTruncated
+              ? "not in this first page of the catalogue, so they may still be listed further on"
+              : "no longer listed in the public catalogue"}.
+            They stay yours — Modula never takes away what you already have.
           </p>
         {/if}
       </div>

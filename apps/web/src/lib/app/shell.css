@@ -570,6 +570,28 @@ img { display: block; }
   display: grid; place-items: center; min-height: 180px; padding: 20px;
   background: var(--elevated); color: var(--text-3); font-size: 0.92rem; text-align: center;
 }
+.post-media figure.media-wide { grid-column: 1 / -1; }
+.video-poster {
+  position: relative; display: block; width: 100%; padding: 0;
+  border: 0; background: none; cursor: pointer; text-align: center;
+}
+.video-poster:disabled { cursor: default; }
+.media-play {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  padding: 10px 18px; border-radius: 999px;
+  background: rgb(0 0 0 / 0.72); color: #ffffff;
+  font-size: 0.95rem; font-weight: 650; white-space: nowrap;
+}
+.attachment-row {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 14px 16px;
+  border: 1px solid var(--separator); border-radius: var(--radius-m);
+  background: var(--elevated);
+}
+.attachment-copy { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.attachment-copy strong { overflow-wrap: anywhere; }
+.attachment-copy small { color: var(--text-3); }
+.attachment-row audio { flex: 1; min-width: 200px; }
 .quoted {
   margin: 13px 0 0; padding: 3px 0 3px 16px;
   border-left: 3px solid var(--accent); color: var(--text-2);

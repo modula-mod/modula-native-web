@@ -114,6 +114,10 @@ export function appErrorMessage(error: unknown): string {
 // The API calls this a profile; the product calls it an identity, and so does
 // every type the UI touches. Presence is Focus.
 
+/** The deployed follow relationship (domains/profiles/writes.ts): a
+ *  non-public identity answers "pending", not "following". */
+export type FollowState = "none" | "pending" | "following";
+
 export interface Identity {
   id: string;
   actorId: string;
@@ -137,7 +141,11 @@ export interface Identity {
   focusLabel?: string;
   focusMessage?: string;
   visibility?: string;
+  /** Server-confirmed only: true exactly when followState is "following".
+   *  A pending request must never read as following — followers-only
+   *  fields are gated on this. */
   isFollowing: boolean;
+  followState: FollowState;
   followsViewer: boolean;
   isVerified: boolean;
   version?: number;
@@ -192,6 +200,56 @@ export function identityFieldVisible(
   return false; // teams / private / anything unrecognised
 }
 
+export interface FollowResult {
+  state: FollowState;
+  requestId?: string;
+  followerCount?: number;
+}
+
+/** The deployed follow/unfollow answer: `{relationship:
+ *  "none"|"pending"|"following", following, pending, requestId?,
+ *  isFollowing, profile?, followerCount?}`. The profile and count are
+ *  sent only for a confirmed follow (and on unfollow), never for a
+ *  pending request. An answer with no recognisable relationship throws
+ *  rather than letting the UI flip locally and claim a follow the server
+ *  did not confirm. */
+export function normalizeFollowResult(value: unknown): FollowResult {
+  const r = row(value);
+  const relationship = str(r.relationship);
+  let state: FollowState | null =
+    relationship === "none" || relationship === "pending" || relationship === "following"
+      ? relationship
+      : null;
+  if (!state) {
+    // Defensive only: the booleans the same answer carries.
+    if (r.pending === true) state = "pending";
+    else if (r.following === true) state = "following";
+    else if (r.following === false && r.pending === false) state = "none";
+  }
+  if (!state) throw new Error("Modula did not confirm that follow. Try again.");
+  return {
+    state,
+    requestId: str(r.requestId),
+    followerCount: optNum(r.followerCount) ?? optNum(row(r.profile).followerCount),
+  };
+}
+
+/** An identity with the server's follow answer applied. Pending keeps
+ *  isFollowing false, so followers-only location/website stay withheld,
+ *  and the follower count only moves when the server sent one. */
+export function withFollowResult(identity: Identity, result: FollowResult): Identity {
+  return {
+    ...identity,
+    followState: result.state,
+    isFollowing: result.state === "following",
+    ...(result.followerCount === undefined ? {} : { followerCount: result.followerCount }),
+  };
+}
+
+export function followButtonLabel(state: FollowState): string {
+  return state === "following" ? "Following" : state === "pending" ? "Requested" : "Follow";
+}
+
 export function normalizeIdentity(value: unknown): Identity {
   const r = row(value);
   const focus = row(r.focusStatus);
@@ -224,7 +282,12 @@ export function normalizeIdentity(value: unknown): Identity {
     focusLabel: str(focus.label),
     focusMessage: str(focus.message),
     visibility: str(r.visibility),
+    // The deployed identity DTO carries only isFollowing, never a pending
+    // flag, so a request sent in an earlier visit reads as "none" here.
+    // Following again is idempotent server-side and answers "pending",
+    // which is where the truth comes from — never a local guess.
     isFollowing: bool(r.isFollowing),
+    followState: bool(r.isFollowing) ? "following" : "none",
     followsViewer: bool(r.followsViewer),
     isVerified: bool(r.isVerified),
     version: optNum(r.version),
@@ -255,12 +318,55 @@ export interface IdentityEdit {
 export type FeedMode = "following" | "forYou" | "modules";
 export type PostAudience = "public" | "followers" | "private";
 
+/** Deployed attachment kinds are image/video/audio/pdf/document/unknown
+ *  (domains/attachments/policy.ts); unknown and anything unrecognised is
+ *  an opaque file, never an image guess. */
+export type PostMediaKind = "image" | "video" | "audio" | "pdf" | "document" | "other";
+
 export interface PostMedia {
   id: string;
-  kind: string;
-  url: string;
+  kind: PostMediaKind;
+  /** The still that may load with the post: an image's preview, or a
+   *  video's JPEG poster. Absent for audio and files, and for a video
+   *  whose poster was never made. A video preview is a JPEG frame, not
+   *  video (domains/attachments/derivatives.ts), so it must never be
+   *  handed to a video element. */
+  displayUrl?: string;
+  /** The original bytes — up to 100 MiB for video. Fetched only when the
+   *  person asks for them (play, load, download), never on mount. */
+  originalUrl?: string;
+  filename?: string;
+  byteSize?: number;
   altText: string;
   caption?: string;
+}
+
+export function postMediaKind(value: string | undefined): PostMediaKind {
+  switch (value?.toLowerCase()) {
+    case "image":
+    case "video":
+    case "audio":
+    case "pdf":
+    case "document":
+      return value.toLowerCase() as PostMediaKind;
+    default:
+      return "other";
+  }
+}
+
+/** "42 MB" for the honest size note before a large download, or "". */
+export function byteSizeLabel(byteSize: number | undefined): string {
+  if (byteSize === undefined || byteSize <= 0) return "";
+  if (byteSize < 1024) return `${byteSize} B`;
+  const units = ["KB", "MB", "GB"];
+  let size = byteSize;
+  let unit = "B";
+  for (const next of units) {
+    if (size < 1024) break;
+    size /= 1024;
+    unit = next;
+  }
+  return `${size >= 10 ? Math.round(size) : size.toFixed(1).replace(/\.0$/, "")} ${unit}`;
 }
 
 export interface Post {
@@ -305,26 +411,46 @@ export interface Page<T> {
 function normalizeMedia(r: Row): PostMedia[] {
   const out: PostMedia[] = [];
   // Attachment-pipeline content first, then legacy inline media: the deployed
-  // DTO can carry either, and both must render.
+  // DTO can carry either, and both must render. Poster/preview and original
+  // stay separate for every kind: a video preview is a JPEG still, so
+  // collapsing them into one URL put a JPEG in a video element (unplayable)
+  // and audio/PDF/document bytes in an img.
   for (const entry of rows(r.content)) {
     const a = row(entry.attachment);
-    const url = str(a.previewURL) ?? str(a.originalURL) ?? str(a.thumbnailURL);
-    if (!url) continue;
+    const kind = postMediaKind(str(a.kind) ?? str(entry.type));
+    const originalUrl = str(a.originalURL);
+    const still = str(a.previewURL) ?? str(a.thumbnailURL);
+    // An image may show its original when no preview was made; a video
+    // still is only ever the poster, and audio/files have no still here.
+    const displayUrl =
+      kind === "image" ? (still ?? originalUrl) : kind === "video" ? still : undefined;
+    if (!displayUrl && !originalUrl) continue;
     out.push({
-      id: str(entry.id) ?? str(a.id) ?? url,
-      kind: str(a.kind) ?? str(entry.type) ?? "image",
-      url,
+      id: str(entry.id) ?? str(a.id) ?? originalUrl ?? displayUrl ?? "",
+      kind,
+      displayUrl,
+      originalUrl,
+      filename: str(a.filename),
+      byteSize: optNum(a.byteSize),
       altText: str(entry.caption) ?? str(a.filename) ?? "Post media",
       caption: str(entry.caption),
     });
   }
   for (const entry of rows(r.media)) {
     const url = str(entry.url);
-    if (!url || out.some((m) => m.url === url)) continue;
+    if (!url || out.some((m) => m.displayUrl === url || m.originalUrl === url)) continue;
+    // Legacy inline media carries one URL and usually no kind; only a
+    // stated kind is trusted, and a non-image URL is the original, to be
+    // fetched on request rather than on mount.
+    const stated = str(entry.kind);
+    const kind = stated ? postMediaKind(stated) : "image";
     out.push({
       id: str(entry.id) ?? url,
-      kind: str(entry.kind) ?? "image",
-      url,
+      kind,
+      displayUrl: kind === "image" ? url : undefined,
+      originalUrl: url,
+      filename: str(entry.filename),
+      byteSize: optNum(entry.byteSize),
       altText: str(entry.altText) ?? "Post image",
     });
   }
@@ -796,8 +922,13 @@ export function createAppApi(session: SessionLike, fetchFn: FetchFn = defaultFet
         isPrimary: bool(r.isPrimary),
       }));
     },
-    follow(profileId: string, on: boolean): Promise<unknown> {
-      return send(`/v1/profiles/${encodeURIComponent(profileId)}/follow`, on ? "POST" : "DELETE");
+    // The server's relationship, never an assumption: following a
+    // non-public identity answers "pending". DELETE also cancels a
+    // pending request server-side, so one route covers both off states.
+    async follow(profileId: string, on: boolean): Promise<FollowResult> {
+      return normalizeFollowResult(
+        await send(`/v1/profiles/${encodeURIComponent(profileId)}/follow`, on ? "POST" : "DELETE"),
+      );
     },
 
     // Feed and posts
@@ -914,18 +1045,19 @@ export function createAppApi(session: SessionLike, fetchFn: FetchFn = defaultFet
     // Product Hub. Browsing and installed state only: no web host has proved
     // load-use-persist-uninstall, so this API deliberately has no install,
     // open or run call.
-    async products(): Promise<Product[]> {
-      const r = row(await get("/v1/registry/products?productKind=all&limit=50"));
-      return (Array.isArray(r.items) ? r.items : []).map(normalizeProduct);
+    // One page of 50, with the deployed nextCursor kept: callers must be
+    // able to say "the first 50" instead of pretending the page is the
+    // whole catalogue.
+    async products(): Promise<Page<Product>> {
+      return pageOf(await get("/v1/registry/products?productKind=all&limit=50"), normalizeProduct);
     },
-    async publicProducts(): Promise<Product[]> {
+    async publicProducts(): Promise<Page<Product>> {
       const value = await requestJson<unknown>(
         fetchFn,
         `${GREENFIELD_API_ORIGIN}/v1/registry/products?productKind=all&limit=50`,
         { method: "GET", headers: { Accept: "application/json" } },
       );
-      const r = row(value);
-      return (Array.isArray(r.items) ? r.items : []).map(normalizeProduct);
+      return pageOf(value, normalizeProduct);
     },
     async installed(): Promise<Installed[]> {
       const value = await get<unknown>("/v1/modules/installed");

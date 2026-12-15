@@ -1,16 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  byteSizeLabel,
   createAppApi,
   createPostBody,
   deriveDistricts,
   feedModeFromPreference,
   feedModePreference,
   feedPath,
+  followButtonLabel,
   identityFieldVisible,
   normalizeIdentity,
   notificationSwitches,
   normalizeComment,
+  normalizeFollowResult,
   normalizePost,
   normalizeProduct,
   productStateLabel,
@@ -21,9 +24,11 @@ import {
   themeFromAppearance,
   trustLabel,
   unreadCount,
+  withFollowResult,
   type SessionLike,
 } from "../apps/web/src/lib/app/api";
 import { isApiMedia } from "../apps/web/src/lib/app/media";
+import { createRequestSequencer } from "../apps/web/src/lib/app/requests";
 
 // The web shell's API against an injected fake session: no network, and the
 // shapes are the deployed ones (snake_case comments, index search, bare
@@ -141,7 +146,7 @@ test("posts normalise byline affiliations and both media pipelines", () => {
   assert.equal(post.media.length, 2);
   assert.equal(post.media[0].caption, "The workshop");
   assert.equal(post.media[1].altText, "Old photo");
-  assert.equal(isApiMedia(post.media[0].url), true);
+  assert.equal(isApiMedia(post.media[0].displayUrl ?? ""), true);
   assert.equal(isApiMedia("https://example.com/x.jpg"), false);
 });
 
@@ -505,4 +510,193 @@ test("discover topics and explore cells use the deployed fields", async () => {
   assert.equal(explore.items[0].media.length, 1);
   assert.equal(explore.nextCursor, "cursor-2");
   assert.equal(explore.hasMore, true);
+});
+
+test("media keeps poster and original separate for every deployed kind", () => {
+  const api = "https://api.modula.digital/v1/attachments";
+  const post = normalizePost({
+    id: "p1",
+    author: { id: "a1", handle: "andrei", displayName: "Andrei" },
+    createdAt: "2026-12-15T12:00:00.000Z",
+    text: "",
+    kind: "media",
+    content: [
+      // The normal video: a JPEG poster preview and the real original.
+      // Collapsing these put the JPEG in a video element — unplayable.
+      { id: "c1", type: "video", attachment: { id: "v1", kind: "video", status: "ready", filename: "clip.mp4", byteSize: 100 * 1024 * 1024, previewURL: `${api}/v1/preview`, thumbnailURL: `${api}/v1/thumbnail`, originalURL: `${api}/v1/content` } },
+      // No poster was ever made: nothing may load with the post, least of
+      // all the whole file as a blob on mount.
+      { id: "c2", type: "video", attachment: { id: "v2", kind: "video", status: "ready", filename: "raw.mov", byteSize: 5 * 1024 * 1024, originalURL: `${api}/v2/content` } },
+      { id: "c3", type: "audio", attachment: { id: "a1", kind: "audio", status: "ready", filename: "note.m4a", byteSize: 1536 * 1024, originalURL: `${api}/a1/content` } },
+      { id: "c4", type: "pdf", attachment: { id: "d1", kind: "pdf", status: "ready", filename: "plan.pdf", byteSize: 2048, previewURL: `${api}/d1/preview`, originalURL: `${api}/d1/content` } },
+      { id: "c5", type: "document", attachment: { id: "d2", kind: "document", status: "ready", filename: "notes.docx", byteSize: 512, originalURL: `${api}/d2/content` } },
+      { id: "c6", type: "unknown", attachment: { id: "u1", kind: "unknown", status: "ready", filename: "blob.bin", originalURL: `${api}/u1/content` } },
+      { id: "c7", type: "image", attachment: { id: "i1", kind: "image", status: "ready", previewURL: `${api}/i1/preview`, originalURL: `${api}/i1/content` } },
+      { id: "c8", type: "image", attachment: { id: "i2", kind: "image", status: "ready", originalURL: `${api}/i2/content` } },
+    ],
+    media: [{ id: "m1", kind: "video", url: "https://api.modula.digital/v1/media/old.mp4" }],
+  });
+  const byId = new Map(post.media.map((m) => [m.id, m]));
+
+  assert.equal(byId.get("c1")?.kind, "video");
+  assert.equal(byId.get("c1")?.displayUrl, `${api}/v1/preview`); // the JPEG poster, for an img
+  assert.equal(byId.get("c1")?.originalUrl, `${api}/v1/content`); // the video, on tap only
+  assert.equal(byId.get("c2")?.displayUrl, undefined);
+  assert.equal(byId.get("c2")?.originalUrl, `${api}/v2/content`);
+  // Audio and files have no still here, even when a preview exists: they
+  // are honest rows, never broken images over their original bytes.
+  for (const [id, kind] of [["c3", "audio"], ["c4", "pdf"], ["c5", "document"], ["c6", "other"]] as const) {
+    assert.equal(byId.get(id)?.kind, kind);
+    assert.equal(byId.get(id)?.displayUrl, undefined);
+    assert.ok(byId.get(id)?.originalUrl?.endsWith("/content"));
+  }
+  assert.equal(byId.get("c4")?.filename, "plan.pdf");
+  assert.equal(byId.get("c7")?.displayUrl, `${api}/i1/preview`);
+  assert.equal(byId.get("c7")?.originalUrl, `${api}/i1/content`);
+  assert.equal(byId.get("c8")?.displayUrl, `${api}/i2/content`); // image, no preview
+  // Legacy non-image: the one URL is the original, not a still.
+  assert.equal(byId.get("m1")?.kind, "video");
+  assert.equal(byId.get("m1")?.displayUrl, undefined);
+  assert.equal(byId.get("m1")?.originalUrl, "https://api.modula.digital/v1/media/old.mp4");
+
+  assert.equal(byteSizeLabel(100 * 1024 * 1024), "100 MB");
+  assert.equal(byteSizeLabel(1536 * 1024), "1.5 MB");
+  assert.equal(byteSizeLabel(2048), "2 KB");
+  assert.equal(byteSizeLabel(512), "512 B");
+  assert.equal(byteSizeLabel(undefined), "");
+  assert.equal(byteSizeLabel(0), "");
+});
+
+test("following a non-public identity is pending, never a local Following", async () => {
+  const { session, calls } = fakeSession({
+    // The exact deployed answers (profiles/writes.ts + the follow route):
+    // pending carries no profile and no follower count.
+    "POST /v1/profiles/profile-2/follow": {
+      relationship: "pending", following: false, pending: true,
+      requestId: "req-1", isFollowing: false,
+    },
+    "POST /v1/profiles/profile-3/follow": {
+      relationship: "following", following: true, pending: false,
+      isFollowing: true, profile: { id: "profile-3", followerCount: 41 }, followerCount: 41,
+    },
+    "DELETE /v1/profiles/profile-2/follow": {
+      relationship: "none", following: false, pending: false,
+      isFollowing: false, profile: { id: "profile-2", followerCount: 7 }, followerCount: 7,
+    },
+  });
+  const api = createAppApi(session);
+  const person = normalizeIdentity({
+    id: "profile-2", handle: "quiet", displayName: "Quiet", visibility: "followers",
+    followerCount: 7, isFollowing: false,
+    location: { label: "King's Lynn", visibility: "followers" },
+    website: { url: "https://example.com/", visibility: "followers" },
+  });
+  assert.equal(person.followState, "none");
+
+  const pending = withFollowResult(person, await api.follow("profile-2", true));
+  assert.equal(pending.followState, "pending");
+  assert.equal(pending.isFollowing, false);
+  assert.equal(pending.followerCount, 7); // the server sent no count
+  assert.equal(followButtonLabel(pending.followState), "Requested");
+  // The point of the blocker: a pending requester is not shown the
+  // followers-only fields the client was correctly withholding.
+  assert.equal(identityFieldVisible(pending.locationVisibility, false, pending.isFollowing), false);
+  assert.equal(identityFieldVisible(pending.websiteVisibility, false, pending.isFollowing), false);
+
+  const following = withFollowResult(person, await api.follow("profile-3", true));
+  assert.equal(following.followState, "following");
+  assert.equal(following.isFollowing, true);
+  assert.equal(following.followerCount, 41);
+  assert.equal(followButtonLabel(following.followState), "Following");
+
+  // Off cancels a pending request on the same deployed route.
+  const cancelled = withFollowResult(pending, await api.follow("profile-2", false));
+  assert.equal(cancelled.followState, "none");
+  assert.equal(cancelled.isFollowing, false);
+  assert.equal(calls[2].method, "DELETE");
+
+  // No recognisable relationship: refuse to guess a follow.
+  assert.throws(() => normalizeFollowResult({ ok: true }));
+  assert.throws(() => normalizeFollowResult(null));
+  assert.equal(normalizeFollowResult({ relationship: "pending", requestId: "r2" }).requestId, "r2");
+  // The identity DTO has no pending flag, so load-time truth is isFollowing.
+  assert.equal(normalizeIdentity({ id: "x", isFollowing: true }).followState, "following");
+});
+
+test("a stale response never overwrites the surface the person is looking at", async () => {
+  const feed = createRequestSequencer();
+  const identity = createRequestSequencer();
+
+  // Mode switched twice: only the latest load may assign.
+  const first = feed.begin();
+  const second = feed.begin();
+  assert.equal(first(), false);
+  assert.equal(second(), true);
+  // Load-more belongs to the load that produced its cursor, and dies with it.
+  const more = feed.capture();
+  assert.equal(more(), true);
+  const third = feed.begin();
+  assert.equal(more(), false);
+  assert.equal(second(), false);
+  assert.equal(third(), true);
+  // Surfaces are independent: a feed load never stales an identity load.
+  const person = identity.begin();
+  feed.begin();
+  assert.equal(person(), true);
+
+  // The Shell pattern end to end, with the slow earlier request landing last.
+  let view = "";
+  let error = "";
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: Error) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+  const search = createRequestSequencer();
+  async function run(request: Promise<string>) {
+    const isCurrent = search.begin();
+    try {
+      const results = await request;
+      if (!isCurrent()) return;
+      view = results;
+    } catch (e) {
+      if (!isCurrent()) return;
+      error = (e as Error).message;
+    }
+  }
+  const slow = deferred<string>();
+  const fast = deferred<string>();
+  const slowRun = run(slow.promise);
+  const fastRun = run(fast.promise);
+  fast.resolve("B");
+  await fastRun;
+  slow.resolve("A"); // lands last, must not assign
+  await slowRun;
+  assert.equal(view, "B");
+
+  // A stale failure does not error the current view either.
+  const slowFail = deferred<string>();
+  const fresh = deferred<string>();
+  const failRun = run(slowFail.promise);
+  const freshRun = run(fresh.promise);
+  fresh.resolve("C");
+  await freshRun;
+  slowFail.reject(new Error("old failure"));
+  await failRun;
+  assert.equal(view, "C");
+  assert.equal(error, "");
+});
+
+test("the catalogue keeps its nextCursor, so a page is never the whole Hub", async () => {
+  const { session } = fakeSession({
+    "/v1/registry/products?productKind=all&limit=50": {
+      items: [{ moduleId: "m1", productKind: "module", name: "Vault Notes" }],
+      nextCursor: "cursor-51",
+    },
+  });
+  const page = await createAppApi(session).products();
+  assert.equal(page.items.length, 1);
+  assert.equal(page.nextCursor, "cursor-51");
+  assert.equal(page.hasMore, true);
 });

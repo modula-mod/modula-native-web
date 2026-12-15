@@ -26,7 +26,7 @@
   async function load() {
     loadState = "loading";
     try {
-      products = await api.publicProducts();
+      products = (await api.publicProducts()).items;
       loadState = "ready";
     } catch (e) {
       error = appErrorMessage(e);

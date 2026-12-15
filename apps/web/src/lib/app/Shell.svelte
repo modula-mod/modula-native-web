@@ -20,6 +20,7 @@
   import {
     appErrorMessage,
     createAppApi,
+    followButtonLabel,
     identityFieldVisible,
     longDate,
     relativeTime,
@@ -28,6 +29,7 @@
     searchTypeLabel,
     themeFromAppearance,
     unreadCount,
+    withFollowResult,
     type ActivityItem,
     type Appearance,
     type Discover,
@@ -39,11 +41,21 @@
     type PostAudience,
     type SearchCard,
   } from "./api";
+  import { createRequestSequencer } from "./requests";
 
   type View = "home" | "discover" | "activity" | "identity" | "moliboo" | "settings";
   type Load = "idle" | "loading" | "ready" | "error";
 
   const api = createAppApi(session);
+  // One stale-response guard per surface (requests.ts): a fresh load stales
+  // every earlier request for that surface, load-more belongs to the load
+  // that produced its cursor, and nothing assigns without checking.
+  const feedRequests = createRequestSequencer();
+  const discoverRequests = createRequestSequencer();
+  const activityRequests = createRequestSequencer();
+  const identityRequests = createRequestSequencer();
+  const searchRequests = createRequestSequencer();
+  const molibooRequests = createRequestSequencer();
   const myHandle = $derived(session.account?.primaryHandle ?? "");
 
   let view = $state<View>("home");
@@ -80,6 +92,7 @@
   let explorePosts = $state<Post[]>([]);
   let exploreError = $state("");
   let followBusy = $state("");
+  let followError = $state("");
 
   // Activity
   let activityState = $state<Load>("idle");
@@ -138,26 +151,33 @@
   }
 
   async function loadMoliboo() {
+    const isCurrent = molibooRequests.begin();
     companionState = "loading";
     try {
-      companion = await api.moliboo();
+      const loaded = await api.moliboo();
+      if (!isCurrent()) return;
+      companion = loaded;
       companionState = "ready";
     } catch (e) {
+      if (!isCurrent()) return;
       companionError = appErrorMessage(e);
       companionState = "error";
     }
   }
 
   async function loadFeed(mode: FeedMode = feedMode) {
+    const isCurrent = feedRequests.begin();
     feedState = "loading";
     feedError = "";
     try {
       const page = await api.feed(mode);
+      if (!isCurrent()) return;
       posts = page.items.filter((p) => p.id);
       feedCursor = page.nextCursor;
       feedMore = page.hasMore;
       feedState = "ready";
     } catch (e) {
+      if (!isCurrent()) return;
       feedError = appErrorMessage(e);
       feedState = "error";
     }
@@ -165,15 +185,21 @@
 
   async function moreFeed() {
     if (!feedCursor || loadingMore) return;
+    // The cursor belongs to the load that produced it; a mode switch
+    // stales this page instead of appending it under the new tab.
+    const isCurrent = feedRequests.capture();
+    const mode = feedMode;
+    const cursor = feedCursor;
     loadingMore = true;
     try {
-      const page = await api.feed(feedMode, feedCursor);
+      const page = await api.feed(mode, cursor);
+      if (!isCurrent()) return;
       const seen = new Set(posts.map((p) => p.id));
       posts = [...posts, ...page.items.filter((p) => p.id && !seen.has(p.id))];
       feedCursor = page.nextCursor;
       feedMore = page.hasMore;
     } catch (e) {
-      postError = appErrorMessage(e);
+      if (isCurrent()) postError = appErrorMessage(e);
     } finally {
       loadingMore = false;
     }
@@ -191,11 +217,16 @@
     if (!text || posting) return;
     posting = true;
     postError = "";
+    const feedAtPost = feedRequests.capture();
     try {
       const created = await api.createPost(text, audience);
       draft = "";
-      if (created.id && feedMode !== "modules") posts = [created, ...posts.filter((p) => p.id !== created.id)];
-      feedState = "ready";
+      // Only into the feed the person posted from, never a mode they have
+      // since switched to.
+      if (feedAtPost()) {
+        if (created.id && feedMode !== "modules") posts = [created, ...posts.filter((p) => p.id !== created.id)];
+        feedState = "ready";
+      }
     } catch (e) {
       postError = appErrorMessage(e);
     } finally {
@@ -204,9 +235,11 @@
   }
 
   async function loadDiscover() {
+    const isCurrent = discoverRequests.begin();
     discoverState = "loading";
     exploreError = "";
     const [found, explore] = await Promise.allSettled([api.discover(), api.explore()]);
+    if (!isCurrent()) return;
     if (explore.status === "fulfilled") explorePosts = explore.value.items;
     else exploreError = appErrorMessage(explore.reason);
     if (found.status === "fulfilled") {
@@ -221,27 +254,36 @@
   async function toggleFollow(person: Identity) {
     if (!person.id || followBusy) return;
     followBusy = person.id;
+    followError = "";
     try {
-      await api.follow(person.id, !person.isFollowing);
-      const flip = (p: Identity) => (p.id === person.id ? { ...p, isFollowing: !p.isFollowing } : p);
-      discoverData = { ...discoverData, suggested: discoverData.suggested.map(flip) };
-      if (identity?.id === person.id) identity = flip(identity);
+      // The server's relationship is the truth, never a local flip:
+      // following a non-public identity only records a request, and
+      // pending must not read as Following or reveal followers-only
+      // fields. Off covers both unfollow and cancelling a request.
+      const result = await api.follow(person.id, person.followState === "none");
+      const apply = (p: Identity) => (p.id === person.id ? withFollowResult(p, result) : p);
+      discoverData = { ...discoverData, suggested: discoverData.suggested.map(apply) };
+      if (identity?.id === person.id) identity = apply(identity);
     } catch (e) {
-      discoverError = appErrorMessage(e);
+      followError = appErrorMessage(e);
     } finally {
       followBusy = "";
     }
   }
 
   async function loadActivity() {
+    const isCurrent = activityRequests.begin();
     activityState = "loading";
+    activityError = "";
     try {
       const page = await api.notifications();
+      if (!isCurrent()) return;
       activity = page.items;
       activityCursor = page.nextCursor;
       activityMore = page.hasMore;
       activityState = "ready";
     } catch (e) {
+      if (!isCurrent()) return;
       activityError = appErrorMessage(e);
       activityState = "error";
     }
@@ -249,15 +291,18 @@
 
   async function moreActivity() {
     if (!activityCursor || loadingMore) return;
+    const isCurrent = activityRequests.capture();
+    const cursor = activityCursor;
     loadingMore = true;
     try {
-      const page = await api.notifications(activityCursor);
+      const page = await api.notifications(cursor);
+      if (!isCurrent()) return;
       const seen = new Set(activity.map((i) => i.id));
       activity = [...activity, ...page.items.filter((i) => !seen.has(i.id))];
       activityCursor = page.nextCursor;
       activityMore = page.hasMore;
     } catch (e) {
-      activityError = appErrorMessage(e);
+      if (isCurrent()) activityError = appErrorMessage(e);
     } finally {
       loadingMore = false;
     }
@@ -284,6 +329,7 @@
   }
 
   async function loadIdentity(handle: string) {
+    const isCurrent = identityRequests.begin();
     viewingHandle = handle;
     identityState = "loading";
     identityError = "";
@@ -294,6 +340,8 @@
       api.identityPosts(handle),
       handle === myHandle ? api.identities() : Promise.resolve([] as OwnedIdentity[]),
     ]);
+    // Open A then B quickly and A must never land under B's navigation.
+    if (!isCurrent()) return;
     if (theirPosts.status === "fulfilled") identityPosts = theirPosts.value.items.filter((p) => p.id);
     else {
       identityPosts = [];
@@ -327,10 +375,16 @@
     if (editBusy) return;
     editBusy = true;
     editError = "";
+    const isCurrent = identityRequests.capture();
     try {
-      identity = await api.editIdentity(edit, identity?.version);
-      me = identity;
-      editing = false;
+      const saved = await api.editIdentity(edit, identity?.version);
+      me = saved;
+      // The save is real either way, but it only lands on screen if the
+      // person is still looking at their own identity.
+      if (isCurrent()) {
+        identity = saved;
+        editing = false;
+      }
     } catch (e) {
       editError = appErrorMessage(e);
     } finally {
@@ -342,11 +396,15 @@
     event?.preventDefault();
     const query = searchQuery.trim();
     if (!query) return;
+    const isCurrent = searchRequests.begin();
     searchState = "loading";
     try {
-      searchResults = await api.search(query);
+      const results = await api.search(query);
+      if (!isCurrent()) return;
+      searchResults = results;
       searchState = "ready";
     } catch (e) {
+      if (!isCurrent()) return;
       searchError = appErrorMessage(e);
       searchState = "error";
     }
@@ -440,12 +498,16 @@
     void loadDiscover();
     void api.appearance().then(applyAppearance, () => {});
     void (async () => {
-      // Home opens where the person left it, when they have chosen.
+      // Home opens where the person left it, when they have chosen — unless
+      // they have already picked a mode themselves while this was loading.
+      const isCurrent = feedRequests.begin();
       try {
         const prefs = await api.appPreferences();
+        if (!isCurrent()) return;
         const preferred = savedFeedMode(prefs);
         if (preferred) feedMode = preferred;
       } catch {
+        if (!isCurrent()) return;
         // For You is the honest default when nothing was chosen or read.
       }
       await loadFeed();
@@ -477,12 +539,14 @@
     class="nav-item"
     class:on={id === "modules" ? panel === "modules" : view === id && !panel}
     aria-current={id !== "modules" && view === id && !panel ? "page" : undefined}
-    aria-label={label}
+    aria-label={id === "activity" && unread > 0
+      ? `${label}, ${unread} unread on the loaded page`
+      : label}
     onclick={(e) => (id === "modules" ? openPanel("modules", e) : go(id))}
   >
     <span class="nav-icon">
       <Icon name={icon} size={23} filled={id !== "modules" && view === id && !panel && id === "home"} />
-      {#if id === "activity" && unread > 0}<span class="nav-badge">{unread > 99 ? "99+" : unread}</span>{/if}
+      {#if id === "activity" && unread > 0}<span class="nav-badge" aria-hidden="true">{unread > 99 ? "99+" : unread}</span>{/if}
     </span>
     <span class="nav-label">{label}</span>
   </button>
@@ -505,13 +569,16 @@
       <button
         type="button"
         class="button small"
-        class:primary={!person.isFollowing}
-        class:secondary={person.isFollowing}
-        aria-pressed={person.isFollowing}
+        class:primary={person.followState === "none"}
+        class:secondary={person.followState !== "none"}
+        aria-pressed={person.followState !== "none"}
+        aria-label={person.followState === "pending"
+          ? `Requested — cancel the follow request to ${person.displayName}`
+          : undefined}
         disabled={followBusy === person.id}
         onclick={() => toggleFollow(person)}
       >
-        {person.isFollowing ? "Following" : "Follow"}
+        {followButtonLabel(person.followState)}
       </button>
     {/if}
   </div>
@@ -588,6 +655,9 @@
 
     {#if meError && view === "home"}
       <p class="inline-error padded" role="alert">Your identity did not load. {meError}</p>
+    {/if}
+    {#if followError}
+      <p class="inline-error padded" role="alert">{followError}</p>
     {/if}
 
     {#if view === "home"}
@@ -723,6 +793,7 @@
           message="Follows, likes, replies and mentions will appear here when they happen."
         />
       {:else}
+        {#if activityError}<p class="inline-error padded" role="alert">{activityError}</p>{/if}
         <div class="activity-head">
           <p>{unread ? `${unread} unread on this page` : "Everything here is read"}</p>
           {#if unread}<button class="text-link" type="button" onclick={markAllRead}>Mark all read</button>{/if}
@@ -781,14 +852,17 @@
               {:else if identity.id}
                 <button
                   class="button small"
-                  class:primary={!identity.isFollowing}
-                  class:secondary={identity.isFollowing}
+                  class:primary={identity.followState === "none"}
+                  class:secondary={identity.followState !== "none"}
                   type="button"
-                  aria-pressed={identity.isFollowing}
+                  aria-pressed={identity.followState !== "none"}
+                  aria-label={identity.followState === "pending"
+                    ? `Requested — cancel the follow request to ${identity.displayName}`
+                    : undefined}
                   disabled={followBusy === identity.id}
                   onclick={() => identity && toggleFollow(identity)}
                 >
-                  {identity.isFollowing ? "Following" : "Follow"}
+                  {followButtonLabel(identity.followState)}
                 </button>
               {/if}
             </div>

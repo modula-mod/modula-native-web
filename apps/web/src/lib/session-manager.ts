@@ -145,9 +145,15 @@ export class SessionManager {
   /** One refresh for all concurrent callers. A definitive rejection ends
    *  the session; a transient failure (network / 5xx / 429) keeps the
    *  tokens and storage exactly as they were and simply surfaces the
-   *  error — no blind retry of the same single-use refresh token inside
-   *  this call, because an ambiguous response may mean the server already
-   *  rotated it (presenting it again would revoke the whole family). */
+   *  error — no blind retry inside this call. A later call will present
+   *  the same single-use refresh token again, and that is safe either
+   *  way: if the request never reached the server (or was refused before
+   *  rotation), the later attempt rescues a session worth keeping; if
+   *  the server had already rotated it and the answer was lost, the
+   *  client holds nothing usable anyway — rotation revokes the prior
+   *  access tokens in the same transaction — so the reuse revoking the
+   *  family loses nothing and turns a zombie session into a clean
+   *  definitive 401. */
   private async refreshTokens(): Promise<SessionTokens> {
     if (this.refreshPromise) return this.refreshPromise;
     const current = this.tokens;
