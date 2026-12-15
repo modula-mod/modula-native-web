@@ -4,7 +4,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  canReply, createInMailApi, draftEditableOnWeb, internalHandle,
+  canReply, createInMailApi, draftEditableOnWeb, internalHandle, letterSignature,
+  retainedKey,
   normalizeDraft, normalizeFolders, normalizeMessage, normalizeThread,
 } from "../apps/web/src/lib/app/domains/inmail/inmail";
 
@@ -103,4 +104,37 @@ test("draft update/delete carry expectedVersion; no HTML sink in surface", async
   const src = readFileSync(new URL("../apps/web/src/lib/app/domains/inmail/InMail.svelte", import.meta.url), "utf8");
   assert.ok(!src.includes("{@html") && !src.includes("innerHTML") && !src.includes("V4-STUB"));
   assert.ok(!/localStorage|sessionStorage|Idempotency-Key|X-Acting-Actor/.test(src));
+});
+
+test("review 6360995836: draft key is retained per unchanged content, reminted on any edit", () => {
+  let n = 0;
+  const mint = () => `key-${++n}`;
+  const sig = letterSignature("@alice", "Hi", "Body");
+  const first = retainedKey(sig, null, mint);
+  // Ambiguous failure, unchanged retry: the very same key, no second draft.
+  assert.equal(retainedKey(sig, first, mint).key, "key-1");
+  assert.equal(n, 1);
+  for (const changed of [
+    letterSignature("@bob", "Hi", "Body"),
+    letterSignature("@alice", "Hi!", "Body"),
+    letterSignature("@alice", "Hi", "Body, edited"),
+    // Field boundaries cannot be forged by newlines in the body.
+    letterSignature("@alice", "Hi\nBody", ""),
+  ]) assert.notEqual(retainedKey(changed, first, mint).key, "key-1");
+});
+
+test("review 6360995836: send-draft adopts the saved version before sending", () => {
+  const src = readFileSync(new URL("../apps/web/src/lib/app/domains/inmail/InMail.svelte", import.meta.url), "utf8");
+  const at = src.indexOf("const saved = await api.updateDraft");
+  assert.ok(at > 0);
+  const block = src.slice(at, src.indexOf("Send draft", at));
+  assert.ok(block.indexOf("editing = saved;") > 0, "saved version adopted");
+  assert.ok(block.indexOf("editing = saved;") < block.indexOf("api.sendDraft(saved)"),
+    "adopted before the send, so a failed send retries on the new expectedVersion");
+  // Save as draft goes through the retained key, never a fresh UUID per click.
+  assert.ok(!src.includes("createDraft(to, subject, body, crypto.randomUUID())"));
+  assert.ok(src.includes("retainedKey(letterSignature(to, subject, body), draftKey)"));
+  // Drafts list: a reset racing More drafts cannot land out of order.
+  assert.ok(src.includes("const gen = ++draftsGeneration;"));
+  assert.ok(src.includes("if (gen !== draftsGeneration) return;"));
 });

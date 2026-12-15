@@ -10,8 +10,8 @@
   import type { SurfaceProps } from "../contract";
   import {
     BODY_MAX, CATEGORIES, SUBJECT_MAX, THREAD_MESSAGE_CAP, canReply,
-    createInMailApi, draftEditableOnWeb, isCapabilityDisabled,
-    type Draft, type Folders, type MailMessage, type Thread,
+    createInMailApi, draftEditableOnWeb, isCapabilityDisabled, letterSignature,
+    retainedKey, type Draft, type Folders, type HeldKey, type MailMessage, type Thread,
   } from "./inmail";
 
   let { session, params, go, onIdentity }: SurfaceProps = $props();
@@ -43,6 +43,8 @@
 
   let to = $state(""); let subject = $state(""); let body = $state("");
   let composeKey = $state<{ sig: string; key: string } | null>(null);
+  let draftKey = $state<HeldKey | null>(null);
+  let draftsGeneration = 0;
   let editing = $state<Draft | null>(null);
   let drafts = $state<Draft[]>([]);
   let draftsCursor = $state<string | null>(null);
@@ -98,16 +100,19 @@
     appliedQuery = query.trim(); void load();
   };
   async function loadDrafts(reset = true) {
+    const gen = ++draftsGeneration;
     draftsLoading = true; draftsError = "";
     try {
       const p = await api.drafts(reset ? null : draftsCursor);
+      if (gen !== draftsGeneration) return;
       drafts = reset ? p.items : [...drafts, ...p.items.filter((d) => !drafts.some((x) => x.id === d.id))];
       draftsCursor = p.nextCursor;
-    } catch (e) { draftsError = appErrorMessage(e); } finally { draftsLoading = false; }
+    } catch (e) { if (gen === draftsGeneration) draftsError = appErrorMessage(e); }
+    finally { if (gen === draftsGeneration) draftsLoading = false; }
   }
   function startCompose(d: Draft | null = null) {
     editing = d; to = d?.recipients[0] ?? ""; subject = d?.subject ?? ""; body = d?.body ?? "";
-    composeKey = null; mode = "compose"; error = "";
+    composeKey = null; draftKey = null; mode = "compose"; error = "";
   }
 </script>
 
@@ -200,9 +205,9 @@
   {#if mode === "compose"}
     <form class="mail" onsubmit={(e) => e.preventDefault()}>
       <h2>{editing ? "Edit draft" : "Write a letter"}</h2>
-      <label class="field">To — a modula handle<input bind:value={to} placeholder="@handle" autocomplete="off" /></label>
-      <label class="field">Subject<input bind:value={subject} maxlength={SUBJECT_MAX} /></label>
-      <label class="field">Letter<textarea bind:value={body} rows="9" maxlength={BODY_MAX}></textarea></label>
+      <label class="field">To — a modula handle<input bind:value={to} placeholder="@handle" autocomplete="off" disabled={busy} /></label>
+      <label class="field">Subject<input bind:value={subject} maxlength={SUBJECT_MAX} disabled={busy} /></label>
+      <label class="field">Letter<textarea bind:value={body} rows="9" maxlength={BODY_MAX} disabled={busy}></textarea></label>
       <p class="meta">{body.length.toLocaleString("en-GB")} / {BODY_MAX.toLocaleString("en-GB")} · plain text, no attachments on the web yet</p>
       {#if error}<p class="err" role="alert">{error}</p>{/if}
       <div class="row">
@@ -212,6 +217,10 @@
           <button class="button secondary" type="button" disabled={busy || !to.trim() || !subject.trim() || !body.trim()}
             onclick={() => act(async () => {
               const saved = await api.updateDraft(editing!, to, subject, body);
+              // Adopt the saved version before sending: if the send fails,
+              // Save/Send retries must carry the new expectedVersion, not
+              // conflict forever against the stale one.
+              editing = saved;
               const sent = await api.sendDraft(saved); editing = null; mode = "list";
               if (sent.threadId) go("in-mail", { id: sent.threadId }); else await load();
             })}>Send draft</button>
@@ -225,10 +234,12 @@
             })}>Send</button>
           <button class="button secondary" type="button" disabled={busy || (!to.trim() && !subject.trim() && !body.trim())}
             onclick={() => act(async () => {
-              editing = await api.createDraft(to, subject, body, crypto.randomUUID()); notice = "Draft saved.";
+              draftKey = retainedKey(letterSignature(to, subject, body), draftKey);
+              editing = await api.createDraft(to, subject, body, draftKey.key);
+              draftKey = null; notice = "Draft saved.";
             })}>Save as draft</button>
         {/if}
-        <button class="button secondary" type="button" onclick={() => { mode = "list"; editing = null; }}>Cancel</button>
+        <button class="button secondary" type="button" disabled={busy} onclick={() => { mode = "list"; editing = null; }}>Cancel</button>
       </div>
     </form>
   {:else if mode === "drafts"}

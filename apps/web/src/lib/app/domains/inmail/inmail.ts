@@ -128,6 +128,22 @@ export const canReply = (t: Thread): boolean => !t.broadcast && !t.externalSende
 export const isCapabilityDisabled = (e: unknown): boolean =>
   row(e).code === "CAPABILITY_DISABLED" || row(e).code === "CAPABILITY_UNAVAILABLE";
 
+/** An idempotency key held against the exact content it was minted for.
+ *  Retrying unchanged content after an ambiguous failure (the server may
+ *  already have the draft) reuses the key, so the server answers the
+ *  original instead of creating a second draft; any edit mints afresh, so
+ *  changed words are never replayed under the old key. */
+export interface HeldKey { sig: string; key: string }
+export const letterSignature = (to: string, subject: string, body: string): string =>
+  JSON.stringify([to, subject, body]);
+export function retainedKey(
+  sig: string,
+  held: HeldKey | null,
+  mint: () => string = () => crypto.randomUUID(),
+): HeldKey {
+  return held?.sig === sig ? held : { sig, key: mint() };
+}
+
 export interface ListFilter { cursor?: string | null; folder?: string; category?: string; important?: boolean; unread?: boolean; q?: string }
 
 export function createInMailApi(session: SessionLike) {
