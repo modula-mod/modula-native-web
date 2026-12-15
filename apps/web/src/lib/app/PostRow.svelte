@@ -31,6 +31,7 @@
     onIdentity,
     onOpen,
     onRemoved,
+    hideReplies = false,
   }: {
     post: Post;
     api: AppApi;
@@ -38,6 +39,8 @@
     onIdentity: (handle: string) => void;
     onOpen?: (id: string) => void;
     onRemoved?: (id: string) => void;
+    /** Post detail owns the full thread; the row keeps engagement only. */
+    hideReplies?: boolean;
   } = $props();
 
   let current = $state<Post>(untrack(() => post));
@@ -371,7 +374,7 @@
     {/if}
 
     <div class="post-actions">
-      <button
+      {#if !hideReplies}<button
         type="button"
         class="post-action"
         aria-expanded={threadOpen}
@@ -379,7 +382,7 @@
         onclick={toggleThread}
       >
         <Icon name="comment" size={19} /><span>{countLabel(current.replyCount)}</span>
-      </button>
+      </button>{/if}
       <button
         type="button"
         class="post-action"

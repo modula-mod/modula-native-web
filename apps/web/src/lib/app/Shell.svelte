@@ -15,10 +15,15 @@
   import Dispatch from "./Dispatch.svelte";
   import Hub from "./Hub.svelte";
   import Icon from "./Icon.svelte";
-  import Moliboo from "./Moliboo.svelte";
   import PostRow from "./PostRow.svelte";
   import SectionState from "./SectionState.svelte";
+  import Rail from "./Rail.svelte";
+  import CentreHead from "./CentreHead.svelte";
+  import TabBar from "./TabBar.svelte";
+  import { nextTabBarHidden } from "./chrome";
   import Settings from "./Settings.svelte";
+  // SearchPanel and Moliboo load lazily at their doors below: neither is on
+  // Home, and the QA initial-bundle budget (scripts/qa) is a real gate.
   import {
     appErrorMessage,
     createAppApi,
@@ -28,7 +33,6 @@
     relativeTime,
     savedFeedMode,
     safeWebUrl,
-    searchTypeLabel,
     themeFromAppearance,
     unreadCount,
     withFollowResult,
@@ -43,17 +47,14 @@
     type PostAudience,
     type FollowRequest,
     type Installed,
-    type SearchCard,
   } from "./api";
   import {
     SHORTCUTS,
-    activeFeedFilterCount,
     activityTypeLabel,
     activityTypes,
     applyFeedFilters,
     createFeedFilterWriter,
     feedFiltersFromPreferences,
-    filterCommands,
     isSettingsSection,
     normalizeDensity,
     normalizeDirection,
@@ -70,8 +71,8 @@
   import { createRequestSequencer } from "./requests";
   import { createV3Api, isNotFound } from "./v3";
   import {
-    DESTINATIONS, DISPATCH_VIEWS, SURFACE_VIEWS, hashFor, parseHash,
-    type IconName, type RouteParams, type ShellView, type ViewId,
+    DISPATCH_VIEWS, SURFACE_VIEWS, activityDestination, hashFor, parseHash,
+    type RouteParams, type ShellView, type ViewId,
   } from "./registry";
   import type { SurfaceProps } from "./domains/contract";
 
@@ -90,15 +91,12 @@
   // Tabs get their OWN generation: a rapid tab/view/sort switch must stale
   // the older tab response, which capture() on the identity load never did.
   const identityTabRequests = createRequestSequencer();
-  const searchRequests = createRequestSequencer();
   const molibooRequests = createRequestSequencer();
   const myHandle = $derived(session.account?.primaryHandle ?? "");
 
   let view = $state<View>("home");
   let params = $state<RouteParams>({});
-  let scrolled = $state(false); let tabsHidden = $state(false); let lastY = 0;
-  let pickerOpen = $state(false);
-  let filtersOpen = $state(false);
+  let tabsHidden = $state(false); let lastY = 0;
   let online = $state(true);
   let identityTab = $state("posts");
   let identityView = $state("all");
@@ -110,7 +108,6 @@
   let identityMoreBusy = $state(false);
   let panel = $state<"search" | "modules" | null>(null);
   let panelElement = $state<HTMLElement | null>(null);
-  let searchInput = $state<HTMLInputElement | null>(null);
   let invoker: HTMLElement | null = null;
 
   let me = $state<Identity | null>(null);
@@ -163,11 +160,8 @@
   let editBusy = $state(false);
   let editError = $state("");
 
-  // Search
+  // Search: only the door query lives here; SearchPanel owns the rest.
   let searchQuery = $state("");
-  let searchState = $state<Load>("idle");
-  let searchError = $state("");
-  let searchResults = $state<SearchCard[]>([]); let searchScope = $state("all");
 
   // Workspace (web v2): waiting-on-you, commands, filters, this-browser
   // layout choices. Sidebar/density/direction are layout only in
@@ -177,6 +171,12 @@
   let shortcutsElement = $state<HTMLElement | null>(null);
   let shortcutsInvoker: HTMLElement | null = null;
   let settingsTarget = $state<SettingsSectionId | null>(null);
+  // In-memory only, never in the hash: bumped by every explicit navigation
+  // to settings (go below), so Settings can tell choosing the link already
+  // in the URL from a save or an async arrival. fromHash deliberately does
+  // not bump it — a hashchange means the link itself changed, or a panel
+  // closed over the same link without moving the scroll position.
+  let settingsArrival = $state(0);
   // Waiting on you has four sources, each with its own state: quiet may
   // only be said once every one of them resolved ready, and a failure is
   // named per source, never folded into one vague error or an empty.
@@ -204,7 +204,6 @@
   });
   const shownPosts = $derived(applyFeedFilters(posts, feedFilters));
   const shownActivity = $derived(viewActivity(activity, activityFilter, activityQuery));
-  const commands = $derived(filterCommands(searchQuery));
 
   const unread = $derived(unreadCount(activity));
   const unnamedMoliboo = $derived(companionState === "ready" && !!companion && !companion.name);
@@ -222,8 +221,6 @@
   // The Activity view reports its own failure itself; its waiting section
   // carries the other three, so nothing is said twice or not at all.
   const centreWaitingSources = $derived(waitingSources.filter((s) => s.label !== "Activity"));
-  const titles = Object.fromEntries(DESTINATIONS.filter((d) => d.id !== "modules").map((d) => [d.id, d.label])) as Record<View, string>;
-  const feedLabels: Record<FeedMode,string> = { forYou:"For You", following:"Following", modules:"Modules" };
   async function loadIdentityTab(tab = identityTab) {
     if (!identity) return;
     identityTab = tab; identityTabState = "loading"; identityPostsError = ""; identityTabNotice = ""; identityCursor = null;
@@ -460,6 +457,21 @@
     }
   }
 
+  // Final-integration gate from #32, now that post, chats and identity are
+  // all real: a proven resource opens its surface (a conversation row
+  // opens #chats/<id>, where an encrypted chat still fails closed to the
+  // phone state); comment/story/unknown rows only mark read, no invented
+  // route. Marking read never blocks the door.
+  function openActivity(item: ActivityItem) {
+    void markRead(item);
+    const dest = activityDestination({
+      resourceType: item.resourceType,
+      resourceId: item.resourceId,
+      actorHandle: item.actor?.handle,
+    });
+    if (dest) go(dest.view, dest.params);
+  }
+
   async function markAllRead() {
     try {
       await api.markAllRead();
@@ -535,23 +547,6 @@
     }
   }
 
-  async function runSearch(event?: SubmitEvent) {
-    event?.preventDefault();
-    const query = searchQuery.trim();
-    if (!query) return;
-    const isCurrent = searchRequests.begin();
-    searchState = "loading";
-    try {
-      const results = await api.search(query, searchScope);
-      if (!isCurrent()) return;
-      searchResults = results;
-      searchState = "ready";
-    } catch (e) {
-      if (!isCurrent()) return;
-      searchError = appErrorMessage(e);
-      searchState = "error";
-    }
-  }
 
   async function loadFollowRequests() {
     requestState = "loading";
@@ -665,6 +660,7 @@
     const hash = hashFor(next, nextParams);
     if (next === "modules") return void openPanel("modules");
     panel = null;
+    if (next === "settings") settingsArrival += 1;
     view = next; params = nextParams;
     settingsTarget = next === "settings" && nextParams.section && isSettingsSection(nextParams.section) ? nextParams.section : null;
     if (next === "identity") void loadIdentity(nextParams.handle || myHandle);
@@ -685,8 +681,8 @@
     panel = which;
     if (which === "modules" && location.hash !== "#modules") pushState("#modules", {});
     await tick();
-    if (which === "search") searchInput?.focus();
-    else panelElement?.querySelector<HTMLElement>("button, input")?.focus();
+    // SearchPanel focuses its own input on mount.
+    if (which !== "search") panelElement?.querySelector<HTMLElement>("button, input")?.focus();
   }
 
   function closePanel() {
@@ -799,7 +795,7 @@
       }
     };
     online = navigator.onLine;
-    const onScroll = () => { const y=window.scrollY; const next=y>170; if(next!==scrolled){scrolled=next; if(!next)pickerOpen=false;} tabsHidden = y>170 && y>lastY+4 ? true : y<lastY-4 ? false : tabsHidden; lastY=y; };
+    const onScroll = () => { const y = window.scrollY; tabsHidden = nextTabBarHidden(tabsHidden, y, lastY); lastY = y; };
     const onOnline = () => (online = true); const onOffline = () => (online = false);
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("online", onOnline); window.addEventListener("offline", onOffline);
@@ -813,25 +809,6 @@
     };
   });
 </script>
-
-{#snippet navButton(id: ViewId, label: string, icon: IconName)}
-  <button
-    type="button"
-    class="nav-item"
-    class:on={id === "modules" ? panel === "modules" : view === id && !panel}
-    aria-current={id !== "modules" && view === id && !panel ? "page" : undefined}
-    aria-label={id === "activity" && unread > 0
-      ? `${label}, ${unread} unread on the loaded page`
-      : label}
-    onclick={(e) => (id === "modules" ? openPanel("modules", e) : go(id))}
-  >
-    <span class="nav-icon">
-      <Icon name={icon} size={23} filled={id !== "modules" && view === id && !panel && id === "home"} />
-      {#if id === "activity" && unread > 0}<span class="nav-badge" aria-hidden="true">{unread > 99 ? "99+" : unread}</span>{/if}
-    </span>
-    <span class="nav-label">{label}</span>
-  </button>
-{/snippet}
 
 {#snippet personRow(person: Identity)}
   <div class="person-row">
@@ -915,121 +892,20 @@
 {/snippet}
 
 <div class="shell" class:collapsed>
-  <aside class="rail" aria-label="modula">
-    <button type="button" class="wordmark rail-wordmark" onclick={() => go("home")} aria-label="modula home">
-      <Brand flower={40} wordmark={!collapsed} />
-    </button>
+  <Rail
+    {view} {panel} {collapsed} {unread} {me} {myHandle}
+    companionName={companion?.name ?? null}
+    viewingOwnIdentity={view === "identity" && viewingHandle === myHandle}
+    {go} {openPanel} onIdentity={openIdentity} onToggleSidebar={toggleSidebar}
+    loaders={{ feeds: v3.feeds, channels: () => v3.channels("followed"), communities: v3.communities, drafts: v3.drafts }}
+  />
 
-    <nav class="rail-nav" aria-label="Main">
-      {@render navButton("home", "Home", "home")}
-      {@render navButton("discover", "Discover", "discover")}
-      {@render navButton("modules", "Modules", "modules")}
-      {@render navButton("activity", "Activity", "activity")}
-      <button type="button" class="nav-item" aria-label="Search" onclick={(e) => openPanel("search", e)}>
-        <span class="nav-icon"><Icon name="search" size={23} /></span>
-        <span class="nav-label">Search</span>
-        <kbd class="nav-kbd">⌘K</kbd>
-      </button>
-      {#if !collapsed}
-      <details class="rail-section" open><summary>Explore</summary>
-        {#each [["channels","Channels"],["communities","Communities"],["reels","Reels"],["topics","Topics"],["stories","Stories"],["rooms","Audio Rooms"],["packs","My Starter Packs"]] as [id,label]}
-          <button type="button" class="rail-link" class:on={view===id} onclick={()=>go(id as View)}>{label}</button>{/each}
-      </details>
-      <details class="rail-section" open><summary>Your things</summary>
-        {#each [["feeds","My Feeds"],["saved","Saved"],["drafts","Drafts"],["creator","Creator Studio"]] as [id,label]}
-          <button type="button" class="rail-link" class:on={view===id} onclick={()=>go(id as View)}>{label}</button>{/each}
-      </details>
-      {/if}
-      <button type="button" class="nav-item" aria-label={collapsed ? "Expand the sidebar" : "Collapse the sidebar"} aria-pressed={collapsed} onclick={toggleSidebar}>
-        <span class="nav-icon"><Icon name="arrow-right" size={20} /></span>
-        <span class="nav-label">{collapsed ? "Expand" : "Collapse"}</span>
-      </button>
-    </nav>
-
-    <div class="rail-foot">
-      {@render navButton("moliboo", companion?.name ?? "Moliboo", "moliboo")}
-      {@render navButton("settings", "Settings", "settings")}
-      <button
-        type="button"
-        class="identity-capsule"
-        class:on={view === "identity" && viewingHandle === myHandle}
-        onclick={() => openIdentity(myHandle)}
-        aria-label="Your identity{me?.focusLabel ? `, ${me.focusLabel}` : ''}"
-      >
-        {#if me}<Avatar identity={me} size={40} />{:else}<span class="avatar placeholder"></span>{/if}
-        <span class="capsule-copy">
-          <strong>{me?.displayName ?? `@${myHandle}`}</strong>
-          <small>
-            {#if me?.focusLabel}<span class="focus-dot" aria-hidden="true"></span>{me.focusLabel}
-            {:else}@{myHandle}{/if}
-          </small>
-        </span>
-      </button>
-    </div>
-  </aside>
-
-  <main class="centre">
-    <header class="centre-head">
-      <div class="centre-head-row">
-        <span class="mobile-wordmark">
-          <Brand flower={30} />
-        </span>
-        <h1>{view === "moliboo" && companion?.name ? companion.name : titles[view]}</h1>
-        {#if view === "home" && scrolled}
-          <button type="button" class="liquid-feed" aria-expanded={pickerOpen} aria-haspopup="true" onclick={() => (pickerOpen = !pickerOpen)}>
-            {feedLabels[feedMode]} <span aria-hidden="true">{pickerOpen ? "▴" : "▾"}</span>
-          </button>
-        {/if}
-        <button type="button" class="icon-button mobile-search" aria-label="Search" onclick={(e) => openPanel("search", e)}>
-          <Icon name="search" size={21} />
-        </button>
-      </div>
-      {#if view === "home" && scrolled && pickerOpen}
-        <nav class="liquid-picker" aria-label="Choose a feed">
-          {#each [["forYou","For You"],["following","Following"],["modules","Modules"]] as [id,label]}
-            <button type="button" class:on={feedMode===id} aria-current={feedMode===id ? "true" : undefined}
-              onclick={() => { pickerOpen=false; setFeedMode(id as FeedMode); }}>{label}</button>
-          {/each}
-          <button type="button" onclick={() => { pickerOpen=false; go("feeds"); }}>My Feeds</button>
-        </nav>
-      {/if}
-      {#if view === "home" && !scrolled}
-        <div class="feed-tabs" role="tablist" aria-label="Feed">
-          {#each [["forYou", "For You"], ["following", "Following"], ["modules", "Modules"]] as [id, label] (id)}
-            <button
-              type="button"
-              role="tab"
-              aria-selected={feedMode === id}
-              class:on={feedMode === id}
-              onclick={() => setFeedMode(id as FeedMode)}
-            >
-              {label}
-            </button>
-          {/each}
-          <div class="feed-filters">
-            <button type="button" class="filters-button" aria-expanded={filtersOpen} onclick={() => (filtersOpen = !filtersOpen)}>
-              Filters{#if activeFeedFilterCount(feedFilters)} <span class="filter-count">{activeFeedFilterCount(feedFilters)}</span>{/if}
-            </button>
-            {#if filtersOpen}
-            <div class="filter-menu" role="group" aria-label="Feed filters">
-              <p>Saved to your modula preferences. They shape the posts loaded here.</p>
-              {#if feedPrefsState === "loading"}
-                <p>Loading your saved filters…</p>
-              {:else if feedPrefsError}
-                <p class="inline-error" role="alert">
-                  Your saved filters could not be loaded, so none are applied. Changing one
-                  saves only that one. {feedPrefsError}
-                </p>
-              {/if}
-              <label><input type="checkbox" checked={feedFilters.mediaOnly} disabled={feedPrefsState === "loading"} onchange={(e) => setFeedFilter("mediaOnly", e.currentTarget.checked)} /> Media only</label>
-              <label><input type="checkbox" checked={feedFilters.hideModulePosts} disabled={feedPrefsState === "loading"} onchange={(e) => setFeedFilter("hideModulePosts", e.currentTarget.checked)} /> Hide module posts</label>
-              {#if filterError}<p class="inline-error" role="alert">{filterError}</p>{/if}
-            </div>
-            {/if}
-          </div>
-        </div>
-      {/if}
-    </header>
+  <main class="centre" id="centre" tabindex="-1">
+    <CentreHead
+      {view} companionName={companion?.name ?? null} {feedMode} onFeedMode={setFeedMode}
+      {feedFilters} onFeedFilter={setFeedFilter} {feedPrefsState} {feedPrefsError} {filterError}
+      {go} {openPanel} loadFeeds={v3.feeds}
+    />
 
     {#if !online}<p class="offline-banner" role="status">You are offline. What is already loaded stays here; nothing will pretend to save until you are back.</p>{/if}
     {#if session.status !== "signed-in" && session.status !== "restoring"}<p class="offline-banner" role="alert">Your session has ended. Sign in again — web sessions are memory-only for now.</p>{/if}
@@ -1147,7 +1023,6 @@
                   onclick={async (e) => {
                     searchQuery = topic.tag ?? topic.label;
                     await openPanel("search", e);
-                    void runSearch();
                   }}
                 >
                   <strong>{topic.label}</strong>
@@ -1231,7 +1106,7 @@
           <SectionState kind="empty" title="Nothing in the loaded pages matches" message="Search and filters look only at activity already loaded here. Load more, or clear them." />
         {/if}
         {#each shownActivity as item (item.id)}
-          <button type="button" class="activity-row" class:unread={!item.readAt} onclick={() => markRead(item)}>
+          <button type="button" class="activity-row" class:unread={!item.readAt} onclick={() => openActivity(item)}>
             {#if item.actor}<Avatar identity={item.actor} size={42} />
             {:else}<span class="activity-mark"><Icon name="activity" size={20} /></span>{/if}
             <span class="activity-copy">
@@ -1448,7 +1323,7 @@
           <SectionState kind="loading" rows={4} />
         {:then module}
           {@const Surfaces = module.default}
-          <Surfaces view={view as never} {api} {v3} {myHandle} {params} onIdentity={openIdentity} onPost={openPost} go={(v) => go(v as View)} />
+          <Surfaces view={view as never} {api} {v3} {myHandle} {params} onIdentity={openIdentity} onPost={openPost} go={(v, p) => go(v as View, p)} />
         {:catch}
           <SectionState kind="error" title="This surface did not load" message="Reloading signs you out for now, so try opening it again from navigation." />
         {/await}
@@ -1456,13 +1331,20 @@
     {:else if DISPATCH_VIEWS.includes(view)}
       <Dispatch {view} {...surface()} />
     {:else if view === "moliboo"}
-      <Moliboo
-        {api}
-        {companion}
-        loadState={companionState === "idle" ? "loading" : companionState}
-        error={companionError}
-        reload={loadMoliboo}
-      />
+      {#await import("./Moliboo.svelte")}
+        <SectionState kind="loading" rows={4} />
+      {:then module}
+        {@const Moliboo = module.default}
+        <Moliboo
+          {api}
+          {companion}
+          loadState={companionState === "idle" ? "loading" : companionState}
+          error={companionError}
+          reload={loadMoliboo}
+        />
+      {:catch}
+        <SectionState kind="error" title="Your Moliboo did not load" message="Try opening this part of modula again from navigation." />
+      {/await}
 
     {:else if view === "settings"}
       <Settings
@@ -1473,6 +1355,7 @@
         email={session.account?.email}
         onSignOut={signOut}
         target={settingsTarget}
+        navigationArrival={settingsArrival}
         surface={surface()}
       />
     {/if}
@@ -1534,30 +1417,13 @@
     <section class="context-card quiet-card">
       <h2>modula on the web</h2>
       <p>
-        Your feed, identity, Hub and Moliboo are real here. Chats, installing modules and
-        staying signed in after a reload are not on the web yet.
+        Your feed, identity, Standard chats, Hub and Moliboo are real here. Encrypted
+        chats, installing modules and staying signed in after a reload are not on the web yet.
       </p>
     </section>
   </aside>
 
-  <nav class="tab-bar" class:tabs-hidden={tabsHidden} aria-label="Main">
-    {@render navButton("home", "Home", "home")}
-    {@render navButton("discover", "Discover", "discover")}
-    {@render navButton("modules", "Modules", "modules")}
-    {@render navButton("activity", "Activity", "activity")}
-    <button
-      type="button"
-      class="nav-item"
-      class:on={view === "identity"}
-      aria-label="Your identity"
-      onclick={() => openIdentity(myHandle)}
-    >
-      <span class="nav-icon">
-        {#if me}<Avatar identity={me} size={27} />{:else}<Icon name="identity" size={23} />{/if}
-      </span>
-      <span class="nav-label">Identity</span>
-    </button>
-  </nav>
+  <TabBar {view} {panel} hidden={tabsHidden} {unread} {me} {myHandle} {go} {openPanel} onIdentity={openIdentity} />
 </div>
 
 {#if panel}
@@ -1583,65 +1449,14 @@
 
     {#if panel === "search"}
       <div class="panel-body search-body">
-        <form class="search-form" onsubmit={runSearch}>
-          <div class="search-field large">
-            <Icon name="search" size={21} />
-            <label class="visually-hidden" for="global-search">Search modula</label>
-            <input
-              id="global-search"
-              type="search"
-              placeholder="A command, person, post or module…"
-              bind:value={searchQuery}
-              bind:this={searchInput}
-            />
-          </div>
-          <label><span class="visually-hidden">Search scope</span><select bind:value={searchScope}><option value="all">Everything</option><option value="profiles">Identities</option><option value="posts">Posts</option><option value="modules">Modules</option></select></label>
-          <button class="button primary" type="submit" disabled={!searchQuery.trim()}>Search modula</button>
-        </form>
-        <p class="palette-hint">Type to find a command, or press Enter to search identities, posts and modules for real.</p>
-        {#if commands.length}
-          <nav class="command-list" aria-label="Commands">
-            {#each commands as command (command.id)}
-              <button type="button" onclick={() => runCommand(command.id)}>
-                <span><strong>{command.label}</strong><small>{command.hint}</small></span>
-                <Icon name="arrow-right" size={16} />
-              </button>
-            {/each}
-          </nav>
-        {/if}
-
-        {#if searchState === "loading"}
-          <SectionState kind="loading" rows={4} />
-        {:else if searchState === "error"}
-          <SectionState kind="error" title="Search did not work" message={searchError} retry={() => runSearch()} />
-        {:else if searchState === "ready" && searchResults.length === 0}
-          <SectionState
-            kind="empty"
-            title="Nothing found"
-            message="No identity, post or module matches that yet."
-          />
-        {:else if searchState === "ready"}
-          <p class="search-count">{searchResults.length} {searchResults.length === 1 ? "result" : "results"}</p>
-          {#each searchResults as result (result.entityType + result.entityId + result.title)}
-            <article class="search-card">
-              <span class="chip">{searchTypeLabel(result.entityType)}</span>
-              <h3>{result.title}</h3>
-              {#if result.affiliations.length}
-                <p class="byline-affiliations">
-                  {#each result.affiliations as name (name)}<span class="chip affiliation">{name}</span>{/each}
-                </p>
-              {/if}
-              {#if result.excerpt}<p>{result.excerpt}</p>{/if}
-              {#if result.createdAt}<small>{longDate(result.createdAt)}</small>{/if}
-            </article>
-          {/each}
-        {:else}
-          <div class="search-intro">
-            <span class="section-state-icon"><Icon name="search" size={26} /></span>
-            <h2>Find your people and your modules</h2>
-            <p>Search across identities, posts and the Product Hub. Press Esc to come back.</p>
-          </div>
-        {/if}
+        {#await import("./domains/search/SearchPanel.svelte")}
+          <SectionState kind="loading" rows={3} />
+        {:then module}
+          {@const SearchPanel = module.default}
+          <SearchPanel {...surface()} onCommand={runCommand} initialQuery={searchQuery} />
+        {:catch}
+          <SectionState kind="error" title="Search did not load" message="Close this panel and open search again. Nothing was searched." />
+        {/await}
       </div>
     {:else}
       <div class="panel-body">

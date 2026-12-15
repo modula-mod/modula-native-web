@@ -180,9 +180,16 @@ export const SETTINGS_SECTIONS = [
   { id: "home", label: "Home", keywords: "feed default following for you modules" },
   { id: "notifications", label: "Notifications", keywords: "likes mentions email digest alerts" },
   { id: "shortcuts", label: "Keyboard shortcuts", keywords: "keys command search palette" },
-  { id: "sessions", label: "Sessions", keywords: "signed in devices security" },
+  { id: "sessions", label: "Account and security", keywords: "signed in devices security password authenticator sessions" },
   { id: "data", label: "Your data", keywords: "export delete account privacy download" },
-  { id: "not-yet", label: "Not on the web yet", keywords: "chats installing payments moliboo chat" },
+  { id: "feed-digests", label: "Feed, digests and units", keywords: "media only module posts replies digest morning weekly announcements time zone units distance temperature" },
+  { id: "privacy", label: "Privacy", keywords: "public likes read receipts typing indicators presence message previews" },
+  { id: "focus", label: "Focus", keywords: "invisible idle online focus presence" },
+  { id: "delivery", label: "Notification delivery", keywords: "frequency grouping quiet hours do not disturb delivery" },
+  { id: "accessibility", label: "Accessibility", keywords: "reduce motion transparency increase contrast" },
+  { id: "data-state", label: "Export and deletion", keywords: "export deletion grace period state" },
+  { id: "help", label: "Help, legal and status", keywords: "legal policies status support cases help" },
+  { id: "not-yet", label: "Not on the web yet", keywords: "encrypted chats calls installing payments moliboo chat" },
 ] as const;
 
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"];

@@ -72,7 +72,7 @@ export const DESTINATIONS: readonly Destination[] = [
   d({ id: "communities", label: "Communities", icon: "identity", keywords: "groups members", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: { label: "Go to Communities", hint: "People together" }, nav: "explore" }),
   d({ id: "reels", label: "Reels", icon: "image", keywords: "video", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: { label: "Go to Reels", hint: "Video posts" }, nav: "explore" }),
   d({ id: "saved", label: "Saved", icon: "save", keywords: "bookmarks collections", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: { label: "Go to Saved", hint: "Saved and collections" }, nav: "yours" }),
-  d({ id: "drafts", label: "Drafts", icon: "compose", keywords: "unfinished write", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: { label: "Go to Drafts", hint: "Unfinished posts" }, nav: "yours" }),
+  d({ id: "drafts", label: "Drafts", icon: "compose", keywords: "unfinished write", params: [], required: 0, owner: "B13", mount: "surfaces", command: { label: "Go to Drafts", hint: "Unfinished posts" }, nav: "yours" }),
   d({ id: "feeds", label: "My Feeds", icon: "pin", keywords: "custom pinned timeline", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: { label: "My Feeds", hint: "Pinned and custom" }, nav: "yours" }),
   d({ id: "topics", label: "Topics", icon: "hashtag", keywords: "hashtags trending", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: { label: "Topics", hint: "Curated feeds" }, nav: "explore" }),
   d({ id: "creator", label: "Creator Studio", icon: "spark", keywords: "analytics insights", params: [], required: 0, owner: "B13", mount: "surfaces", command: { label: "Creator Studio", hint: "Insights" }, nav: "yours" }),
@@ -157,4 +157,40 @@ export function hashFor(view: ViewId, params: RouteParams = {}): string {
     segments.push(encodeURIComponent(value));
   });
   return `#${segments.join("/")}`;
+}
+
+/** The deep-link facts of one notifications row (search.ts
+ *  activityResource / api.ts ActivityItem). */
+export interface ActivityResource {
+  resourceType?: string;
+  resourceId?: string;
+  actorHandle?: string;
+}
+
+/**
+ * Only mappings the deployed writers prove:
+ *   post         comments/service.ts, posts/writes.ts, quotes, reactions
+ *                and post mentions all carry the post id → #post/<id>
+ *   conversation stories/service.ts story reply carries the conversation
+ *                id → #chats/<id>
+ *   profile      profiles/writes.ts follow/follow-request: resourceId is
+ *                the *target* profile id (you), so the door is the actor's
+ *                handle, never the id → #identity/<handle>
+ *   comment (mentions/service.ts: the id is a comment, not its post),
+ *   story, admin_send and anything unknown → null, no invented route.
+ * The server deepLink is native-shaped and deliberately not read.
+ */
+export function activityDestination(
+  resource: ActivityResource,
+): { view: ViewId; params: RouteParams } | null {
+  if (resource.resourceType === "post" && resource.resourceId) {
+    return { view: "post", params: { id: resource.resourceId } };
+  }
+  if (resource.resourceType === "conversation" && resource.resourceId) {
+    return { view: "chats", params: { id: resource.resourceId } };
+  }
+  if (resource.resourceType === "profile" && resource.actorHandle) {
+    return { view: "identity", params: { handle: resource.actorHandle } };
+  }
+  return null;
 }
