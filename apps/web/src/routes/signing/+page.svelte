@@ -5,6 +5,7 @@
   import SigningWelcome from "../../lib/SigningWelcome.svelte";
   import SigningOverview from "../../lib/SigningOverview.svelte";
   import InstallCodes from "../../lib/InstallCodes.svelte";
+  import SigningRecovery from "../../lib/SigningRecovery.svelte";
   import ConfirmIdentity from "../../lib/ConfirmIdentity.svelte";
   import { session } from "../../lib/session.svelte";
   import OperatorPanel from "../../lib/OperatorPanel.svelte";
@@ -248,6 +249,7 @@
     {#if error}<p class="banner banner-error" role="alert">{error}</p>{/if}
     {#if notice}<p class="banner banner-success" role="status">{notice}</p>{/if}
     {#if activeTab === "overview"}<SigningOverview {handle} />{/if}
+    {#if activeTab === "recovery" && handle === "modula.digital"}<SigningRecovery />{/if}
     {#if activeTab === "codes"}<InstallCodes />{/if}
     {#if activeTab === "builders" && isGrantor}<OperatorPanel accountId={snapshot.account?.accountId ?? ""} />{/if}
     {#if activeTab === "publishing"}<PublisherPanel />{/if}

@@ -14,6 +14,7 @@ export const sections = [
   { id: "builders", label: "Builder governance", icon: "people", hint: "Review memberships, sources and product requests." },
   { id: "grants", label: "Signing grants", icon: "key", hint: "Issue, pause or revoke access and inspect the audit history." },
   { id: "approval", label: "Release approval", icon: "check", hint: "Inspect release facts and approve an exact candidate." },
+  { id: "recovery", label: "Vault recovery", icon: "lock", hint: "Check Vault and the signing runner, then follow the recovery steps." },
   { id: "security", label: "Security", icon: "shield", hint: "Set up an authenticator or confirm your identity." },
 ] as const;
 
@@ -22,7 +23,7 @@ export function links(handle: string) {
   return sections.filter(({ id }) => {
     if (id === "builders" || id === "grants") return grantor;
     if (id === "approval") return handle === "modula.digital" || handle === "nicola";
-    if (id === "accounts") return handle === "modula.digital";
+    if (id === "accounts" || id === "recovery") return handle === "modula.digital";
     return true;
   });
 }
