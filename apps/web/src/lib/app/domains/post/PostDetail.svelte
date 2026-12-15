@@ -28,7 +28,11 @@
   let error = $state("");
   let data = $state<PostDetailData | null>(null);
   let comments = $state<DetailComment[]>([]);
+  // Replies have their own state: loading is never "No replies yet", and
+  // the reply form appears only once replies have actually loaded.
+  let commentsState = $state<"loading" | "ready" | "error">("loading");
   let commentsError = $state("");
+  let sectionsLoading = $state(false);
   let shown = $state(100);
   let replies = $state<Record<string, DetailComment[]>>({});
   let repliesError = $state<Record<string, string>>({});
@@ -55,23 +59,57 @@
   let editDraft = $state<string | null>(null);
   const revokes: Array<() => void> = [];
   let alive = true;
+  // Latest request wins, not last to land: a still-pending earlier replies
+  // read must never assign its older list over a refresh that followed a
+  // posted reply, and a superseded whole load writes nothing at all.
+  let loadGeneration = 0;
+  let commentsGeneration = 0;
 
   const mine = $derived(!!data && data.post.author.handle === myHandle && myHandle !== "");
 
-  async function load() {
-    loadState = "loading"; error = ""; sectionErrors = []; commentsError = "";
+  // `first` shows the loading/error section states; a refresh after an
+  // action keeps the list on screen and throws, so the action names the
+  // failure instead of the list vanishing. Either way only the latest
+  // generation may assign.
+  async function loadComments(first: boolean) {
+    const generation = ++commentsGeneration;
+    const isCurrent = () => alive && generation === commentsGeneration;
+    if (first) { commentsState = "loading"; commentsError = ""; }
     try {
-      data = await postApi.detail(id);
+      const value = await postApi.comments(id);
+      if (!isCurrent()) return;
+      comments = value; commentsError = ""; commentsState = "ready";
     } catch (e) {
-      error = appErrorMessage(e); loadState = "error"; return;
+      if (!isCurrent()) return;
+      if (!first) throw e;
+      commentsError = appErrorMessage(e); commentsState = "error";
     }
+  }
+
+  async function load() {
+    const generation = ++loadGeneration;
+    const isCurrent = () => alive && generation === loadGeneration;
+    loadState = "loading"; error = ""; sectionErrors = [];
+    commentsState = "loading"; commentsError = ""; sectionsLoading = false;
+    let detail: PostDetailData;
+    try {
+      detail = await postApi.detail(id);
+    } catch (e) {
+      if (isCurrent()) { error = appErrorMessage(e); loadState = "error"; }
+      return;
+    }
+    if (!isCurrent()) return;
+    data = detail;
     loadState = "ready";
-    const [c, r, p, n, a] = await Promise.allSettled([
-      postApi.comments(id), postApi.reactions(id), postApi.poll(id), postApi.note(id),
-      data.post.kind === "article" ? postApi.article(id) : Promise.resolve(null),
+    // Replies load on their own, not behind the slowest section.
+    void loadComments(true);
+    sectionsLoading = true;
+    const [r, p, n, a] = await Promise.allSettled([
+      postApi.reactions(id), postApi.poll(id), postApi.note(id),
+      detail.post.kind === "article" ? postApi.article(id) : Promise.resolve(null),
     ]);
-    if (!alive) return;
-    if (c.status === "fulfilled") comments = c.value; else commentsError = appErrorMessage(c.reason);
+    if (!isCurrent()) return;
+    sectionsLoading = false;
     if (r.status === "fulfilled") reactions = r.value; else sectionErrors.push(`Reactions: ${appErrorMessage(r.reason)}`);
     if (p.status === "fulfilled") poll = p.value; else sectionErrors.push(`Poll: ${appErrorMessage(p.reason)}`);
     if (n.status === "fulfilled") note = n.value; else sectionErrors.push(`Community notes: ${appErrorMessage(n.reason)}`);
@@ -98,7 +136,7 @@
     busy = key; actionError = ""; notice = "";
     try { await fn(); } catch (e) { actionError = appErrorMessage(e); } finally { busy = ""; }
   }
-  const refreshComments = async () => { comments = await postApi.comments(id); commentsError = ""; };
+  const refreshComments = () => loadComments(false);
   async function loadReplies(rootId: string) {
     try { replies = { ...replies, [rootId]: await postApi.replies(rootId) };
       repliesError = { ...repliesError, [rootId]: "" }; }
@@ -131,6 +169,7 @@
         : data.replyPermission === "followers" ? "followers of the author only" : "mentioned identities only"}.
         The author can always reply; modula decides each attempt.</p>
     {/if}
+    {#if sectionsLoading}<SectionState kind="loading" rows={2} />{/if}
     {#each sectionErrors as e (e)}<p class="inline-error" role="alert">{e}</p>{/each}
     {#if actionError}<p class="inline-error" role="alert">{actionError}</p>{/if}
     {#if notice}<p class="meta" role="status">{notice}</p>{/if}
@@ -266,16 +305,19 @@
           <button class="button secondary" type="button" disabled={busy === "quotes-more"}
             onclick={() => run("quotes-more", async () => {
               const next = await postApi.quotes(id, quotes!.nextCursor);
-              quotes = { ...next, items: [...quotes!.items, ...next.items] }; })}>Load more quotes</button>
+              const seen = new Set(quotes!.items.map((q) => q.id));
+              quotes = { ...next, items: [...quotes!.items, ...next.items.filter((q) => !seen.has(q.id))] }; })}>Load more quotes</button>
         {/if}
       </section>
     {/if}
 
     <section aria-label="Replies">
       <h3>Replies</h3>
-      {#if commentsError}
+      {#if commentsState === "loading"}
+        <SectionState kind="loading" rows={3} />
+      {:else if commentsState === "error"}
         <SectionState kind="error" title="Replies did not load" message={commentsError}
-          retry={() => void run("comments", refreshComments)} />
+          retry={() => void loadComments(true)} />
       {:else if comments.length === 0}
         <p class="meta">No replies yet.</p>
       {:else}
@@ -296,7 +338,7 @@
         {/if}
       {/if}
 
-      {#if replyTo}
+      {#if commentsState === "ready" && replyTo}
         <form class="box" onsubmit={(e) => { e.preventDefault(); void run("reply", async () => {
           await postApi.addReply(replyTo!.commentId, replyDraft);
           const root = replyTo!.rootId; replyTo = null; replyDraft = "";
@@ -309,12 +351,14 @@
           </div>
         </form>
       {/if}
+      {#if commentsState === "ready"}
       <form class="box" onsubmit={(e) => { e.preventDefault(); void run("comment", async () => {
         await postApi.addComment(id, draft); draft = ""; await refreshComments(); }); }}>
         <label for="new-reply">Reply to this post</label>
         <textarea id="new-reply" bind:value={draft} rows="3" maxlength="5000"></textarea>
         <button class="button primary small" type="submit" disabled={!draft.trim() || busy === "comment"}>Reply</button>
       </form>
+      {/if}
     </section>
   </div>
 {/if}

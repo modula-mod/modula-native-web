@@ -113,3 +113,23 @@ test("edits wrapper and no HTML sink / stub marker in the surface", async () => 
   const src = readFileSync("apps/web/src/lib/app/domains/post/PostDetail.svelte", "utf8");
   assert.ok(!src.includes("{@html") && !src.includes("V4-STUB") && !src.includes("renderedHtml"));
 });
+
+test("replies loading is never empty, and only the latest replies read assigns", () => {
+  const source = readFileSync(
+    new URL("../apps/web/src/lib/app/domains/post/PostDetail.svelte", import.meta.url), "utf8");
+  // Explicit states, in order: loading skeleton, error, then empty.
+  const loading = source.indexOf('commentsState === "loading"');
+  const empty = source.indexOf("No replies yet.");
+  assert.ok(loading > -1 && empty > loading);
+  // The reply form exists only once replies have loaded.
+  assert.match(source, /\{#if commentsState === "ready"\}\s*\n\s*<form/);
+  assert.match(source, /commentsState === "ready" && replyTo/);
+  // Generation guard: a pending earlier read cannot overwrite a refresh,
+  // and replies are not bundled behind the slowest section.
+  assert.match(source, /const generation = \+\+commentsGeneration/);
+  assert.match(source, /if \(!isCurrent\(\)\) return;\n\s+comments = value/);
+  assert.equal(source.includes("postApi.comments(id), postApi.reactions"), false);
+  assert.match(source, /sectionsLoading/);
+  // Quotes pagination dedupes by id.
+  assert.match(source, /next\.items\.filter\(\(q\) => !seen\.has\(q\.id\)\)/);
+});
