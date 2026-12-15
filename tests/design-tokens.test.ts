@@ -45,6 +45,44 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+function braced(css: string, marker: string): string {
+  const at = css.indexOf(marker);
+  assert.notEqual(at, -1, marker + " exists");
+  const open = css.indexOf("{", at);
+  let depth = 0;
+  for (let i = open; i < css.length; i++) {
+    if (css[i] === "{") depth++;
+    if (css[i] === "}" && --depth === 0) return css.slice(open + 1, i);
+  }
+  throw new Error("unbalanced braces after " + marker);
+}
+
+function declarations(css: string): Record<string, string> {
+  const body = css.slice(css.indexOf("{") + 1);
+  const out: Record<string, string> = {};
+  for (const m of body.matchAll(/(--[\w-]+|color-scheme)\s*:\s*([^;]+);/g)) {
+    out[m[1]] = m[2].trim();
+  }
+  return out;
+}
+
+// Specificity for the simple root selectors used here: no type selectors,
+// and :not/:is/:has contribute their argument, not themselves. :where would
+// zero its argument, so the contrast test refuses it outright.
+function specificity(selector: string): number[] {
+  const ids = (selector.match(/#/g) ?? []).length;
+  const attrs = (selector.match(/\[[^\]]+\]/g) ?? []).length;
+  const classes = (selector.match(/\.[A-Za-z_-]/g) ?? []).length;
+  const pseudos = [...selector.matchAll(/:([a-z-]+)/g)]
+    .filter((m) => !["not", "is", "has", "where"].includes(m[1])).length;
+  return [ids, attrs + classes + pseudos, 0];
+}
+
+function atLeast(a: number[], b: number[]): boolean {
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return true;
+}
+
 test("tokens carry every contract v3 theme exactly, high contrast included", () => {
   const root = block(":root {");
   for (const [theme, fields] of Object.entries(contract)) {
@@ -86,7 +124,8 @@ test("spacing, type, shape, density, motion and glass tokens match the contract"
     "type-callout": "calc(var(--type-base) * 0.94)",
     "type-caption": "calc(var(--type-base) * 0.76)",
     "type-metric": "calc(var(--type-base) * 1.18)",
-    "radius-s": "10px", "radius-m": "16px", "radius-balanced": "17px",
+    "radius-s": "10px", "radius-control": "12px", "radius-tile": "14px",
+    "radius-m": "16px", "radius-balanced": "17px", "radius-card": "18px",
     "radius-l": "24px", "radius-xl": "26px", "radius-panel": "22px",
     target: "44px", inset: "18px", "field-pad": "14px", "row-spacing": "14px",
     "row-icon": "28px", "row-min": "48px", "hero-h": "260px", cta: "52px",
@@ -104,6 +143,54 @@ test("spacing, type, shape, density, motion and glass tokens match the contract"
   assert.ok(!tokens.includes("data-shape"));
 });
 
+test("system dark is pinned to the dark contract, not a drifting copy", () => {
+  const media = braced(tokens, "@media (prefers-color-scheme: dark)");
+  assert.ok(media.includes(":root:not([data-theme])"), "system dark only without a chosen theme");
+  const systemDark = declarations(media);
+  for (const [name, expected] of Object.entries(contract.dark)) {
+    assert.equal(systemDark["--" + name], expected, "system dark --" + name);
+  }
+  // Every declaration, web mappings included, matches the explicit dark
+  // theme block, so the duplicated block cannot drift in any field.
+  assert.deepEqual(systemDark, declarations(block(':root[data-theme="dark"]')));
+});
+
+test("increased contrast wins the cascade for every theme", () => {
+  const themeSelectors = [...new Set(
+    tokens.match(/:root(?:\[data-theme="[^"]+"\]|:not\(\[data-theme\]\))/g) ?? [],
+  )];
+  assert.ok(themeSelectors.length >= 8, "themed and system-dark selectors found");
+  const strongest = themeSelectors.map(specificity)
+    .reduce((a, b) => (atLeast(a, b) ? a : b));
+  assert.deepEqual(strongest, [0, 2, 0], "theme selectors are 0,2,0");
+  const pair = {
+    "--text-2": "var(--text-2-hc)",
+    "--text-3": "var(--text-2-hc)",
+    "--separator": "var(--separator-hc)",
+  };
+
+  // OS increased contrast: a plain root rule (0,1,0) loses to the theme
+  // selectors however late it loads, so assert the selectors themselves,
+  // their specificity and that they cover themed and unthemed roots.
+  const media = braced(shell, "@media (prefers-contrast: more)");
+  const selectors = media.slice(0, media.indexOf("{")).split(",").map((s) => s.trim());
+  assert.ok(selectors.every((s) => s.startsWith(":root") && !s.includes(":where")));
+  for (const selector of selectors) {
+    assert.ok(atLeast(specificity(selector), strongest),
+      selector + " at least ties the theme selectors");
+  }
+  assert.ok(selectors.some((s) => s.includes(":not([data-theme])")), "unthemed root covered");
+  assert.ok(selectors.some((s) => s.includes("[data-theme]") && !s.includes(":not(")),
+    "themed root covered");
+  assert.deepEqual(declarations(media), pair);
+  assert.ok(shell.indexOf("@media (prefers-contrast: more)")
+    > shell.indexOf('@import "./styles/tokens.css";'), "contrast loads after tokens");
+
+  // The in-app setting carries the same contract pair at tying specificity.
+  assert.ok(atLeast(specificity(":root[data-increase-contrast]"), strongest));
+  assert.deepEqual(declarations(braced(shell, ":root[data-increase-contrast]")), pair);
+});
+
 test("cascade is tokens, then base, then shell, and raw hex lives only in tokens", () => {
   const imports = [...shell.matchAll(/@import "([^"]+)";/g)].map((m) => m[1]);
   assert.deepEqual(imports, ["./styles/tokens.css", "./styles/base.css"]);
@@ -111,9 +198,8 @@ test("cascade is tokens, then base, then shell, and raw hex lives only in tokens
   for (const [name, css] of [["base", base], ["shell", shell]] as const) {
     assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(css), name + " has no raw hex");
   }
-  // Increased contrast uses the contract pair, not a grey collapse.
-  assert.match(shell, /--text-2: var\(--text-2-hc\)/);
-  assert.match(shell, /--separator: var\(--separator-hc\)/);
+  // Increased contrast selectors and the contract pair are pinned by the
+  // cascade test above; the old grey collapse must not return.
   assert.ok(!shell.includes("127 127 127"));
   assert.match(base, /:focus-visible/);
   assert.match(base, /font-size: 1\.0625rem/);

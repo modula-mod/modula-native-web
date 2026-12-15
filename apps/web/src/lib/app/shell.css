@@ -964,8 +964,16 @@
   backdrop-filter: none; -webkit-backdrop-filter: none;
 }
 
+/* Increased contrast must at least tie the theme selectors in tokens.css:
+   themed and system-dark roots are both specificity 0,2,0, so a plain root
+   rule loses to them despite coming later. Name both root shapes; this
+   file loads after the token imports, so the tie resolves here. */
 @media (prefers-contrast: more) {
-  :root { --text-2: var(--text-2-hc); --text-3: var(--text-2-hc); --separator: var(--separator-hc); }
+  :root:not([data-theme]),
+  :root[data-theme] {
+    --text-2: var(--text-2-hc); --text-3: var(--text-2-hc);
+    --separator: var(--separator-hc);
+  }
 }
 :root[data-increase-contrast] {
   --text-2: var(--text-2-hc); --text-3: var(--text-2-hc);

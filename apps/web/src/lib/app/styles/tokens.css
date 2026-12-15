@@ -68,14 +68,16 @@
   --leading-caption: 1.35;
 
   /* Radius: contract small/medium/balanced/large/xl, plus the native layout
-     control, tile, card and panel radii. Balanced is the only card shape
-     shipped; no shape setting exists until appearance prefs really carry it. */
+     control 12, tile 14, card 18 and panel 22. Balanced 17 is the native
+     interface-shape radius, a different token from the 18 layout card, so
+     both are kept and pinned separately. No shape setting exists until
+     appearance prefs really carry one. */
   --radius-s: 10px;
   --radius-control: 12px;
   --radius-tile: 14px;
   --radius-m: 16px;
   --radius-balanced: 17px;
-  --radius-card: 17px;
+  --radius-card: 18px;
   --radius-panel: 22px;
   --radius-l: 24px;
   --radius-xl: 26px;
