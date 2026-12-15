@@ -247,7 +247,7 @@
   <SectionState kind="empty" title="This draft has already been published"
     message="Published drafts cannot be edited. Nothing here would change the post." />
   {#if draft.publishedPostId}
-    <p class="centre"><button class="button primary" type="button" onclick={() => onPost(draft!.publishedPostId!)}>Open the post</button></p>
+    <p class="centred-row"><button class="button primary" type="button" onclick={() => onPost(draft!.publishedPostId!)}>Open the post</button></p>
   {/if}
 {:else}
   <section class="compose" aria-label="Compose">
@@ -275,7 +275,7 @@
     {/if}
 
     {#if url && !publishedId}
-      <div class="panel">
+      <div class="domain-card">
         <div class="row spread">
           <strong>Link in your text</strong>
           <button class="button secondary small" type="button" disabled={Boolean(busy)}
@@ -320,7 +320,7 @@
     {#if draft?.content.length}
       <p class="honest-note">This draft carries {draft.content.length} attachment{draft.content.length === 1 ? "" : "s"} from your phone ({draft.content.map((c) => c.type).join(", ")}). The web keeps them exactly as they are — it cannot preview or change them yet.</p>
     {:else if !draft && !publishedId}
-      <div class="panel">
+      <div class="domain-card">
         <strong>One image</strong>
         {#if picked}
           <img class="preview" src={picked.preview} alt={altText || "Image you chose"} />
@@ -340,7 +340,7 @@
     {/if}
 
     {#if !publishedId || pollPending}
-      <div class="panel">
+      <div class="domain-card">
         <label class="check"><input type="checkbox" bind:checked={pollOn} disabled={pollPending} /> Add a poll</label>
         {#if pollOn}
           <p class="quiet">Your post text is the question. The poll is added straight after the post is published.</p>
@@ -399,7 +399,7 @@
       </div>
 
       {#if !draft}
-        <div class="panel">
+        <div class="domain-card">
           <strong>Schedule instead</strong>
           {#if capsError}
             <p class="inline-error">Scheduling limits would not load: {capsError}</p>
@@ -462,7 +462,7 @@
             </article>
           {/each}
           {#if more}
-            <p class="centre"><button class="button secondary" type="button" disabled={Boolean(busy)} onclick={loadMore}>Load more</button></p>
+            <p class="centred-row"><button class="button secondary" type="button" disabled={Boolean(busy)} onclick={loadMore}>Load more</button></p>
           {/if}
         {/if}
       </section>
@@ -475,13 +475,13 @@
   .who, .quiet { color: var(--text-2); font-size: 0.94rem; line-height: 1.45; }
   .break { overflow-wrap: anywhere; }
   .warn { color: var(--warning); font-size: 0.94rem; }
-  .panel { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--separator);
+  .domain-card { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--separator);
     border-radius: var(--radius-l); background: var(--surface); }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .spread { justify-content: space-between; }
   .grow { flex: 1; min-width: 200px; }
-  .centre { display: flex; justify-content: center; }
+  .centred-row { display: flex; justify-content: center; }
   .check { display: flex; gap: 10px; align-items: center; min-height: 44px; font-weight: 650; }
   .check input { width: 20px; height: 20px; accent-color: var(--accent); }
   .chip-button { min-height: 44px; padding: 0 14px; border: 1px solid var(--separator);
@@ -495,6 +495,6 @@
   .scheduled { display: grid; gap: 12px; }
   .scheduled h3 { margin: 0; }
   .item { display: grid; gap: 6px; padding: 14px 0; border-block-end: 1px solid var(--separator); }
-  .item p, .panel p { margin: 0; overflow-wrap: anywhere; }
+  .item p, .domain-card p { margin: 0; overflow-wrap: anywhere; }
   small { color: var(--text-3); }
 </style>

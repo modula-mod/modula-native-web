@@ -110,3 +110,15 @@ test("leaf components: lazy loads, no pill, inert hidden bar, honest errors", ()
   assert.match(tabs, /inert=\{effectiveHidden\}/);
   assert.match(tabs, /aria-hidden=\{effectiveHidden/);
 });
+
+test("domain cards never reuse the shell full-body panel class", () => {
+  // shell.css .panel is position:fixed inset:0 (Modules/Search). A scoped
+  // .panel in a leaf still matches that global rule, which turned compose
+  // into a blank full-screen card in the fixture screenshots.
+  for (const f of ["domains/compose/Compose.svelte", "domains/identity/IdentityExtra.svelte",
+    "domains/settings-core/Security.svelte"]) {
+    const src = readFileSync(`apps/web/src/lib/app/${f}`, "utf8");
+    assert.ok(!src.includes('class="panel"'), f);
+    assert.ok(src.includes("domain-card"), f);
+  }
+});

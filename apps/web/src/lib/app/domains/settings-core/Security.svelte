@@ -132,7 +132,7 @@
     {/if}
   </div>
   {#if flow === "password"}
-    <form class="panel" onsubmit={(e) => { e.preventDefault(); changePassword(); }}>
+    <form class="domain-card" onsubmit={(e) => { e.preventDefault(); changePassword(); }}>
       <div class="field"><label for="pw-current">Current password</label>
         <input id="pw-current" disabled={busy} type="password" autocomplete="current-password" bind:value={current} /></div>
       <div class="field"><label for="pw-next">New password <small>at least 10 characters</small></label>
@@ -179,7 +179,7 @@
     </p>
 
     {#if flow === "enroll"}
-      <form class="panel" onsubmit={(e) => { e.preventDefault(); beginEnroll(); }}>
+      <form class="domain-card" onsubmit={(e) => { e.preventDefault(); beginEnroll(); }}>
         <div class="field"><label for="enroll-pw">Confirm your password</label>
           <input id="enroll-pw" disabled={busy} type="password" autocomplete="current-password" bind:value={confirmPassword} /></div>
         <div class="actions">
@@ -188,7 +188,7 @@
         </div>
       </form>
     {:else if flow === "verify" && enrollment}
-      <form class="panel" onsubmit={(e) => { e.preventDefault(); verify(); }}>
+      <form class="domain-card" onsubmit={(e) => { e.preventDefault(); verify(); }}>
         <p class="settings-note">
           Scan this with your authenticator app, then enter the code it shows.
           {#if enrollment.expiresAt}This set-up expires at {new Date(enrollment.expiresAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.{/if}
@@ -202,7 +202,7 @@
         </div>
       </form>
     {:else if flow === "disable"}
-      <form class="panel" onsubmit={(e) => { e.preventDefault(); disable(); }}>
+      <form class="domain-card" onsubmit={(e) => { e.preventDefault(); disable(); }}>
         <p class="settings-note">Your recovery codes stop working too. A code from the app is required — a password alone cannot turn this off.</p>
         <div class="field"><label for="disable-code">Code from your app</label>
           <input id="disable-code" disabled={busy} inputmode="numeric" autocomplete="one-time-code" bind:value={code} /></div>
@@ -225,7 +225,7 @@
           {/if}
         </div>
         {#if flow === "regenerate"}
-          <form class="panel" onsubmit={(e) => { e.preventDefault(); regenerate(); }}>
+          <form class="domain-card" onsubmit={(e) => { e.preventDefault(); regenerate(); }}>
             <p class="settings-note">The old set stops working the moment the new one is made.</p>
             <div class="field"><label for="regen-code">Code from your app</label>
               <input id="regen-code" disabled={busy} inputmode="numeric" autocomplete="one-time-code" bind:value={code} /></div>
@@ -256,7 +256,7 @@
       {/if}
     </div>
     {#if flow === "revoke"}
-      <form class="panel" onsubmit={(e) => { e.preventDefault(); revoke(); }}>
+      <form class="domain-card" onsubmit={(e) => { e.preventDefault(); revoke(); }}>
         <div class="field"><label for="revoke-pw">Confirm your password</label>
           <input id="revoke-pw" disabled={busy} type="password" autocomplete="current-password" bind:value={confirmPassword} /></div>
         <div class="actions">
@@ -271,7 +271,7 @@
 <style>
   .block { display: grid; gap: 10px; scroll-margin-top: 96px; }
   .block:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-m); }
-  .panel { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--canvas); }
+  .domain-card { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--canvas); }
   .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
   .qr { justify-self: start; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface); padding: 8px; }
   .codes { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--accent); border-radius: var(--radius-m); background: var(--tint); }

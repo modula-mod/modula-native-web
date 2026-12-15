@@ -382,7 +382,7 @@
     </nav>
 
     {#if panel === "focus"}
-      <div class="panel">
+      <div class="domain-card">
         {#if focus.state === "loading"}<SectionState kind="loading" rows={2} />
         {:else if focus.state === "error"}
           {@render failure("Focus did not load", focus.error, () => load((v) => (focus = v), () => identityApi.focus(), requests.capture()))}
@@ -406,7 +406,7 @@
         {/if}
       </div>
     {:else if panel === "settings"}
-      <form class="panel" onsubmit={saveSettings}>
+      <form class="domain-card" onsubmit={saveSettings}>
         <div class="field">
           <label for="identity-pronouns">Pronouns</label>
           <input id="identity-pronouns" maxlength="80" bind:value={pronouns} />
@@ -433,7 +433,7 @@
         </div>
       </form>
     {:else if panel === "pages"}
-      <div class="panel">
+      <div class="domain-card">
         <h3>Your pages</h3>
         {#if pages.state === "loading"}<SectionState kind="loading" rows={2} />
         {:else if pages.state === "error"}
@@ -495,14 +495,14 @@
         {:else if affiliations.value}<p class="note">No affiliations yet.</p>{/if}
       </div>
     {:else if panel === "safety"}
-      <div class="panel">
+      <div class="domain-card">
         <h3>Blocked</h3>
         {@render relationList("blocks", blocks, "You have not blocked anyone.", () => load((v) => (blocks = v), () => identityApi.blocks(), requests.capture()))}
         <h3>Muted</h3>
         {@render relationList("mutes", mutes, "You have not muted anyone.", () => load((v) => (mutes = v), () => identityApi.mutes(), requests.capture()))}
       </div>
     {:else if panel === "verification"}
-      <div class="panel">
+      <div class="domain-card">
         {#if verification.state === "loading"}<SectionState kind="loading" rows={2} />
         {:else if verification.state === "error"}
           {@render failure("Verification did not load", verification.error, () => load((v) => (verification = v), () => identityApi.verification(), requests.capture()))}
@@ -581,7 +581,7 @@
     outline: 3px solid var(--accent); outline-offset: 2px;
   }
   .text-act { padding: 0; border: 0; background: none; color: var(--accent-strong); }
-  .about, .panel {
+  .about, .domain-card {
     border: 1px solid var(--separator); border-radius: var(--radius-m);
     background: var(--surface); padding: 0.75rem 1rem;
   }
@@ -591,8 +591,8 @@
   dt { color: var(--text-3); font-weight: 600; }
   dd { margin: 0; overflow-wrap: anywhere; }
   dd small, li small { display: block; color: var(--text-3); }
-  .panel { display: grid; gap: 0.75rem; }
-  .panel h3, .panel p { margin: 0; }
+  .domain-card { display: grid; gap: 0.75rem; }
+  .domain-card h3, .domain-card p { margin: 0; }
   .note { color: var(--text-2); margin: 0; }
   .notice { color: var(--success); margin: 0; font-weight: 600; }
   .error { color: var(--danger); margin: 0; font-weight: 600; }
