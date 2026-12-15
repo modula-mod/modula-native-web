@@ -17,8 +17,9 @@
     type Product,
   } from "./api";
   import { createRequestSequencer } from "./requests";
+  import type { HandleCheck, ProductDetail, Simple, V3Api } from "./v3";
 
-  let { api }: { api: AppApi } = $props();
+  let { api, v3 }: { api: AppApi; v3: V3Api } = $props();
 
   let loadState = $state<"loading" | "ready" | "error">("loading");
   let error = $state("");
@@ -29,6 +30,34 @@
   let installed = $state<Installed[]>([]);
   let selected = $state("all");
   let query = $state("");
+  let detail = $state<ProductDetail | null>(null);
+  let detailError = $state("");
+  let nextCursor = $state<string | null>(null);
+  let games = $state<Simple[]>([]);
+  let categories = $state<Simple[]>([]);
+  let gubicError = $state("");
+  let handle = $state("");
+  let handleResult = $state<HandleCheck | null>(null);
+  let watchlist = $state<HandleCheck[]>([]);
+  let handleError = $state("");
+  let busy = $state(false);
+  async function openDetail(product: Product) {
+    detail = null; detailError = ""; busy = true;
+    try { detail = await v3.productDetail(product.moduleId); }
+    catch (e) { detailError = appErrorMessage(e); }
+    finally { busy = false; }
+  }
+  async function moreProducts() {
+    if (!nextCursor || busy) return; busy = true;
+    try { const p = await v3.productsPage(nextCursor); const seen=new Set(products.map(x=>x.moduleId)); products=[...products,...p.items.filter(x=>!seen.has(x.moduleId))]; nextCursor=p.nextCursor; catalogueTruncated=p.nextCursor!==null; }
+    catch(e){detailError=appErrorMessage(e)} finally{busy=false}
+  }
+  async function loadDoors() {
+    const g=await v3.gubic(); games=g.games; categories=g.categories; if(g.error) gubicError=appErrorMessage(g.error);
+    try{watchlist=await v3.watchlist()}catch(e){handleError=appErrorMessage(e)}
+  }
+  async function checkHandle(event: SubmitEvent){event.preventDefault();busy=true;handleError="";try{handleResult=await v3.checkHandle(handle)}catch(e){handleError=appErrorMessage(e)}finally{busy=false}}
+
 
   const districts = $derived(deriveDistricts(products));
   const installedById = $derived(new Map(installed.map((i) => [i.moduleId, i])));
@@ -56,7 +85,7 @@
     else installedError = appErrorMessage(mine.reason);
     if (catalogue.status === "fulfilled") {
       products = catalogue.value.items;
-      catalogueTruncated = catalogue.value.nextCursor !== null;
+      catalogueTruncated = catalogue.value.nextCursor !== null; nextCursor = catalogue.value.nextCursor;
       loadState = "ready";
     } else {
       error = appErrorMessage(catalogue.reason);
@@ -65,7 +94,7 @@
   }
 
   onMount(() => {
-    void load();
+    void load(); void loadDoors();
   });
 </script>
 
@@ -91,12 +120,6 @@
     <SectionState kind="loading" rows={4} />
   {:else if loadState === "error"}
     <SectionState kind="error" title="The Hub did not load" message={error} retry={load} />
-  {:else if products.length === 0}
-    <SectionState
-      kind="empty"
-      title="Nothing is listed yet"
-      message="When modules, games and panels are published, they will live here."
-    />
   {:else}
     {#if installedError}
       <p class="inline-error" role="alert">
@@ -104,6 +127,44 @@
       </p>
     {/if}
 
+    {#if detailError}<p class="inline-error" role="alert">{detailError}</p>{/if}
+    {#if busy && !detail}<SectionState kind="loading" rows={2} />{/if}
+    {#if detail}
+      <section class="product-detail" aria-label="{detail.product.name} details">
+        <button class="text-link" type="button" onclick={() => (detail = null)}>← Product Hub</button>
+        <span class="product-mark" class:gubic={detail.product.productKind === "game"}><Icon name={detail.product.productKind === "game" ? "spark" : "modules"} size={30} /></span>
+        <h3>{detail.product.name}</h3><p>{detail.product.description}</p>
+        <p class="product-meta">{trustLabel(detail.product.trustLevel)}{detail.product.publisherName ? ` · ${detail.product.publisherName}` : ""} · {detail.product.productKind}</p>
+        <p><span class="chip quiet">{productStateLabel(detail.product, installedById.get(detail.product.moduleId))}</span></p>
+        <p class="hub-note">Vault Notes is the only genuinely downloadable product today, and no downloaded contribution runs on the web yet. There is no install or run button here until that is proven.</p>
+        {#if detail.platforms.length}<h4>Platforms</h4><p>{detail.platforms.join(", ")}</p>{/if}
+        {#if detail.permissions.length}<h4>Permissions asked for</h4><ul>{#each detail.permissions as x}<li>{x}</li>{/each}</ul>{/if}
+        {#if detail.publisher}<h4>Publisher</h4><p><strong>{detail.publisher.title}</strong>{detail.publisher.description ? ` — ${detail.publisher.description}` : ""}</p>{/if}
+        <h4>Versions</h4>
+        {#if detail.versions.length}{#each detail.versions as v}<article class="v3-row"><div><strong>{v.title}</strong><p>{v.description}</p><small>{v.meta}</small></div></article>{/each}
+        {:else}<p>No public versions were returned.</p>{/if}
+        <h4>Reviews</h4>
+        {#if detail.reviews.length}{#each detail.reviews as r}<article class="v3-row"><div><strong>{r.title}</strong> <small>{r.meta}</small><p>{r.description}</p></div></article>{/each}
+        {:else}<p>No reviews yet — no invented ratings.</p>{/if}
+      </section>
+    {:else if selected === "gubic"}
+      <section class="product-detail"><p class="eyebrow">Gubic</p><h3>Games inside modula</h3>
+      <p>Real Gubic catalogue results only. Games do not install or run in this browser yet.</p>
+      {#if gubicError}<p class="inline-error" role="alert">{gubicError}</p>{/if}
+      {#if categories.length}<div class="chip-row">{#each categories as c}<span class="chip quiet">{c.title}</span>{/each}</div>{/if}
+      {#if games.length}<div class="v3-grid">{#each games as g}<article class="v3-card"><strong>{g.title}</strong><span>{g.description}</span><small>{g.meta}</small></article>{/each}</div>
+      {:else}<SectionState kind="empty" title="No games listed yet" message="Gubic is here, but the live catalogue returned no games." />{/if}
+      <button class="text-link" onclick={() => (selected="all")}>← All districts</button></section>
+    {:else if selected === "handles"}
+      <section class="product-detail"><p class="eyebrow">Handles</p><h3>Check a handle</h3>
+      <p>One exact handle at a time. This is a check and private watchlist — nothing here buys, sells or reserves a name.</p>
+      <form class="v3-compose" onsubmit={checkHandle}><label>Handle<input bind:value={handle} maxlength="64" placeholder="@name" required /></label><button class="button primary" disabled={busy}>Check</button></form>
+      {#if handleError}<p class="inline-error" role="alert">{handleError}</p>{/if}
+      {#if handleResult}<article class="v3-row"><div><strong>@{handleResult.handle}</strong><p>{handleResult.status}{handleResult.rarity ? ` · ${handleResult.rarity}` : ""}</p></div>
+      <button class="button secondary small" onclick={async()=>{await v3.watchHandle(handleResult!.handle,!handleResult!.watching);watchlist=await v3.watchlist();handleResult={...handleResult!,watching:!handleResult!.watching}}}>{handleResult.watching?"Unwatch":"Watch"}</button></article>{/if}
+      <h4>Your watchlist</h4>{#if watchlist.length}{#each watchlist as w}<p>@{w.handle} <small>{w.status}{w.rarity?` · ${w.rarity}`:""}</small></p>{/each}{:else}<p>Nothing watched yet.</p>{/if}
+      <button class="text-link" onclick={() => (selected="all")}>← All districts</button></section>
+    {:else}
     <div class="hub-layout">
       <nav class="district-rail" aria-label="Product Hub districts">
         <button type="button" class:on={selected === "all"} onclick={() => (selected = "all")}>
@@ -118,6 +179,8 @@
             <span>{district.title}</span><span class="district-count">{district.items.length}</span>
           </button>
         {/each}
+        <button type="button" class:on={selected === "gubic"} onclick={() => (selected = "gubic")}><span>Gubic</span><span class="district-count">{games.length}</span></button>
+        <button type="button" class:on={selected === "handles"} onclick={() => (selected = "handles")}><span>Handles</span><span class="district-count">{watchlist.length}</span></button>
         {#if installed.length}
           <button type="button" class:on={selected === "yours"} onclick={() => (selected = "yours")}>
             <span>Yours</span><span class="district-count">{installed.length}</span>
@@ -152,6 +215,7 @@
                   <span class="chip" class:quiet={!product.installable && !mine} class:yours={Boolean(mine)}>
                     {productStateLabel(product, mine)}
                   </span>
+                  <button class="text-link" type="button" onclick={() => openDetail(product)}>Details</button>
                   {#if mine?.permissionReviewRequired}
                     <span class="chip warn">Permissions to review in the app</span>
                   {/if}
@@ -162,10 +226,7 @@
         {/if}
 
         {#if catalogueTruncated}
-          <p class="hub-note">
-            This is the first {products.length} in the catalogue, not all of it — the web does
-            not page through the rest yet.
-          </p>
+          <p class="load-more"><button class="button secondary" disabled={busy} onclick={moreProducts}>Load more of the catalogue</button></p>
         {/if}
         {#if selected === "yours" && installed.length > yours.length}
           <p class="hub-note">
@@ -179,5 +240,6 @@
         {/if}
       </div>
     </div>
+    {/if}
   {/if}
 </div>

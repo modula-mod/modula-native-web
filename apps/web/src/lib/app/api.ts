@@ -567,10 +567,10 @@ export interface SearchCard {
   affiliations: string[];
 }
 
-export function searchPath(query: string, limit = 20): string {
+export function searchPath(query: string, limit = 20, type = "all"): string {
   const params = new URLSearchParams({
     q: query.trim(),
-    type: "all",
+    type: ["all","posts","profiles","modules"].includes(type) ? type : "all",
     limit: String(Math.min(50, Math.max(1, limit))),
   });
   return `/v1/search?${params.toString()}`;
@@ -1039,8 +1039,8 @@ export function createAppApi(session: SessionLike, fetchFn: FetchFn = defaultFet
       });
       return { ...page, items: page.items.filter((p) => p.id !== "") };
     },
-    async search(query: string): Promise<SearchCard[]> {
-      const r = row(await get(searchPath(query)));
+    async search(query: string, type = "all"): Promise<SearchCard[]> {
+      const r = row(await get(searchPath(query, 20, type)));
       return rows(r.results).map((entry) => ({
         entityType: str(entry.entityType) ?? "result",
         entityId: str(entry.entityId) ?? "",

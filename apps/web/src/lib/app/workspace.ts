@@ -12,7 +12,7 @@ export function brandCase(value: string): string {
 
 export type CommandId =
   | "home" | "discover" | "activity" | "modules" | "moliboo" | "identity"
-  | "settings" | "post" | "shortcuts" | "sidebar"
+  | "settings" | "channels" | "communities" | "reels" | "saved" | "drafts" | "feeds" | "topics" | "board" | "creator" | "post" | "shortcuts" | "sidebar"
   | "settings-appearance" | "settings-notifications" | "settings-data";
 
 export interface Command { id: CommandId; label: string; hint: string; keywords: string }
@@ -25,6 +25,14 @@ export const COMMANDS: Command[] = [
   { id: "modules", label: "Open Modules", hint: "Product Hub", keywords: "hub games catalogue gubic" },
   { id: "moliboo", label: "Visit your Moliboo", hint: "Genesis and certificate", keywords: "companion certificate traits" },
   { id: "identity", label: "Your identity", hint: "How you appear", keywords: "account handle focus" },
+  { id: "channels", label: "Go to Channels", hint: "Creator announcements", keywords: "broadcast follow polls" },
+  { id: "communities", label: "Go to Communities", hint: "People together", keywords: "groups members" },
+  { id: "reels", label: "Go to Reels", hint: "Video posts", keywords: "video" },
+  { id: "saved", label: "Go to Saved", hint: "Saved and collections", keywords: "bookmarks collections" },
+  { id: "drafts", label: "Go to Drafts", hint: "Unfinished posts", keywords: "unfinished write" },
+  { id: "feeds", label: "My Feeds", hint: "Pinned and custom", keywords: "custom pinned timeline" },
+  { id: "topics", label: "Topics", hint: "Curated feeds", keywords: "hashtags trending" },
+  { id: "creator", label: "Creator Studio", hint: "Insights", keywords: "analytics insights" },
   { id: "settings", label: "Settings", hint: "Search every setting", keywords: "preferences options" },
   { id: "settings-appearance", label: "Appearance and themes", hint: "Settings", keywords: "dark light oled density direction rtl" },
   { id: "settings-notifications", label: "Notification choices", hint: "Settings", keywords: "alerts email digest" },
