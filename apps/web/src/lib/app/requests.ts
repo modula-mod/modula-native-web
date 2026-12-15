@@ -32,3 +32,24 @@ export function createRequestSequencer(): RequestSequencer {
     },
   };
 }
+
+/** Run work as the latest generation of a surface. A response that a
+ *  newer load has staled comes back as { stale: true } — never assigned,
+ *  never reported — and a staled failure is swallowed the same way, so a
+ *  slow earlier request can neither overwrite nor error over what the
+ *  person is looking at now. A current failure still throws. */
+export type LatestResult<T> = { stale: true } | { stale: false; value: T };
+
+export async function runLatest<T>(
+  sequencer: RequestSequencer,
+  work: () => Promise<T>,
+): Promise<LatestResult<T>> {
+  const isCurrent = sequencer.begin();
+  try {
+    const value = await work();
+    return isCurrent() ? { stale: false, value } : { stale: true };
+  } catch (e) {
+    if (!isCurrent()) return { stale: true };
+    throw e;
+  }
+}

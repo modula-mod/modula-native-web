@@ -13,6 +13,7 @@ import {
   storyRingLabel,
 } from "../apps/web/src/lib/app/v3";
 import type { Product, SessionLike } from "../apps/web/src/lib/app/api";
+import { createRequestSequencer, runLatest } from "../apps/web/src/lib/app/requests";
 
 // Every fixture below is the fd79f336 source-handler DTO, field for field
 // (feeds FeedItem, audio {rooms}, creator totals, stories ringState,
@@ -503,4 +504,81 @@ test("surfaces sequence requests and continue collection and draft cursors", () 
   assert.match(surfaces, /Load more drafts/);
   assert.match(surfaces, /detailError/, "a failed detail load is an error, not an empty list");
   assert.match(surfaces, /unavailableCollectionItems/);
+});
+
+// --- Sequencing races (PR #17 review 6360308925) ---
+// 1. Create channel/community called the busy-guarded opener inside act(),
+//    which had already set busy, so a successful create silently no-oped.
+// 2. Hub detail had no generation at all: a slow product A could land
+//    after B and overwrite it (and clear busy early); checkHandle had no
+//    busy guard on submit.
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+test("runLatest: a slow earlier response never overwrites the later pick", async () => {
+  const sequencer = createRequestSequencer();
+  const slowA = deferred<string>();
+  // The Hub detail pattern end to end: pick A, then B while A is in flight.
+  let detail: string | null = null;
+  let detailBusy = false;
+  const open = async (work: () => Promise<string>) => {
+    detail = null; detailBusy = true;
+    let stale = false;
+    try {
+      const result = await runLatest(sequencer, work);
+      stale = result.stale;
+      if (!result.stale) detail = result.value;
+    } finally { if (!stale) detailBusy = false; }
+  };
+  const a = open(() => slowA.promise);
+  await open(async () => "B");
+  assert.equal(detail, "B");
+  assert.equal(detailBusy, false);
+  slowA.resolve("A");
+  await a;
+  assert.equal(detail, "B", "slow A landing last must not overwrite B");
+});
+
+test("runLatest: a staled failure is swallowed, a current one throws", async () => {
+  const sequencer = createRequestSequencer();
+  const slowA = deferred<string>();
+  const a = runLatest(sequencer, () => slowA.promise);
+  assert.deepEqual(await runLatest(sequencer, async () => "B"), { stale: false, value: "B" });
+  slowA.reject(new Error("A failed late"));
+  assert.deepEqual(await a, { stale: true }, "a staled error never reports over the current view");
+  await assert.rejects(
+    runLatest(sequencer, async () => { throw new Error("current failure"); }),
+    /current failure/,
+  );
+});
+
+test("create opens only after act clears busy; Hub detail and handle check are guarded", () => {
+  const surfaces = src("Surfaces.svelte");
+  // act() hands the created record back instead of swallowing it.
+  assert.match(surfaces, /async function act<T>\(/);
+  assert.match(surfaces, /return await fn\(\)/);
+  // No create callback may call a busy-guarded opener from inside act().
+  for (const line of surfaces.split("\n")) {
+    if (line.includes('act("create"')) {
+      assert.ok(!/openChannel|openCommunity/.test(line), `opener inside act: ${line}`);
+    }
+  }
+  assert.match(surfaces, /if\(created\)await openChannel\(created\)/);
+  assert.match(surfaces, /if\(created\)await openCommunity\(created\)/);
+  assert.match(surfaces, /onsubmit=\{createChannelAndOpen\}/);
+  assert.match(surfaces, /onsubmit=\{createCommunityAndOpen\}/);
+  assert.equal(surfaces.match(/disabled=\{!!busy\}>Create<\/button>/g)?.length, 2);
+
+  const hub = src("Hub.svelte");
+  assert.match(hub, /runLatest\(detailRequests, \(\) => v3\.productDetail\(product\)\)/);
+  assert.match(hub, /if \(!result\.stale\) detail = result\.value/);
+  assert.match(hub, /if \(!stale\) detailBusy = false/, "a staled detail never clears the loading state");
+  assert.match(hub, /\{#if detailBusy && !detail\}/);
+  assert.match(hub, /async function checkHandle[\s\S]*?if \(busy\) return;/);
+  assert.ok(!/catch\(e\)\{detailError/.test(hub), "catalogue paging keeps its own error");
 });

@@ -16,7 +16,7 @@
     type Installed,
     type Product,
   } from "./api";
-  import { createRequestSequencer } from "./requests";
+  import { createRequestSequencer, runLatest } from "./requests";
   import { rarityLabel, type Gubic, type HandleCheck, type ProductDetail, type V3Api } from "./v3";
 
   let { api, v3 }: { api: AppApi; v3: V3Api } = $props();
@@ -42,22 +42,39 @@
   let watchlist = $state<HandleCheck[]>([]);
   let handleError = $state("");
   let busy = $state(false);
+  // Detail has its own generation and busy flag: Details stays tappable
+  // while a product loads, and a slow earlier product can never overwrite
+  // the one picked after it, error over it, or clear its loading state.
+  const detailRequests = createRequestSequencer();
+  let detailBusy = $state(false);
+  let moreError = $state("");
   async function openDetail(product: Product) {
-    detail = null; detailError = ""; busy = true;
-    try { detail = await v3.productDetail(product); }
-    catch (e) { detailError = appErrorMessage(e); }
-    finally { busy = false; }
+    detail = null; detailError = ""; detailBusy = true;
+    let stale = false;
+    try {
+      const result = await runLatest(detailRequests, () => v3.productDetail(product));
+      stale = result.stale;
+      if (!result.stale) detail = result.value;
+    } catch (e) { detailError = appErrorMessage(e); }
+    finally { if (!stale) detailBusy = false; }
   }
   async function moreProducts() {
-    if (!nextCursor || busy) return; busy = true;
+    if (!nextCursor || busy) return; busy = true; moreError = "";
     try { const p = await v3.productsPage(nextCursor); const seen=new Set(products.map(x=>x.moduleId)); products=[...products,...p.items.filter(x=>!seen.has(x.moduleId))]; nextCursor=p.nextCursor; catalogueTruncated=p.nextCursor!==null; }
-    catch(e){detailError=appErrorMessage(e)} finally{busy=false}
+    catch(e){moreError=appErrorMessage(e)} finally{busy=false}
   }
   async function loadDoors() {
     gubic = await v3.gubic();
     try{watchlist=await v3.watchlist()}catch(e){handleError=appErrorMessage(e)}
   }
-  async function checkHandle(event: SubmitEvent){event.preventDefault();busy=true;handleError="";try{handleResult=await v3.checkHandle(handle)}catch(e){handleError=appErrorMessage(e)}finally{busy=false}}
+  async function checkHandle(event: SubmitEvent) {
+    event.preventDefault();
+    if (busy) return;
+    busy = true; handleError = "";
+    try { handleResult = await v3.checkHandle(handle); }
+    catch (e) { handleError = appErrorMessage(e); }
+    finally { busy = false; }
+  }
   async function toggleWatch(){
     if(!handleResult||busy) return; busy=true; handleError="";
     try{
@@ -139,7 +156,7 @@
     {#if detailError}<p class="inline-error" role="alert">{detailError}</p>{/if}
     {#if gubic?.capabilitiesError}<p class="inline-error" role="alert">Gubic availability did not load: {appErrorMessage(gubic.capabilitiesError)}</p>{/if}
     {#if gubic?.gamesError}<p class="inline-error" role="alert">Gubic games did not load: {appErrorMessage(gubic.gamesError)}</p>{/if}
-    {#if busy && !detail}<SectionState kind="loading" rows={2} />{/if}
+    {#if detailBusy && !detail}<SectionState kind="loading" rows={2} />{/if}
     {#if detail}
       <section class="product-detail" aria-label="{detail.product.name} details">
         <button class="text-link" type="button" onclick={() => (detail = null)}>← Product Hub</button>
@@ -250,6 +267,7 @@
         {/if}
 
         {#if catalogueTruncated}
+          {#if moreError}<p class="inline-error" role="alert">{moreError}</p>{/if}
           <p class="load-more"><button class="button secondary" disabled={busy} onclick={moreProducts}>Load more of the catalogue</button></p>
         {/if}
         {#if selected === "yours" && installed.length > yours.length}

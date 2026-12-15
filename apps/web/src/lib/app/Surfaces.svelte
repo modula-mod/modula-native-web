@@ -48,9 +48,24 @@
   // A stale generation neither assigns nor reports its error; a current
   // load-more failure leaves the items and cursor untouched, so the same
   // page can simply be retried — never a false empty list.
-  async function act(key:string,fn:()=>Promise<void>,current?:()=>boolean){if(busy)return;busy=key;action="";try{await fn()}catch(e){if(!current||current())action=appErrorMessage(e)}finally{if(busy===key)busy=""}}
+  async function act<T>(key:string,fn:()=>Promise<T>,current?:()=>boolean):Promise<T|undefined>{if(busy)return undefined;busy=key;action="";try{return await fn()}catch(e){if(!current||current())action=appErrorMessage(e);return undefined}finally{if(busy===key)busy=""}}
   async function openChannel(c:Channel){if(busy)return;const current=surfaceRequests.begin();channel=c;cursor=null;more=false;detailError="";loadState="loading";try{const d=await v3.channel(c.id);if(!current())return;channel=d;const p=await v3.channelMessages(c.id);if(!current())return;messages=p.items;cursor=p.nextCursor;more=p.hasMore;loadState="ready"}catch(e){if(current()){error=appErrorMessage(e);loadState="error"}}}
   async function openCommunity(c:Community){if(busy)return;const current=surfaceRequests.begin();community=c;cursor=null;more=false;detailError="";loadState="loading";try{const d=await v3.community(c.id);if(!current())return;community=d;const p=await v3.communityPosts(c.id);if(!current())return;posts=p.items;cursor=p.nextCursor;more=p.hasMore;loadState="ready"}catch(e){if(current()){error=appErrorMessage(e);loadState="error"}}}
+  // Create returns the new record and opening happens after act() has
+  // cleared busy: openChannel/openCommunity refuse to run while busy, so
+  // calling either inside the create callback silently no-oped and left
+  // the person on the stale list with no error. A failed create returns
+  // undefined (act has already said why) and opens nothing.
+  async function createChannelAndOpen(event:SubmitEvent){
+    event.preventDefault();
+    const created=await act("create",async()=>{const c=await v3.createChannel(title,description);title="";description="";return c});
+    if(created)await openChannel(created);
+  }
+  async function createCommunityAndOpen(event:SubmitEvent){
+    event.preventDefault();
+    const created=await act("create",async()=>{const c=await v3.createCommunity(title,query||"General",description);title="";query="";description="";return c});
+    if(created)await openCommunity(created);
+  }
   async function openItem(i:Simple){if(busy)return;const current=surfaceRequests.begin();selected=i;posts=[];people=[];cursor=null;more=false;feedNotice="";packResult=null;unavailableMembers=0;detailError="";unavailableCollectionItems=0;await act(i.id,async()=>{try{
     if(view==="feeds"||view==="topics"){const p=view==="feeds"?await v3.feedItems(i.id):await v3.topicItems(i.id);if(!current())return;posts=p.items;cursor=p.nextCursor;more=p.hasMore;feedNotice=feedPageNotice(p)}
     else if(view==="packs"){const d=await v3.starterPack(i.id);if(!current())return;selected=d.pack;people=d.members;unavailableMembers=d.unavailableMembers}
@@ -110,13 +125,13 @@
 
  {:else if view==="channels"}
    <div class="text-tabs" role="tablist" aria-label="Channels">{#each [["all","All"],["followed","Following"],["owned","Yours"]] as [id,label]}<button role="tab" aria-selected={filter===id} class:on={filter===id} onclick={()=>{filter=id;load()}}>{label}</button>{/each}</div>
-   <details class="v3-create"><summary>Create a channel</summary><form onsubmit={(e)=>{e.preventDefault();act("create",async()=>{const c=await v3.createChannel(title,description);title="";description="";await openChannel(c)})}}><label>Title<input bind:value={title} maxlength="80" required/></label><label>Description<textarea bind:value={description} maxlength="280" rows="2"></textarea></label><button class="button primary">Create</button></form></details>
+   <details class="v3-create"><summary>Create a channel</summary><form onsubmit={createChannelAndOpen}><label>Title<input bind:value={title} maxlength="80" required/></label><label>Description<textarea bind:value={description} maxlength="280" rows="2"></textarea></label><button class="button primary" disabled={!!busy}>Create</button></form></details>
    {#if !channels.length}<SectionState kind="empty" title="No channels here" message="No invented channels, photos, unread counts or notifications."/>{/if}
    <div class="v3-grid">{#each channels as c(c.id)}<button class="v3-card" onclick={()=>openChannel(c)}><span class="v3-mark"><Icon name="spark" size={23}/></span><strong>{c.title}</strong><span>{c.description}</span><small>{c.followerCount} followers · {c.messageCount} posts{c.ownerHandle?` · @${c.ownerHandle}`:""}</small></button>{/each}</div>
    {#if more&&cursor}<p class="load-more"><button class="button secondary" disabled={!!busy} onclick={loadMore}>Load more channels</button></p>{/if}
 
  {:else if view==="communities"}
-   <details class="v3-create"><summary>Create a community</summary><form onsubmit={(e)=>{e.preventDefault();act("create",async()=>{const c=await v3.createCommunity(title,query||"General",description);await openCommunity(c)})}}><label>Name<input bind:value={title} maxlength="120" required/></label><label>Category<input bind:value={query} maxlength="80" placeholder="General"/></label><label>Description<textarea bind:value={description} rows="2"></textarea></label><button class="button primary">Create</button></form></details>
+   <details class="v3-create"><summary>Create a community</summary><form onsubmit={createCommunityAndOpen}><label>Name<input bind:value={title} maxlength="120" required/></label><label>Category<input bind:value={query} maxlength="80" placeholder="General"/></label><label>Description<textarea bind:value={description} rows="2"></textarea></label><button class="button primary" disabled={!!busy}>Create</button></form></details>
    {#if !communities.length}<SectionState kind="empty" title="No communities yet" message="When communities exist, they will be here."/>{/if}
    <div class="v3-grid">{#each communities as c(c.id)}<button class="v3-card" onclick={()=>openCommunity(c)}><span class="v3-mark"><Icon name="identity" size={23}/></span><strong>{c.name}</strong><span>{c.description}</span><small>{c.memberCount} members · {c.category}</small></button>{/each}</div>
    {#if more&&cursor}<p class="load-more"><button class="button secondary" disabled={!!busy} onclick={loadMore}>Load more communities</button></p>{/if}
