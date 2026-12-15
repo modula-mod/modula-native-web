@@ -170,7 +170,7 @@
         <button type="button" class:on={selected === "all"} onclick={() => (selected = "all")}>
           <span>In the Hub</span><span class="district-count">{products.length}</span>
         </button>
-        {#each districts as district (district.kind)}
+        {#each districts.filter(d => d.kind !== "game") as district (district.kind)}
           <button
             type="button"
             class:on={selected === district.kind}
@@ -179,7 +179,7 @@
             <span>{district.title}</span><span class="district-count">{district.items.length}</span>
           </button>
         {/each}
-        <button type="button" class:on={selected === "gubic"} onclick={() => (selected = "gubic")}><span>Gubic</span><span class="district-count">{games.length}</span></button>
+        <button type="button" class:on={selected === "gubic"} onclick={() => (selected = "gubic")}><span>Gubic</span><span class="district-count">{games.length || districts.find(d=>d.kind==="game")?.items.length || 0}</span></button>
         <button type="button" class:on={selected === "handles"} onclick={() => (selected = "handles")}><span>Handles</span><span class="district-count">{watchlist.length}</span></button>
         {#if installed.length}
           <button type="button" class:on={selected === "yours"} onclick={() => (selected = "yours")}>
