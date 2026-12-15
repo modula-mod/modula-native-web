@@ -74,7 +74,15 @@ export function draftThings(page: Page<Draft>): ThingPage {
   return {
     items: page.items.filter((d) => d.id).map((d) => {
       const text = d.text.replace(/\s+/g, " ").trim();
-      return thing("drafts", d.id, text ? (text.length > 42 ? `${text.slice(0, 41)}…` : text) : "Untitled draft");
+      // The drafts list takes no id (Surfaces excludes it), so a recent
+      // draft opens in the mounted compose surface, which loads
+      // params.draftId and never replaces a failed read with a blank editor.
+      return {
+        key: `drafts:${d.id}`,
+        label: text ? (text.length > 42 ? `${text.slice(0, 41)}…` : text) : "Untitled draft",
+        view: "compose" as const,
+        params: { draftId: d.id },
+      };
     }),
     hasMore: page.hasMore,
   };

@@ -158,12 +158,13 @@ test("a cold deep link waits for async anchors, then falls back honestly", () =>
   assert.match(page, /deepLinkHandled === key/);
 });
 
-test("the not-yet list stays honest in the leaf, and secrets clear on failure", () => {
+test("the not-yet list follows the integrated head, and secrets clear on failure", () => {
   const page = readFileSync("apps/web/src/lib/app/Settings.svelte", "utf8");
-  // The scaffold still stubs chats and In-Mail and has no registration:
-  // integration removes items only when the integrated head proves them.
-  assert.match(page, /<li>Creating an account<\/li>/);
-  assert.match(page, /<li>Chats, In-Mail and calls<\/li>/);
+  // Registration (#23) and internal In-Mail (#21) are mounted in this head;
+  // chats (#30) is excluded after its E2EE race review and stays listed.
+  assert.ok(!page.includes("<li>Creating an account</li>"));
+  assert.ok(!page.includes("In-Mail and calls"));
+  assert.match(page, /<li>Chats and calls<\/li>/);
   const security = readFileSync("apps/web/src/lib/app/domains/settings-core/Security.svelte", "utf8");
   assert.match(security, /current = next = again = confirmPassword = code = "";/);
   for (const m of security.matchAll(/<button[^>]*>Cancel<\/button>/g))
@@ -172,4 +173,31 @@ test("the not-yet list stays honest in the leaf, and secrets clear on failure", 
     assert.match(m[0], /disabled=\{busy\}/, m[0]);
   for (const m of security.matchAll(/<input [^>]*>/g))
     assert.match(m[0], /disabled=\{busy\}/, m[0]);
+});
+
+test("family settings are searchable only when their read answered", () => {
+  const base = { appearance: true, feed: true, sessions: true, authenticator: true,
+    recoveryCodes: true, switches: [] };
+  const none = settingEntries(base);
+  assert.deepEqual(searchSettings(none, "quiet hours"), []);
+  const some = settingEntries({ ...base, families: {
+    feedDigests: true, privacy: true, focus: false, delivery: true,
+    accessibility: true, dataState: true, help: true,
+  } });
+  assert.equal(searchSettings(some, "quiet hours")[0]?.id, "delivery");
+  assert.equal(searchSettings(some, "read receipts")[0]?.id, "privacy");
+  assert.equal(searchSettings(some, "reduce motion")[0]?.id, "accessibility");
+  assert.equal(searchSettings(some, "grace period")[0]?.id, "data-state");
+  assert.deepEqual(searchSettings(some, "invisible"), []); // focus read failed: no promise
+  assert.equal(new Set(some.map((x) => x.id)).size, some.length);
+  // Every family entry has its anchor in the families component, and the
+  // page really passes search visibility and takes the availability report.
+  const families = readFileSync(
+    "apps/web/src/lib/app/domains/settings-families/SettingsFamilies.svelte", "utf8");
+  for (const id of ["feed-digests", "privacy", "focus", "delivery", "accessibility", "data-state", "help"]) {
+    assert.ok(families.includes(`id="setting-${id}"`), id);
+    assert.ok(families.includes(`show("${id}")`), id);
+  }
+  const page = readFileSync("apps/web/src/lib/app/Settings.svelte", "utf8");
+  assert.match(page, /sections=\{visibleFamilySections\} onAvailability=\{setFamilies\}/);
 });

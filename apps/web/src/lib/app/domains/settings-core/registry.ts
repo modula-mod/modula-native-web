@@ -6,8 +6,8 @@
 // Only settings that exist are registered. Notification switches are added
 // from the switches the server actually returned, and a family whose read
 // failed is left out by the caller — a broken source is never searchable
-// as available. B10's families mount separately; registering their entries
-// is an integration hunk, not a guess made here.
+// as available. B10's families mount separately and report which of their
+// reads answered; their entries below follow exactly that report.
 import type { NotificationSwitch } from "../../api";
 import type { SettingsSectionId } from "../../workspace";
 
@@ -32,6 +32,19 @@ export interface SettingsAvailability {
    *  only registered then. A search result must never promise an anchor
    *  that is not on the page. */
   recoveryCodes: boolean;
+  /** B10 families, as their component reports them. Absent until it mounts. */
+  families?: FamilyAvailability;
+}
+
+/** One flag per family section: true only when a read behind it answered. */
+export interface FamilyAvailability {
+  feedDigests: boolean;
+  privacy: boolean;
+  focus: boolean;
+  delivery: boolean;
+  accessibility: boolean;
+  dataState: boolean;
+  help: boolean;
 }
 
 export function settingEntries(available: SettingsAvailability): SettingEntry[] {
@@ -67,6 +80,23 @@ export function settingEntries(available: SettingsAvailability): SettingEntry[] 
     );
   entries.push(
     { id: "your-data", section: "data", label: "Export or delete your data", keywords: "export download delete account data privacy", persistence: "Read-only" },
+  );
+  const f = available.families;
+  if (f?.feedDigests)
+    entries.push({ id: "feed-digests", section: "feed-digests", label: "Feed, digests and units", keywords: "media only hide module posts replies digest morning weekly announcements time zone 24 hour relative distance temperature kilometres miles celsius fahrenheit", persistence: "Saved to your account" });
+  if (f?.privacy)
+    entries.push({ id: "privacy", section: "privacy", label: "Privacy", keywords: "public likes read receipts typing indicators presence message previews notifications", persistence: "Saved to your account" });
+  if (f?.focus)
+    entries.push({ id: "focus", section: "focus", label: "Focus", keywords: "invisible idle online focus appear offline", persistence: "Saved to your account" });
+  if (f?.delivery)
+    entries.push({ id: "delivery", section: "delivery", label: "Notification delivery", keywords: "frequency grouping bundle quiet hours do not disturb", persistence: "Saved to your account" });
+  if (f?.accessibility)
+    entries.push({ id: "accessibility", section: "accessibility", label: "Accessibility", keywords: "reduce motion transparency increase contrast", persistence: "Saved to your account" });
+  if (f?.dataState)
+    entries.push({ id: "data-state", section: "data-state", label: "Export and deletion state", keywords: "export deletion grace period scheduled state", persistence: "Read-only" });
+  if (f?.help)
+    entries.push({ id: "help", section: "help", label: "Help, legal and status", keywords: "legal policies terms status support cases", persistence: "Read-only" });
+  entries.push(
     { id: "not-yet", section: "not-yet", label: "Not on the web yet", keywords: "missing unavailable app only calls payments", persistence: "Read-only" },
   );
   return entries;

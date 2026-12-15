@@ -8,7 +8,7 @@
   import { session } from "../session.svelte";
   import { createRequestSequencer } from "./requests";
   export type Surface="channels"|"communities"|"reels"|"saved"|"drafts"|"feeds"|"packs"|"rooms"|"stories"|"creator"|"topics";
-  let {view,api,v3,myHandle,params,onIdentity,onPost,go}:{view:Surface;api:AppApi;v3:V3Api;myHandle:string;params:RouteParams;onIdentity:(h:string)=>void;onPost:(id:string)=>void;go:(v:string)=>void}=$props();
+  let {view,api,v3,myHandle,params,onIdentity,onPost,go}:{view:Surface;api:AppApi;v3:V3Api;myHandle:string;params:RouteParams;onIdentity:(h:string)=>void;onPost:(id:string)=>void;go:(v:string,p?:RouteParams)=>void}=$props();
   let loadState = $state<"loading"|"ready"|"error">("loading");
   let error = $state(""); let action = $state(""); let busy = $state("");
   let channels = $state<Channel[]>([]); let channel = $state<Channel|null>(null);
@@ -232,7 +232,7 @@
  {:else if view==="drafts"}
    <form class="v3-compose" onsubmit={(e)=>{e.preventDefault();act("draft",async()=>{await v3.saveDraft(draft);draft="";await load()})}}><label>New draft<textarea bind:value={draft} rows="3" maxlength="5000" required></textarea></label><button class="button primary">Save draft</button></form>
    {#if !drafts.length}<SectionState kind="empty" title="No drafts" message="Saved drafts will live here."/>{/if}
-   {#each drafts as d(d.id)}<article class="v3-row"><div><p>{d.text||"Empty draft"}</p><small>{d.state} · {d.audience} · {relativeTime(d.updatedAt)}</small></div><span><button class="button primary small" disabled={!!busy||d.state!=="editing"} onclick={()=>act(d.id,async()=>{await v3.publishDraft(d);await load()})}>Publish</button> <button class="button secondary small" disabled={!!busy} onclick={()=>act(d.id,async()=>{await v3.deleteDraft(d);drafts=drafts.filter(x=>x.id!==d.id)})}>Delete</button></span></article>{/each}
+   {#each drafts as d(d.id)}<article class="v3-row"><div><p>{d.text||"Empty draft"}</p><small>{d.state} · {d.audience} · {relativeTime(d.updatedAt)}</small></div><span>{#if d.state==="editing"}<button class="button secondary small" disabled={!!busy} onclick={()=>go("compose",{draftId:d.id})}>Open</button> {/if}<button class="button primary small" disabled={!!busy||d.state!=="editing"} onclick={()=>act(d.id,async()=>{await v3.publishDraft(d);await load()})}>Publish</button> <button class="button secondary small" disabled={!!busy} onclick={()=>act(d.id,async()=>{await v3.deleteDraft(d);drafts=drafts.filter(x=>x.id!==d.id)})}>Delete</button></span></article>{/each}
    {#if more&&cursor}<p class="load-more"><button class="button secondary" disabled={!!busy} onclick={loadMore}>Load more drafts</button></p>{/if}
 
  {:else if view==="stories"}

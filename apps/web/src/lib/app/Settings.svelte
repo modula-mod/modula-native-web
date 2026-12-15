@@ -28,7 +28,7 @@
   import type { SurfaceProps } from "./domains/contract";
   import Security from "./domains/settings-core/Security.svelte";
   import { createSecurityApi, type TotpStatus } from "./domains/settings-core/security";
-  import { deepLinkStep, searchSettings, settingEntries, type SettingEntry } from "./domains/settings-core/registry";
+  import { deepLinkStep, searchSettings, settingEntries, type FamilyAvailability, type SettingEntry } from "./domains/settings-core/registry";
 
   let {
     api,
@@ -67,6 +67,16 @@
   const security = $derived(createSecurityApi(surface.session));
   let totp = $state<TotpStatus | null>(null);
   let totpError = $state("");
+  // B10 families: null until their lazy component mounts and reports which
+  // of its reads answered. The registry and the deep-link wait both follow
+  // this, never a guess.
+  const FAMILY_SECTIONS: readonly SettingsSectionId[] = [
+    "feed-digests", "privacy", "focus", "delivery", "accessibility", "data-state", "help",
+  ];
+  let families = $state<FamilyAvailability | null>(null);
+  function setFamilies(next: FamilyAvailability) {
+    if (JSON.stringify(families) !== JSON.stringify(next)) families = next;
+  }
 
   function setDensity(next: Density) {
     density = next;
@@ -92,10 +102,13 @@
     // (or fail), instead of giving up after one animation frame.
     // An array, not &&: short-circuiting would leave later sources
     // unsubscribed and the effect would never rerun when they land.
+    const familyTarget = target !== null && FAMILY_SECTIONS.includes(target);
     const sourcesSettled = [
       !!appearance || !!appearanceError, !!prefs || !!prefsError,
       !!notifications || !!notificationsError, !!sessions || !!sessionsError,
       !!totp || !!totpError,
+      // A family deep link also waits for the lazy families component.
+      !familyTarget || !!families,
     ].every(Boolean);
     query = "";
     requestAnimationFrame(() => {
@@ -137,11 +150,13 @@
   const entries = $derived(settingEntries({
     appearance: !!appearance, feed: !!prefs, switches,
     sessions: !!sessions, authenticator: !!totp, recoveryCodes: !!totp?.enabled,
+    families: families ?? undefined,
   }));
   const results = $derived(searchSettings(entries, query));
   const visible = (id: SettingsSectionId) =>
     !query.trim() || settingsSectionVisible(id, query) || results.some((x) => x.section === id);
   const anyVisible = $derived(SETTINGS_SECTIONS.some((x) => visible(x.id)) || results.length > 0);
+  const visibleFamilySections = $derived(FAMILY_SECTIONS.filter((id) => visible(id)));
   function openSetting(entry: SettingEntry) {
     query = "";
     surface.go("settings", { section: entry.section, setting: entry.id });
@@ -432,7 +447,7 @@
 
   {#await import("./domains/settings-families/SettingsFamilies.svelte") then module}
     {@const SettingsFamilies = module.default}
-    <SettingsFamilies {...surface} />
+    <SettingsFamilies {...surface} sections={visibleFamilySections} onAvailability={setFamilies} />
   {:catch}
     <SectionState
       kind="error"
@@ -448,11 +463,11 @@
       <p>Plainly, so nothing here pretends.</p>
     </header>
     <ul class="not-yet">
-      <!-- This leaf still sits on a scaffold with chats and In-Mail stubs and
-           no registration. Items leave this list only at integration, when
-           the exact integrated head proves them — never ahead of the train. -->
-      <li>Creating an account</li>
-      <li>Chats, In-Mail and calls</li>
+      <!-- Integration: registration (#23) and internal In-Mail (#21) are
+           mounted in this head, so they leave the list. Chats stays: #30 is
+           excluded after its E2EE fail-closed race review, and its door
+           still lands on the named not-in-this-build stub. -->
+      <li>Chats and calls</li>
       <li>Passkeys, and changing your handle</li>
       <li>Exporting your data or deleting your account from a browser</li>
       <li>Installing and running modules and games</li>

@@ -8,6 +8,7 @@
   import SectionState from "../../SectionState.svelte";
   import { appErrorMessage, longDate } from "../../api";
   import type { SurfaceProps } from "../contract";
+  import type { FamilyAvailability } from "../settings-core/registry";
   import {
     BOOLEAN_PREFERENCES, BUNDLE_STYLES, FREQUENCIES, createFamiliesApi, createLatestRequest, focusLabel,
     type Accessibility, type DeletionState, type Delivery, type ExportState, type FamilyPreferences,
@@ -15,7 +16,15 @@
     type ServiceStatus, type SupportCase,
   } from "./families";
 
-  let { session }: SurfaceProps = $props();
+  // B1 integration props: which sections settings search is showing (the
+  // component stays mounted and loaded even when none match, so search
+  // never loses a family it has already read), and a report of which reads
+  // answered, so the settings registry only promises real settings.
+  let { session, sections, onAvailability }: SurfaceProps & {
+    sections?: readonly string[];
+    onAvailability?: (next: FamilyAvailability) => void;
+  } = $props();
+  const show = (id: string) => !sections || sections.includes(id);
   const api = $derived(createFamiliesApi(session));
 
   let busy = $state("");
@@ -63,6 +72,18 @@
     load("legal", api.policies, (v) => (policies = v));
     load("status", api.status, (v) => (status = v));
     load("support", api.support, (v) => { cases = v.cases; supportEmail = v.email; });
+  });
+
+  $effect(() => {
+    onAvailability?.({
+      feedDigests: !!prefs,
+      privacy: likes !== null || !!chat,
+      focus: !!focus,
+      delivery: !!delivery,
+      accessibility: !!access,
+      dataState: !!exportData || !!deletionData,
+      help: !!status || !!policies || !!cases,
+    });
   });
 
   // One save at a time, and every control below is disabled while one is in
@@ -119,7 +140,8 @@
 {#if actionError}<p class="inline-error" role="alert">{actionError}</p>{/if}
 {#if notice}<p class="inline-notice" role="status">{notice}</p>{/if}
 
-<section class="settings-group" id="settings-feed-digests" aria-label="Feed, digests and units">
+{#if show("feed-digests")}
+<section class="settings-group" id="settings-feed-digests" aria-label="Feed, digests and units"><span id="setting-feed-digests" tabindex="-1" class="setting-anchor"></span>
   <header><h3>Feed, digests and units</h3><p>Saved on your account and shared with the app. Stored values, never assumed defaults.</p></header>
   {@render familyError("prefs")}
   {#if prefs}
@@ -151,8 +173,10 @@
     {/each}
   {:else if !errors.prefs}<SectionState kind="loading" rows={2} />{/if}
 </section>
+{/if}
 
-<section class="settings-group" id="settings-privacy" aria-label="Privacy">
+{#if show("privacy")}
+<section class="settings-group" id="settings-privacy" aria-label="Privacy"><span id="setting-privacy" tabindex="-1" class="setting-anchor"></span>
   <header><h3>Privacy</h3><p>Chat choices apply in the app too — they are your account's, not this browser's.</p></header>
   {@render familyError("likes")}{@render familyError("chat")}
   {#if likes !== null}
@@ -175,8 +199,10 @@
   {:else if !errors.chat && likes === null && !errors.likes}<SectionState kind="loading" rows={2} />{/if}
   <p class="settings-note">App lock and biometrics stay on your phone. Family and teen safety have their own reviewed home, not a toggle here.</p>
 </section>
+{/if}
 
-<section class="settings-group" id="settings-focus" aria-label="Focus">
+{#if show("focus")}
+<section class="settings-group" id="settings-focus" aria-label="Focus"><span id="setting-focus" tabindex="-1" class="setting-anchor"></span>
   <header><h3>Focus</h3><p>{focus ? `Right now: ${focusLabel(focus.effectiveStatus)}.` : "How you appear to other people."} Do Not Disturb is quiet hours, below.</p></header>
   {@render familyError("focus")}
   {#if focus}
@@ -186,8 +212,10 @@
       () => void run("focus", async () => { focus = await api.patchFocus({ idlePinned: !focus?.idlePinned }); }))}
   {:else if !errors.focus}<SectionState kind="loading" rows={1} />{/if}
 </section>
+{/if}
 
-<section class="settings-group" id="settings-delivery" aria-label="Notification delivery">
+{#if show("delivery")}
+<section class="settings-group" id="settings-delivery" aria-label="Notification delivery"><span id="setting-delivery" tabindex="-1" class="setting-anchor"></span>
   <header><h3>Notification delivery</h3><p>How often, how grouped, and when modula stays quiet. Browser push is not offered — this web app makes no push subscription.</p></header>
   {@render familyError("delivery")}
   {#if delivery}
@@ -223,8 +251,10 @@
     {/if}
   {:else if !errors.delivery}<SectionState kind="loading" rows={2} />{/if}
 </section>
+{/if}
 
-<section class="settings-group" id="settings-accessibility" aria-label="Accessibility">
+{#if show("accessibility")}
+<section class="settings-group" id="settings-accessibility" aria-label="Accessibility"><span id="setting-accessibility" tabindex="-1" class="setting-anchor"></span>
   <header><h3>Accessibility</h3><p>The choices this web shell really honours, shared with the app. Text size, bold text, surfaces and accents are app-only until the web honours them.</p></header>
   {@render familyError("access")}
   {#if access}
@@ -233,8 +263,10 @@
     {@render switchRow("Increase contrast", "", access.increaseContrast, "increaseContrast", () => setAccess("increaseContrast", !access?.increaseContrast))}
   {:else if !errors.access}<SectionState kind="loading" rows={1} />{/if}
 </section>
+{/if}
 
-<section class="settings-group" id="settings-data-state" aria-label="Export and deletion state">
+{#if show("data-state")}
+<section class="settings-group" id="settings-data-state" aria-label="Export and deletion state"><span id="setting-data-state" tabindex="-1" class="setting-anchor"></span>
   <header><h3>Export and deletion</h3><p>What is already in motion. Starting either needs the app — the browser connection cannot send the protection the request requires.</p></header>
   {@render familyError("export")}{@render familyError("deletion")}
   {#if exportData}
@@ -248,8 +280,10 @@
       : `No deletion requested${deletionData.gracePeriodDays ? ` — the grace period is ${deletionData.gracePeriodDays} days` : ""}.`}</p>
   {:else if !errors.deletion}<SectionState kind="loading" rows={1} />{/if}
 </section>
+{/if}
 
-<section class="settings-group" id="settings-help" aria-label="Help, legal and status">
+{#if show("help")}
+<section class="settings-group" id="settings-help" aria-label="Help, legal and status"><span id="setting-help" tabindex="-1" class="setting-anchor"></span>
   <header><h3>Help, legal and status</h3><p>Measured status, the real policy texts, and your support cases.</p></header>
   {@render familyError("status")}{@render familyError("legal")}{@render familyError("support")}
   {#if status}
@@ -287,8 +321,11 @@
     <p class="settings-note">New cases start in the app{supportEmail ? `, or write to ${supportEmail}` : ""}.</p>
   {/if}
 </section>
+{/if}
 
 <style>
+  .setting-anchor { scroll-margin-top: 96px; }
+  .setting-anchor:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-m); }
   select, input[type="time"] {
     min-height: 44px; max-width: 100%; padding-inline: 10px;
     color: var(--text-1); background: var(--surface);

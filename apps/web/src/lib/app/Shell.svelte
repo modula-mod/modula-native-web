@@ -15,15 +15,15 @@
   import Dispatch from "./Dispatch.svelte";
   import Hub from "./Hub.svelte";
   import Icon from "./Icon.svelte";
-  import Moliboo from "./Moliboo.svelte";
   import PostRow from "./PostRow.svelte";
   import SectionState from "./SectionState.svelte";
   import Rail from "./Rail.svelte";
   import CentreHead from "./CentreHead.svelte";
   import TabBar from "./TabBar.svelte";
   import { nextTabBarHidden } from "./chrome";
-  import SearchPanel from "./domains/search/SearchPanel.svelte";
   import Settings from "./Settings.svelte";
+  // SearchPanel and Moliboo load lazily at their doors below: neither is on
+  // Home, and the QA initial-bundle budget (scripts/qa) is a real gate.
   import {
     appErrorMessage,
     createAppApi,
@@ -1301,7 +1301,7 @@
           <SectionState kind="loading" rows={4} />
         {:then module}
           {@const Surfaces = module.default}
-          <Surfaces view={view as never} {api} {v3} {myHandle} {params} onIdentity={openIdentity} onPost={openPost} go={(v) => go(v as View)} />
+          <Surfaces view={view as never} {api} {v3} {myHandle} {params} onIdentity={openIdentity} onPost={openPost} go={(v, p) => go(v as View, p)} />
         {:catch}
           <SectionState kind="error" title="This surface did not load" message="Reloading signs you out for now, so try opening it again from navigation." />
         {/await}
@@ -1309,13 +1309,20 @@
     {:else if DISPATCH_VIEWS.includes(view)}
       <Dispatch {view} {...surface()} />
     {:else if view === "moliboo"}
-      <Moliboo
-        {api}
-        {companion}
-        loadState={companionState === "idle" ? "loading" : companionState}
-        error={companionError}
-        reload={loadMoliboo}
-      />
+      {#await import("./Moliboo.svelte")}
+        <SectionState kind="loading" rows={4} />
+      {:then module}
+        {@const Moliboo = module.default}
+        <Moliboo
+          {api}
+          {companion}
+          loadState={companionState === "idle" ? "loading" : companionState}
+          error={companionError}
+          reload={loadMoliboo}
+        />
+      {:catch}
+        <SectionState kind="error" title="Your Moliboo did not load" message="Try opening this part of modula again from navigation." />
+      {/await}
 
     {:else if view === "settings"}
       <Settings
@@ -1419,7 +1426,14 @@
 
     {#if panel === "search"}
       <div class="panel-body search-body">
-        <SearchPanel {...surface()} onCommand={runCommand} initialQuery={searchQuery} />
+        {#await import("./domains/search/SearchPanel.svelte")}
+          <SectionState kind="loading" rows={3} />
+        {:then module}
+          {@const SearchPanel = module.default}
+          <SearchPanel {...surface()} onCommand={runCommand} initialQuery={searchQuery} />
+        {:catch}
+          <SectionState kind="error" title="Search did not load" message="Close this panel and open search again. Nothing was searched." />
+        {/await}
       </div>
     {:else}
       <div class="panel-body">

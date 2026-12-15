@@ -15,6 +15,7 @@ import {
   pinnedFeedThings, viewTitle,
 } from "../apps/web/src/lib/app/chrome";
 import { normalizeChannel, normalizeCommunity, type Simple } from "../apps/web/src/lib/app/v3";
+import { hashFor, parseHash } from "../apps/web/src/lib/app/registry";
 
 const feed = (id: string, title: string, pinned: boolean): Simple => ({
   id, title, description: "", meta: "modula", count: null, pinned,
@@ -62,6 +63,18 @@ test("drafts: real text, tidied and bounded, never a fake title", () => {
   assert.equal(page.items[0].label, "hello world");
   assert.equal(page.items[1].label, "Untitled draft");
   assert.equal(page.items[2].label.length, 42);
+  // The door opens that draft, not the list (review 6361203404): compose
+  // with draftId, round-tripping through the real hash registry, and the
+  // drafts list itself carries no id segment to land on spuriously.
+  assert.deepEqual(page.items.map((d) => [d.view, d.params]),
+    [["compose", { draftId: "d1" }], ["compose", { draftId: "d2" }], ["compose", { draftId: "d3" }]]);
+  assert.deepEqual(parseHash(hashFor(page.items[0].view, page.items[0].params)),
+    { view: "compose", params: { draftId: "d1" } });
+  assert.equal(parseHash("#drafts/d1"), null);
+  const compose = readFileSync("apps/web/src/lib/app/domains/compose/Compose.svelte", "utf8");
+  assert.match(compose, /params\.draftId/); // the mounted surface really loads it
+  const surfaces = readFileSync("apps/web/src/lib/app/Surfaces.svelte", "utf8");
+  assert.match(surfaces, /go\("compose",\{draftId:d\.id\}\)/); // the list has the same door
 });
 
 test("titles and doors derive from the registry; a cut slice loses its door", () => {
