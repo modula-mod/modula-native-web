@@ -142,42 +142,65 @@ export function auditContrast(css) {
  * Contrast failures measured on scaffold 988b2d9 (2026-12-15). shell.css is
  * not B15's file in this train (B2 owns shell chrome; the filled-accent shade
  * is a design-contract decision for Andrei), so these are filed, not silently
- * recoloured. The gate fails on any failure NOT in this list, and shrinks
- * happily when an owner fixes one — fixing a row never breaks the gate.
+ * recoloured. Each key carries its measured ratio as a FLOOR: the gate
+ * fails on any failure NOT in this list and on a listed pair getting worse
+ * than its floor (beyond 2-decimal rounding), so "known" can never become
+ * a licence to regress toward 1:1. It shrinks happily when an owner fixes
+ * one — fixing a row never breaks the gate.
  * Filled in from the real audit; see docs/web-qa.md for the table.
  */
-export const KNOWN_CONTRAST_FAILURES = new Set([
-  "light --accent-strong on --canvas", // 4.37:1, needs 4.5:1
-  "light --on-accent on --accent", // 3.23:1, needs 4.5:1
-  "light --lavender-deep on --lavender-stage", // 3.09:1, needs 4.5:1
-  "light --success on --canvas", // 4.13:1, needs 4.5:1
-  "light --warning on --canvas", // 4.39:1, needs 4.5:1
-  "paper --accent-strong on --canvas", // 4.31:1, needs 4.5:1
-  "paper --on-accent on --accent", // 3.23:1, needs 4.5:1
-  "paper --lavender-deep on --lavender-stage", // 3.09:1, needs 4.5:1
-  "paper --success on --canvas", // 4.08:1, needs 4.5:1
-  "paper --warning on --canvas", // 4.33:1, needs 4.5:1
-  "dark --accent-strong on --canvas", // 3.82:1, needs 4.5:1
-  "dark --accent-strong on --surface", // 3.47:1, needs 4.5:1
-  "dark --on-accent on --accent", // 3.23:1, needs 4.5:1
-  "dark --lavender-deep on --lavender-stage", // 4.43:1, needs 4.5:1
-  "dim --accent-strong on --canvas", // 3.36:1, needs 4.5:1
-  "dim --accent-strong on --surface", // 2.88:1, needs 4.5:1
-  "dim --on-accent on --accent", // 3.23:1, needs 4.5:1
-  "dim --lavender-deep on --lavender-stage", // 4.04:1, needs 4.5:1
-  "oled --accent-strong on --surface", // 4.15:1, needs 4.5:1
-  "oled --on-accent on --accent", // 3.23:1, needs 4.5:1
-  "midnight --accent-strong on --canvas", // 4.03:1, needs 4.5:1
-  "midnight --accent-strong on --surface", // 3.66:1, needs 4.5:1
-  "midnight --on-accent on --accent", // 3.23:1, needs 4.5:1
-  "forest --accent-strong on --canvas", // 3.93:1, needs 4.5:1
-  "forest --accent-strong on --surface", // 3.58:1, needs 4.5:1
-  "forest --on-accent on --accent", // 3.23:1, needs 4.5:1
-  "plum --accent-strong on --canvas", // 3.98:1, needs 4.5:1
-  "plum --accent-strong on --surface", // 3.7:1, needs 4.5:1
-  "plum --on-accent on --accent", // 3.23:1, needs 4.5:1
-  "plum --lavender-deep on --lavender-stage", // 4.31:1, needs 4.5:1
+export const KNOWN_CONTRAST_FAILURES = new Map([
+  ["light --accent-strong on --canvas", 4.37], // needs 4.5:1
+  ["light --on-accent on --accent", 3.23], // needs 4.5:1
+  ["light --lavender-deep on --lavender-stage", 3.09], // needs 4.5:1
+  ["light --success on --canvas", 4.13], // needs 4.5:1
+  ["light --warning on --canvas", 4.39], // needs 4.5:1
+  ["paper --accent-strong on --canvas", 4.31], // needs 4.5:1
+  ["paper --on-accent on --accent", 3.23], // needs 4.5:1
+  ["paper --lavender-deep on --lavender-stage", 3.09], // needs 4.5:1
+  ["paper --success on --canvas", 4.08], // needs 4.5:1
+  ["paper --warning on --canvas", 4.33], // needs 4.5:1
+  ["dark --accent-strong on --canvas", 3.82], // needs 4.5:1
+  ["dark --accent-strong on --surface", 3.47], // needs 4.5:1
+  ["dark --on-accent on --accent", 3.23], // needs 4.5:1
+  ["dark --lavender-deep on --lavender-stage", 4.43], // needs 4.5:1
+  ["dim --accent-strong on --canvas", 3.36], // needs 4.5:1
+  ["dim --accent-strong on --surface", 2.88], // needs 4.5:1
+  ["dim --on-accent on --accent", 3.23], // needs 4.5:1
+  ["dim --lavender-deep on --lavender-stage", 4.04], // needs 4.5:1
+  ["oled --accent-strong on --surface", 4.15], // needs 4.5:1
+  ["oled --on-accent on --accent", 3.23], // needs 4.5:1
+  ["midnight --accent-strong on --canvas", 4.03], // needs 4.5:1
+  ["midnight --accent-strong on --surface", 3.66], // needs 4.5:1
+  ["midnight --on-accent on --accent", 3.23], // needs 4.5:1
+  ["forest --accent-strong on --canvas", 3.93], // needs 4.5:1
+  ["forest --accent-strong on --surface", 3.58], // needs 4.5:1
+  ["forest --on-accent on --accent", 3.23], // needs 4.5:1
+  ["plum --accent-strong on --canvas", 3.98], // needs 4.5:1
+  ["plum --accent-strong on --surface", 3.7], // needs 4.5:1
+  ["plum --on-accent on --accent", 3.23], // needs 4.5:1
+  ["plum --lavender-deep on --lavender-stage", 4.31], // needs 4.5:1
 ]);
+
+/** Ratios are rounded to 2 decimals, so a floor may be missed by one step. */
+export const CONTRAST_ROUNDING_TOLERANCE = 0.01;
+
+/**
+ * Split measured failures against the floored baseline. A listed pair at or
+ * above its floor (within rounding) is known; below it — or unmeasurable —
+ * is worsened and gates exactly like a new failure.
+ */
+export function classifyContrastFailures(failures, baseline = KNOWN_CONTRAST_FAILURES) {
+  const known = [], fresh = [], worsened = [];
+  for (const f of failures) {
+    const floor = baseline.get(f.key);
+    if (floor === undefined) fresh.push(f);
+    else if (f.ratio === null || f.ratio < floor - CONTRAST_ROUNDING_TOLERANCE - 1e-9)
+      worsened.push({ ...f, floor });
+    else known.push({ ...f, floor });
+  }
+  return { known, fresh, worsened };
+}
 
 const PHYSICAL = [
   "margin-left", "margin-right", "padding-left", "padding-right",
@@ -200,8 +223,11 @@ export function auditPhysical(css) {
       if (!m) continue;
       const value = m[1].trim();
       const row = { line: i + 1, prop, value, text: line.trim().slice(0, 120) };
+      // A lone left:0 / right:0 pins one physical edge and does NOT mirror;
+      // only 50%, or both edges at 0 on the same line, is centring.
       const isCentring = (prop === "left" || prop === "right") &&
-        (value === "50%" || value === "0" || /left\s*:\s*0/.test(line) && /right\s*:\s*0/.test(line));
+        (value === "50%" ||
+          (value === "0" && /(?<![-\w])left\s*:\s*0\s*;/.test(line) && /(?<![-\w])right\s*:\s*0\s*;/.test(line)));
       (isCentring ? centring : directional).push(row);
     }
     if (/text-align\s*:\s*(left|right)\b/.test(line)) {
@@ -256,8 +282,9 @@ export function auditBundle(buildDir, budgets = BUDGETS) {
     return [relative(buildDir, f), { raw: statSync(f).size, gzip: gzipSync(bytes).length }];
   }));
   const html = readFileSync(join(buildDir, "index.html"), "utf8");
-  const initial = [...new Set([...html.matchAll(/(_app\/immutable\/[\w./-]+\.(?:js|css))/g)].map((m) => m[1]))]
-    .filter((p) => sizes.has(p));
+  const referenced = [...new Set([...html.matchAll(/(_app\/immutable\/[\w./-]+\.(?:js|css))/g)].map((m) => m[1]))];
+  const missingInitial = referenced.filter((p) => !sizes.has(p));
+  const initial = referenced.filter((p) => sizes.has(p));
   const sum = (paths) => paths.reduce((n, p) => n + sizes.get(p).gzip, 0);
   const css = [...sizes.keys()].filter((p) => p.endsWith(".css"));
   const chunks = [...sizes.entries()]
@@ -265,6 +292,7 @@ export function auditBundle(buildDir, budgets = BUDGETS) {
     .map(([path, s]) => ({ path, ...s })).sort((a, b) => b.gzip - a.gzip);
   const report = {
     initialFiles: initial.length,
+    missingInitial,
     initialGzip: sum(initial),
     cssGzip: sum(css),
     totalGzip: sum([...sizes.keys()]),
@@ -274,6 +302,17 @@ export function auditBundle(buildDir, budgets = BUDGETS) {
     budgets,
     failures: [],
   };
+  // A gate that cannot see the initial load must fail, never pass on 0:
+  // an asset-path change or a missing reference is exactly when budgets
+  // would otherwise go vacuous.
+  if (!referenced.length)
+    report.failures.push("index.html references no _app/immutable JS or CSS — the initial load cannot be measured");
+  if (missingInitial.length)
+    report.failures.push(`index.html references missing file(s): ${missingInitial.join(", ")}`);
+  if (!initial.some((p) => p.endsWith(".js")))
+    report.failures.push("index.html references no initial JS that exists in the build");
+  if (!initial.some((p) => p.endsWith(".css")))
+    report.failures.push("index.html references no initial CSS that exists in the build");
   if (report.initialGzip > budgets.initialGzip)
     report.failures.push(`initial ${report.initialGzip} > ${budgets.initialGzip} gzip bytes`);
   if (report.cssGzip > budgets.cssGzip)

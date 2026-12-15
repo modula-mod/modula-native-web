@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BUDGETS, KNOWN_CONTRAST_FAILURES, THEMES, auditBoot, auditBundle,
-  auditContrast, auditMotion, auditPhysical, contrastRatio, parseColour,
+  auditContrast, auditMotion, auditPhysical, classifyContrastFailures, contrastRatio, parseColour,
   parseTokens,
 } from "../scripts/qa/lib.mjs";
 
@@ -56,7 +56,7 @@ test("body text passes 4.5:1 everywhere; no new contrast failure appears", () =>
   const fresh = failures.filter((f) => !KNOWN_CONTRAST_FAILURES.has(f.key));
   assert.deepEqual(fresh, [], `new contrast failures: ${fresh.map((f) => `${f.key} ${f.ratio}`).join(", ")}`);
   // The baseline is honest, not padded: every entry is a pair we measure.
-  for (const key of KNOWN_CONTRAST_FAILURES) assert.ok(rows.some((r) => r.key === key), key);
+  for (const key of KNOWN_CONTRAST_FAILURES.keys()) assert.ok(rows.some((r) => r.key === key), key);
 });
 
 test("a fixed token leaves the baseline quietly, a broken one is caught", () => {
@@ -76,9 +76,11 @@ test("RTL audit separates directional properties from centring", () => {
     ".e { text-align: left; }",
     ".f { right: 4px; } /* qa: physical-ok */",
     ".g { border-inline-end: 1px solid red; }",
+    ".h { left: 0; }", // a lone physical edge: directional, not centring
+    ".i { right: 0; }",
   ].join("\n");
   const audit = auditPhysical(sample);
-  assert.deepEqual(audit.directional.map((d) => d.prop), ["margin-left", "text-align"]);
+  assert.deepEqual(audit.directional.map((d) => d.prop), ["margin-left", "text-align", "left", "right"]);
   assert.equal(audit.centring.length, 3);
   assert.ok(audit.logical >= 3);
   // The real file: reported with line numbers, and logical properties exist.
@@ -169,4 +171,46 @@ test("the screenshot harness intercepts the API and labels itself fixture", () =
   assert.match(harness, /reducedMotion/);
   // It must never be able to reach production data by falling through.
   assert.doesNotMatch(harness, /route\.continue\(\)/);
+});
+
+test("a known contrast failure has a floor: worsening gates, rounding does not", () => {
+  const row = (ratio: number | null) => ({ theme: "light", fg: "--on-accent", bg: "--accent",
+    min: 4.5, ratio, pass: false, key: "light --on-accent on --accent" });
+  // The real baseline floors are the measured ratios, exactly.
+  for (const f of auditContrast(css).failures)
+    assert.equal(KNOWN_CONTRAST_FAILURES.get(f.key), f.ratio, f.key);
+  assert.equal(classifyContrastFailures([row(3.23)]).known.length, 1);
+  assert.equal(classifyContrastFailures([row(3.22)]).known.length, 1); // one rounding step
+  assert.equal(classifyContrastFailures([row(4.4)]).known.length, 1); // better, still known
+  const worse = classifyContrastFailures([row(3.21)]);
+  assert.deepEqual([worse.known.length, worse.worsened.length, worse.worsened[0]?.floor], [0, 1, 3.23]);
+  assert.equal(classifyContrastFailures([row(1.05)]).worsened.length, 1); // near 1:1 never passes
+  assert.equal(classifyContrastFailures([row(null)]).worsened.length, 1); // unmeasurable never passes
+  // End to end: recoloured tokens that worsen a listed pair are caught.
+  const regressed = css.replaceAll("--accent: #369caa;", "--accent: #9fd3dc;");
+  assert.ok(classifyContrastFailures(auditContrast(regressed).failures).worsened.length > 0);
+});
+
+test("the bundle gate fails when it cannot see the initial load", () => {
+  const make = (html: string, files: string[] = []) => {
+    const dir = mkdtempSync(join(tmpdir(), "qa-bundle-empty-"));
+    mkdirSync(join(dir, "_app/immutable/chunks"), { recursive: true });
+    mkdirSync(join(dir, "_app/immutable/assets"), { recursive: true });
+    for (const f of files) writeFileSync(join(dir, f), "x".repeat(40));
+    writeFileSync(join(dir, "index.html"), html);
+    return auditBundle(dir);
+  };
+  const js = "_app/immutable/chunks/main.js", cssFile = "_app/immutable/assets/0.css";
+  // No references at all (asset pattern changed): 0 initial bytes must fail.
+  const none = make("<html><script src='/assets/main.js'></script></html>", [js, cssFile]);
+  assert.equal(none.initialGzip, 0);
+  assert.ok(none.failures.some((f) => f.includes("cannot be measured")), JSON.stringify(none.failures));
+  // A referenced file that is not in the build.
+  const missing = make(`<link href="/${js}"><link href="/${cssFile}">`, [js]);
+  assert.deepEqual(missing.missingInitial, [cssFile]);
+  assert.ok(missing.failures.some((f) => f.includes("missing")));
+  // JS without CSS, and CSS without JS, are both unmeasurable initial loads.
+  assert.ok(make(`<link href="/${js}">`, [js, cssFile]).failures.some((f) => f.includes("no initial CSS")));
+  assert.ok(make(`<link href="/${cssFile}">`, [js, cssFile]).failures.some((f) => f.includes("no initial JS")));
+  assert.deepEqual(make(`<link href="/${js}"><link href="/${cssFile}">`, [js, cssFile]).failures, []);
 });

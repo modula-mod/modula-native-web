@@ -25,8 +25,13 @@ which is an integrator decision, not a leaf one.
 
 ## What is gated, what is only reported, and why
 
-Gated (exit 1): a **new** contrast failure, system-dark tokens drifting from
-the dark theme, a blown bundle budget, a webfont appearing, and in the
+Gated (exit 1): a **new** contrast failure, a known one worsening below its
+measured floor in `KNOWN_CONTRAST_FAILURES` (beyond 2-decimal rounding — a
+listed pair can never regress toward 1:1 unnoticed), system-dark tokens
+drifting from the dark theme, a blown bundle budget, an initial load the
+gate cannot measure (`index.html` referencing no, missing, JS-only or
+CSS-only `_app/immutable` assets never passes on 0 bytes), a webfont
+appearing, and in the
 screenshot harness horizontal overflow, console or page errors, a target
 under 44x44px, an invisible focusable control, an image without `alt`, a
 mirrored brand asset, or more than one visible `<h1>`.
