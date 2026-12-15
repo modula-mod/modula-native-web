@@ -28,7 +28,7 @@
   import type { SurfaceProps } from "./domains/contract";
   import Security from "./domains/settings-core/Security.svelte";
   import { createSecurityApi, type TotpStatus } from "./domains/settings-core/security";
-  import { deepLinkStep, searchSettings, settingEntries, type FamilyAvailability, type SettingEntry } from "./domains/settings-core/registry";
+  import { deepLinkArrival, deepLinkFrameLive, deepLinkStep, searchSettings, settingEntries, type DeepLinkState, type FamilyAvailability, type SettingEntry } from "./domains/settings-core/registry";
 
   let {
     api,
@@ -99,14 +99,18 @@
     else document.documentElement.dir = next;
     try { localStorage.setItem("modula.web.direction", next); } catch { /* layout only */ }
   }
-  // The deep link already honoured, so a later save (a switch, a theme)
-  // never scrolls the page or steals focus back.
-  let deepLinkHandled = "";
+  // The deep link in the URL now and whether this arrival was honoured, so
+  // a later save (a switch, a theme) never scrolls the page or steals focus
+  // back — and plain settings clears it, so choosing the same section again
+  // in this same mounted instance scrolls again. Plain let, not $state:
+  // recording an arrival must never rerun this effect into a scroll loop.
+  let deepLink: DeepLinkState = { current: "", handled: false };
   $effect(() => {
     const setting = surface.params.setting;
-    if (!target && !setting) return;
-    const key = `${target ?? ""}/${setting ?? ""}`;
-    if (deepLinkHandled === key) return;
+    const arrival = deepLinkArrival(deepLink, target, setting);
+    deepLink = arrival.state;
+    if (!arrival.key) return;
+    const key = arrival.key;
     // Subscribe to every async source an anchor can arrive with: this effect
     // reruns as appearance, preferences, switches, sessions and TOTP land
     // (or fail), instead of giving up after one animation frame.
@@ -128,7 +132,7 @@
     ].every(Boolean);
     query = "";
     requestAnimationFrame(() => {
-      if (deepLinkHandled === key) return;
+      if (!deepLinkFrameLive(deepLink, key)) return; // navigated away, or already honoured
       const settingEl = setting ? document.getElementById(`setting-${setting}`) : null;
       const sectionEl = target ? document.getElementById(`settings-${target}`) : null;
       const step = deepLinkStep({
@@ -136,7 +140,7 @@
         sourcesSettled, sectionPending,
       });
       if (step === "wait") return; // an async arrival reruns this effect
-      deepLinkHandled = key;
+      deepLink = { current: key, handled: true };
       // A deep-linked setting is scrolled to and focused; the section is the
       // honest fallback once the page has settled without it (its read
       // failed, or the switch no longer exists). A family section that

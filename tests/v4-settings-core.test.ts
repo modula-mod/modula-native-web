@@ -9,7 +9,10 @@ import {
   codeLooksComplete, createSecurityApi, normaliseEnrollment, normaliseTotpStatus,
   passwordProblem,
 } from "../apps/web/src/lib/app/domains/settings-core/security";
-import { deepLinkStep, searchSettings, settingEntries } from "../apps/web/src/lib/app/domains/settings-core/registry";
+import {
+  deepLinkArrival, deepLinkFrameLive, deepLinkStep, searchSettings, settingEntries,
+  type DeepLinkState,
+} from "../apps/web/src/lib/app/domains/settings-core/registry";
 
 function fake(answers: Record<string, unknown>) {
   const calls: Array<{ path: string; method?: string; body?: string }> = [];
@@ -157,7 +160,7 @@ test("a cold deep link waits for async anchors, then falls back honestly", () =>
   // and honours a link once, so a later save never steals focus back.
   for (const source of ["appearance", "prefs", "notifications", "sessions", "totp"])
     assert.match(page, new RegExp(`!!${source} \\|\\| !!${source}Error|!!${source} \\|\\| !!`));
-  assert.match(page, /deepLinkHandled === key/);
+  assert.ok(page.includes("const arrival = deepLinkArrival(deepLink, target, setting);"));
 });
 
 test("a cold family section link waits for the lazy component, and import failure falls back", () => {
@@ -185,7 +188,88 @@ test("a cold family section link waits for the lazy component, and import failur
   assert.match(page, /\.catch\(\(e\) => \{\s*familiesFailed = true;/);
   assert.ok(page.includes('id="settings-families-error"'));
   assert.ok(page.includes('document.getElementById("settings-families-error")'));
-  assert.match(page, /if \(step === "wait"\) return;[^\n]*\n\s*deepLinkHandled = key;/);
+  assert.match(page, /if \(step === "wait"\) return;[^\n]*\n\s*deepLink = \{ current: key, handled: true \};/);
+});
+
+test("the same settings link scrolls again after plain settings, never while it stays", () => {
+  // Real pure-function behaviour for the arrival state the effect keeps in
+  // one mounted Settings instance. Honouring a link is the one step the
+  // component does itself (after deepLinkStep stops waiting), so the test
+  // marks it exactly as the component does. Limit, named honestly: no
+  // browser here, so the scroll itself and Svelte rerunning the effect on a
+  // param-only change are code inspection plus the wiring assertions below,
+  // not DOM evidence.
+  let state: DeepLinkState = { current: "", handled: false };
+  const arrive = (target: string | null, setting?: string) => {
+    const arrival = deepLinkArrival(state, target, setting);
+    state = arrival.state;
+    return arrival.key;
+  };
+  const honour = (key: string | null) => {
+    assert.ok(key);
+    assert.ok(deepLinkFrameLive(state, key));
+    state = { current: key, handled: true };
+  };
+
+  // Cold plain settings: nothing to honour, nothing remembered.
+  assert.equal(arrive(null), null);
+  assert.deepEqual(state, { current: "", handled: false });
+
+  // The reviewed sequence: settings/delivery scrolls, the rail door goes to
+  // plain settings in the same instance, Notification delivery again.
+  honour(arrive("delivery"));
+  assert.equal(arrive("delivery"), null); // still in the URL: a save never re-scrolls
+  assert.equal(arrive(null), null); // plain settings clears the handled link
+  assert.deepEqual(state, { current: "", handled: false });
+  honour(arrive("delivery")); // the same link is a new arrival and scrolls again
+
+  // Section to section, with no plain stop: each different link is offered,
+  // including back to the first, and even when the middle link was left
+  // before its frame honoured it.
+  honour(arrive("privacy"));
+  honour(arrive("delivery"));
+  assert.equal(arrive("privacy"), "privacy/");
+  honour(arrive("delivery"));
+
+  // Setting-specific keys repeat the same way, and a setting link is not
+  // the section-only link for the same section.
+  honour(arrive("delivery", "delivery"));
+  assert.equal(arrive("delivery", "delivery"), null);
+  assert.equal(arrive(null), null);
+  honour(arrive("delivery", "delivery"));
+  honour(arrive("delivery"));
+
+  // An unhandled link staying in the URL is offered again on every async
+  // arrival — the cold family wait depends on this — until it is honoured.
+  assert.equal(arrive(null), null);
+  assert.equal(arrive("delivery"), "delivery/");
+  assert.equal(arrive("delivery"), "delivery/");
+  honour("delivery/");
+  assert.equal(arrive("delivery"), null);
+
+  // A frame queued for a link the person has already left is stale: it may
+  // not scroll for a link no longer in the URL, nor mark it handled behind
+  // the plain arrival that cleared it.
+  assert.equal(arrive(null), null);
+  const queued = arrive("delivery");
+  assert.equal(arrive(null), null);
+  assert.ok(queued && !deepLinkFrameLive(state, queued));
+  honour(arrive("delivery"));
+  const stale = arrive("privacy");
+  honour(arrive("delivery"));
+  assert.ok(stale && !deepLinkFrameLive(state, stale));
+
+  const page = readFileSync("apps/web/src/lib/app/Settings.svelte", "utf8");
+  // The wiring those transitions depend on, source-string checks only: the
+  // state is a plain let (recording an arrival cannot rerun the effect into
+  // a scroll loop), every effect run goes through the arrival transition
+  // before any early return, plain settings returns before the query clear
+  // and the frame, and the frame re-checks that its link is still current.
+  assert.ok(page.includes('let deepLink: DeepLinkState = { current: "", handled: false };'));
+  assert.ok(!page.includes("deepLinkHandled"));
+  assert.match(page, /const arrival = deepLinkArrival\(deepLink, target, setting\);\s*deepLink = arrival\.state;\s*if \(!arrival\.key\) return;/);
+  assert.ok(page.indexOf("if (!arrival.key) return;") < page.indexOf('query = "";', page.indexOf("if (!arrival.key) return;")));
+  assert.match(page, /requestAnimationFrame\(\(\) => \{\s*if \(!deepLinkFrameLive\(deepLink, key\)\) return;/);
 });
 
 test("the not-yet list follows the integrated head, and secrets clear on failure", () => {

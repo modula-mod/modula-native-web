@@ -156,3 +156,43 @@ export function deepLinkStep(input: {
   if (input.sectionFound) return "section";
   return input.sectionPending ? "wait" : "fallback";
 }
+
+/** The deep link in the URL now, and whether this arrival was honoured. */
+export interface DeepLinkState {
+  current: string;
+  handled: boolean;
+}
+
+/**
+ * Which deep link an effect run may honour. Settings is not remounted when
+ * only its params change, so "already handled" must belong to the link in
+ * the URL now, not to the component for ever: opening settings/delivery,
+ * going to plain settings through the rail door, then choosing Notification
+ * delivery again is a new arrival and must scroll again. Plain settings
+ * therefore clears both fields, and any different link starts unhandled.
+ * The same link staying in the URL keeps its handled flag, so a later save
+ * or async arrival never scrolls the page or steals focus back; while it
+ * is still unhandled it is offered again, which is what the cold wait in
+ * deepLinkStep depends on.
+ */
+export function deepLinkArrival(
+  state: DeepLinkState,
+  target: string | null | undefined,
+  setting: string | null | undefined,
+): { state: DeepLinkState; key: string | null } {
+  if (!target && !setting) return { state: { current: "", handled: false }, key: null };
+  const key = `${target ?? ""}/${setting ?? ""}`;
+  if (state.current === key)
+    return { state, key: state.handled ? null : key };
+  return { state: { current: key, handled: false }, key };
+}
+
+/**
+ * Whether a queued animation frame may still act for its link. Navigating
+ * away — to plain settings or another link — before the frame runs makes
+ * it stale: it must neither scroll for a link no longer in the URL nor
+ * mark that link handled behind the plain arrival that cleared it.
+ */
+export function deepLinkFrameLive(state: DeepLinkState, key: string): boolean {
+  return state.current === key && !state.handled;
+}
