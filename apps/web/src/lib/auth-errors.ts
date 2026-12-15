@@ -4,8 +4,9 @@
 // Svelte dependency, so node:test covers it.
 
 import { ApiError } from "../../../../packages/api-client/src/client";
+import { brandCase } from "./app/workspace";
 
-export const OFFLINE_MESSAGE = "We couldn't reach Modula. Check your connection and try again.";
+export const OFFLINE_MESSAGE = "We couldn't reach modula. Check your connection and try again.";
 
 /** Same email shape check as the iOS SignInView. */
 export function looksLikeEmail(value: string): boolean {
@@ -48,7 +49,7 @@ export function signInErrorMessage(error: unknown, email?: string): string {
     }
     if (error.code === "VALIDATION_FAILED") {
       const text = error.message.trim();
-      return isPlainValidationMessage(text) ? text : "Check the details you entered and try again.";
+      return isPlainValidationMessage(text) ? brandCase(text) : "Check the details you entered and try again.";
     }
     if (error.code === "INVALID_CREDENTIALS") {
       return INVALID_CREDENTIALS_MESSAGE;
@@ -56,7 +57,7 @@ export function signInErrorMessage(error: unknown, email?: string): string {
     if (error.code === "NETWORK_ERROR") {
       return OFFLINE_MESSAGE;
     }
-    return error.message || "Unable to sign in. Check your connection and try again.";
+    return brandCase(error.message) || "Unable to sign in. Check your connection and try again.";
   }
   if (error instanceof Error && /fetch|network|Failed to fetch/i.test(error.message)) {
     return OFFLINE_MESSAGE;
@@ -72,7 +73,7 @@ export function verificationErrorMessage(error: unknown): string {
       case "INVALID_CODE":
       case "VERIFICATION_FAILED":
       case "CHALLENGE_NOT_FOUND":
-        return "That code didn't work. Check the latest email from Modula and try again.";
+        return "That code didn't work. Check the latest email from modula and try again.";
       case "CHALLENGE_EXPIRED":
         return "That code has expired. Tap Resend code to get a new one.";
       case "CHALLENGE_REPLAYED":
@@ -82,7 +83,7 @@ export function verificationErrorMessage(error: unknown): string {
     }
     if (error.isRateLimited) return "Too many codes requested. Try again in about 10 minutes.";
     if (error.code === "NETWORK_ERROR") return OFFLINE_MESSAGE;
-    return error.message || "Something went wrong. Try again.";
+    return brandCase(error.message) || "Something went wrong. Try again.";
   }
   return "Something went wrong. Try again.";
 }

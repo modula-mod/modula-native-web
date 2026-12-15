@@ -138,7 +138,7 @@ button {
 .shell-main {
   flex: 1;
   width: 100%;
-  max-width: 960px;
+  max-width: 1120px;
   margin: 0 auto;
   padding: 32px 20px 64px;
 }
@@ -288,7 +288,8 @@ h1 {
   margin-bottom: 6px;
 }
 
-.field input {
+.field input,
+.field select {
   width: 100%;
   padding: 12px 14px;
   font: inherit;
@@ -299,7 +300,9 @@ h1 {
   outline: none;
 }
 
-.field input:focus {
+.field input:focus,
+.field select:focus,
+.field textarea:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
 }
@@ -428,4 +431,101 @@ h1 {
 
 .stack > * + * {
   margin-top: 12px;
+}
+
+.row-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+.field-compact { flex: 1 1 230px; margin-bottom: 0; }
+.check-row { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.check-row input { accent-color: var(--accent); }
+.field textarea {
+  width: 100%; min-height: 84px; padding: 12px 14px; font: inherit;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); resize: vertical;
+}
+.setup-secret { overflow-wrap: anywhere; }
+.grant-row { flex-wrap: wrap; }
+.grant-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+pre { max-height: 320px; overflow: auto; padding: 12px; background: var(--surface-muted); border-radius: var(--radius-sm); }
+code { overflow-wrap: anywhere; }
+
+.workbench { width: 100%; }
+.workbench-signin { max-width: 520px; }
+.workbench-heading { max-width: 760px; }
+.workbench-heading h1 { font-size: clamp(32px, 5vw, 48px); }
+.workbench-eyebrow, .workbench-step {
+  display: inline-block;
+  color: var(--accent-strong);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+.workbench-step { margin-bottom: 4px; }
+.workbench-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 4px 0 10px;
+  border-bottom: 1px solid var(--border);
+  scrollbar-width: thin;
+}
+.workbench-tabs button {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-secondary);
+  padding: 10px 15px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.workbench-tabs button:hover, .workbench-tabs button.active {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.workbench-hero {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 24px;
+  padding: clamp(24px, 4vw, 40px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+.workbench-hero h2 { font-size: clamp(24px, 3vw, 34px); line-height: 1.18; letter-spacing: -0.02em; margin: 10px 0; max-width: 620px; }
+.workbench-hero p { color: var(--ink-secondary); margin: 0; max-width: 620px; }
+.workbench-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.workbench-grid .card + .card { margin-top: 0; }
+.workbench-grid .card { min-width: 0; }
+.workbench-grid .card .button-secondary { justify-self: start; }
+.workbench-intro { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
+.workbench-intro h2 { margin: 0; font-size: 25px; }
+.workbench-intro p { width: 100%; max-width: 760px; margin: 0; color: var(--ink-secondary); }
+.workbench-intro + .workbench-grid { margin-top: 16px; }
+.workbench-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.workbench-form-grid .field { margin-bottom: 0; }
+.workbench-form-grid .button-secondary { justify-self: start; }
+.wide-field { grid-column: 1 / -1; }
+.workbench-detail { border-top: 1px solid var(--border); padding-top: 16px; }
+.workbench-detail > * + * { margin-top: 12px; }
+.workbench-detail h3 { margin: 0; }
+.workbench-footnote { color: var(--ink-tertiary); font-size: 13px; }
+.button-inline { width: auto; }
+.min-width-zero { min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 700px) {
+  .workbench-grid, .workbench-form-grid { grid-template-columns: 1fr; }
+  .workbench-hero { display: block; }
+  .workbench-hero .button-primary { margin-top: 20px; }
+  .workbench-grid .list-row { flex-wrap: wrap; }
+  .workbench-tabs { margin-right: -20px; padding-right: 20px; }
 }

@@ -2,6 +2,9 @@
   import { onMount } from "svelte";
   import { session } from "../lib/session.svelte";
   import "../app.css";
+  import "../studio.css";
+  import { signingSite } from "../lib/studio.svelte";
+  import StudioShell from "../lib/StudioShell.svelte";
 
   let { children } = $props();
 
@@ -17,6 +20,9 @@
   }
 </script>
 
+{#if signingSite}
+  <StudioShell {signOut}>{@render children()}</StudioShell>
+{:else}
 <div class="shell">
   <header class="shell-header">
     <div class="shell-header-inner">
@@ -27,6 +33,7 @@
       <nav class="shell-nav" aria-label="Shell">
         <a href="/">Home</a>
         {#if snapshot.status === "signed-in" && snapshot.account}
+          <a href="/signing">Signing</a>
           <span class="muted small">@{snapshot.account.primaryHandle}</span>
           <button type="button" onclick={signOut} disabled={snapshot.busy}>Sign out</button>
         {:else}
@@ -41,6 +48,7 @@
   </main>
 
   <footer class="shell-footer">
-    Modula on the web — hosted at app.modula.digital · API api.modula.digital
+    Modula on the web · API api.modula.digital
   </footer>
 </div>
+{/if}
