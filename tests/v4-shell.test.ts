@@ -19,6 +19,7 @@ import { normalizeChannel, normalizeCommunity, type Simple } from "../apps/web/s
 const feed = (id: string, title: string, pinned: boolean): Simple => ({
   id, title, description: "", meta: "modula", count: null, pinned,
   followed: false, version: 0, createdAt: "",
+  liked: false, likeCount: 0, followerCount: null, tags: [],
 });
 const feeds = [
   feed("for-you", "For You", true), feed("following", "Following", true),

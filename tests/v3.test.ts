@@ -400,7 +400,9 @@ test("identity tabs have their own generation and load more; pending community i
 test("liquid picker and theme-matched blur are present", () => {
   const shell = src("Shell.svelte");
   const css = src("shell.css");
-  assert.match(shell, /liquid-picker/);
+  // B1 mount: the picker moved into CentreHead; Shell must mount it.
+  assert.match(shell, /<CentreHead/);
+  assert.match(src("CentreHead.svelte"), /liquid-picker/);
   assert.match(css, /var\(--chrome\)/);
   assert.match(css, /overscroll-behavior:contain/);
 });
