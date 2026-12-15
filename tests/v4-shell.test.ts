@@ -1,0 +1,98 @@
+// B2 shell chrome. Shapes copied from the deployed Greenfield fd79f336
+// handlers, not invented: MyFeedDto (domains/feeds/service.ts, built-in ids
+// in domains/feeds/built-ins.ts) as v3.ts `simple` normalises it; channel
+// rows with followed/owned (domains/channels/service.ts, filter=followed);
+// community membership "active"|"pending"|"banned"|"none"
+// (domains/communities/service.ts); drafts cursor page (v3.ts). Component
+// guards read the leaf files: no boot fetch, no floating pill, inert hidden
+// tab bar, lowercase modula.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  channelThings, chromeDestinations, communityThings, documentTitle,
+  draftThings, firstPageNote, nextTabBarHidden, pickerFeeds,
+  pinnedFeedThings, viewTitle,
+} from "../apps/web/src/lib/app/chrome";
+import { normalizeChannel, normalizeCommunity, type Simple } from "../apps/web/src/lib/app/v3";
+
+const feed = (id: string, title: string, pinned: boolean): Simple => ({
+  id, title, description: "", meta: "modula", count: null, pinned,
+  followed: false, version: 0, createdAt: "",
+});
+const feeds = [
+  feed("for-you", "For You", true), feed("following", "Following", true),
+  feed("video", "Video", true), feed("week-summary", "Week Summary", false),
+  feed("f-1", "Trains", true), feed("", "Broken", true),
+];
+
+test("picker: pinned feeds beyond the three real Home modes, as doors", () => {
+  assert.deepEqual(pickerFeeds(feeds).map((f) => [f.label, f.view, f.params.id]),
+    [["Video", "feeds", "video"], ["Trains", "feeds", "f-1"]]);
+  // The rail keeps every pinned feed; /v1/feeds is a whole list, not a page.
+  assert.equal(pinnedFeedThings(feeds).items.length, 4);
+  assert.equal(pinnedFeedThings(feeds).hasMore, false);
+});
+
+test("your things: followed/owned channels, active communities only", () => {
+  const channels = channelThings({ hasMore: true, nextCursor: "c", items: [
+    normalizeChannel({ id: "1", title: "News", followed: true }),
+    normalizeChannel({ id: "2", title: "Mine", owned: true }),
+    normalizeChannel({ id: "3", title: "Stranger" }),
+  ] });
+  assert.deepEqual(channels.items.map((c) => c.label), ["News", "Mine"]);
+  assert.match(firstPageNote(channels.hasMore), /First page only/);
+  assert.equal(firstPageNote(false), "");
+  const communities = communityThings({ hasMore: false, nextCursor: null, items: [
+    normalizeCommunity({ id: "1", name: "Joined", membership: "active" }),
+    normalizeCommunity({ id: "2", name: "Waiting", membership: "pending" }),
+    normalizeCommunity({ id: "3", name: "Out", membership: "banned" }),
+    normalizeCommunity({ id: "4", name: "Open", membership: "none" }),
+  ] });
+  assert.deepEqual(communities.items.map((c) => [c.label, c.params.id]), [["Joined", "1"]]);
+});
+
+test("drafts: real text, tidied and bounded, never a fake title", () => {
+  const page = draftThings({ hasMore: false, nextCursor: null, items: [
+    { id: "d1", text: "  hello\n world ", audience: "public", state: "editing", version: 1, updatedAt: "" },
+    { id: "d2", text: "", audience: "public", state: "editing", version: 1, updatedAt: "" },
+    { id: "d3", text: "x".repeat(80), audience: "public", state: "editing", version: 1, updatedAt: "" },
+  ] });
+  assert.equal(page.items[0].label, "hello world");
+  assert.equal(page.items[1].label, "Untitled draft");
+  assert.equal(page.items[2].label.length, 42);
+});
+
+test("titles and doors derive from the registry; a cut slice loses its door", () => {
+  assert.equal(documentTitle("home"), "Home · modula");
+  assert.equal(viewTitle("moliboo", "Nebbi"), "Nebbi");
+  assert.equal(viewTitle("moliboo", "  "), "Moliboo");
+  assert.deepEqual(chromeDestinations(["home", "no-such-view", "chats"]).map((d) => d.id),
+    ["home", "chats"]);
+});
+
+test("tab bar: hides down, returns up, never hides under focus or at top", () => {
+  assert.equal(nextTabBarHidden(false, 400, 300), true);
+  assert.equal(nextTabBarHidden(true, 300, 400), false);
+  assert.equal(nextTabBarHidden(true, 402, 400), true); // jitter
+  assert.equal(nextTabBarHidden(true, 100, 400), false);
+  assert.equal(nextTabBarHidden(false, 400, 300, true), false);
+});
+
+test("leaf components: lazy loads, no pill, inert hidden bar, honest errors", () => {
+  const read = (name: string) =>
+    readFileSync(new URL(`../apps/web/src/lib/app/${name}`, import.meta.url), "utf8");
+  const [rail, head, tabs] = [read("Rail.svelte"), read("CentreHead.svelte"), read("TabBar.svelte")];
+  for (const source of [rail, head, tabs]) {
+    assert.doesNotMatch(source, /\{@html\}|innerHTML|Idempotency-Key|X-Acting-Actor/);
+    assert.doesNotMatch(source, /\bModula\b/); // lowercase modula in copy and comments
+  }
+  assert.match(rail, /ontoggle/); // first open loads, boot does not
+  assert.match(rail, /Skip to content/);
+  assert.match(rail, /could not be loaded/);
+  assert.match(head, /document\.title = documentTitle/);
+  assert.match(head, /aria-expanded=\{pickerOpen\}/);
+  assert.doesNotMatch(head, /class="feed-tabs"|role="tablist"|view === "home" && scrolled/);
+  assert.match(tabs, /inert=\{effectiveHidden\}/);
+  assert.match(tabs, /aria-hidden=\{effectiveHidden/);
+});
