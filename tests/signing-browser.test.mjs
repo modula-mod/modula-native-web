@@ -19,6 +19,7 @@ async function openSite(t, width, operator = true, { programmeEntry = false, noH
   const writes = [];
   let lookups = 0;
   let confirmed = false;
+  let samples = 0;
   const account = {
     account: { accountId: "target", handle: "builder", status: "active" },
     programme: { state: "PENDING" }, profile: null, organisations: [], products: [],
@@ -91,6 +92,13 @@ async function openSite(t, width, operator = true, { programmeEntry = false, noH
       case "/v1/auth/step-up/totp":
         confirmed = request.postDataJSON().code === "123456";
         return ok({ stepUp: confirmed });
+      case "/v1/admin/developer/signing-recovery":
+        if (request.method() !== "GET" || !operator) errors.push("Invalid recovery request");
+        if (!confirmed) return route.fulfill({ status: 401,
+          json: { ok: false, error: { code: "STEP_UP_REQUIRED", message: "Recent authentication required" } } });
+        samples++;
+        return ok({ observedAt: Date.now() - (samples === 4 ? 120000 : 1000),
+          vault: samples === 1 ? "sealed" : "active", credential: samples < 3 ? "unavailable" : "present" });
       case "/v1/admin/developer/accounts/lookup":
         lookups++;
         if (!confirmed) return route.fulfill({ status: 401,
@@ -239,6 +247,7 @@ test("enrolled founder can open administration and request separate publisher an
 test("ordinary account receives no operator actions on direct navigation", async t => {
   const { page, errors, lookups } = await openSite(t, 1280, false);
   assert.equal(await page.getByRole("link", { name: "Accounts", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("link", { name: "Vault recovery", exact: true }).count(), 0);
   await page.goto(origin + "/accounts", { waitUntil: "networkidle" });
   await page.fill("#auth-email", "sample@example.invalid");
   await page.fill("#auth-password", "fixture");
@@ -273,3 +282,26 @@ test("import a game manifest locally and select only a non-draft GitHub release"
   assert.deepEqual(writes, []);
   assert.deepEqual(errors, []);
 });
+
+for (const width of [390, 1440]) {
+  test("founder checks recovery after step-up at " + width + "px", async t => {
+    const { page, open, button, errors, writes } = await openSite(t, width);
+    await open("Vault recovery");
+    await button("Check status").click();
+    await page.getByText("Confirm your identity above to check Vault.").waitFor();
+    await page.fill("#totp-code", "123456");
+    await button("Confirm identity").click();
+    await page.getByRole("heading", { name: "Unseal the existing Vault" }).waitFor();
+    assert.equal(await page.inputValue("#totp-code"), "");
+    assert.equal(await page.locator("input").count(), 1);
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth));
+    for (const name of ["Restore the runner’s access", "Check the release prerequisites", "Check the signing runner"]) {
+      await button("Check status").click();
+      await page.getByRole("heading", { name }).waitFor();
+    }
+    await page.getByText("No fresh report").waitFor();
+    assert.equal(await page.getByText("Active", { exact: true }).count(), 0);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(writes, []);
+  });
+}
