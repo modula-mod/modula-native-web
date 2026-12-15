@@ -14,6 +14,12 @@
 //     still carry a pre-encryption preview. The normaliser therefore DROPS
 //     the preview for every non-plaintext conversation — it never reaches
 //     the UI, not even hidden.
+//   - Message requests are the same trap with no way out: MessageRequestDto
+//     (listRequests) carries no encryption field at all, and a direct
+//     request preview is built from latestMessages stored plaintext. The
+//     DTO can therefore never prove a direct request is plaintext, so the
+//     normaliser drops the server preview entirely and derives generic
+//     copy (group invites name only the group the summary already shows).
 //   - GET messages does not itself refuse a now-encrypted thread, so this
 //     client never calls it without a fresh server row saying "plaintext":
 //     opening resolves the conversation from the list first, and every poll
@@ -107,7 +113,9 @@ export interface ChatMessage {
 }
 
 /** MessageRequestDto (service.ts listRequests). No encryption field exists
- *  on it; accepting returns the full ConversationDto, and only that row
+ *  on it, so `preview` here is never the server string: a direct preview is
+ *  stored plaintext the DTO cannot prove is still plaintext. Generic copy
+ *  only. Accepting returns the full ConversationDto, and only that row
  *  decides whether the chat may open here. */
 export interface MessageRequest {
   id: string;
@@ -216,13 +224,23 @@ export function normalizeMessage(v: unknown): ChatMessage {
 
 export function normalizeRequest(v: unknown): MessageRequest {
   const r = row(v);
+  const kind = r.kind === "group" ? "group" : "direct";
+  const summary = kind === "group" ? group(r.group) : null;
   return {
     id: str(r.id) ?? "",
     conversationId: str(r.conversationId) ?? str(r.id) ?? "",
-    kind: r.kind === "group" ? "group" : "direct",
-    group: group(r.group),
+    kind,
+    group: summary,
     sender: participant(r.sender),
-    preview: typeof r.preview === "string" ? r.preview : "",
+    // Fail closed: r.preview is deliberately never read. At fd79f336 a
+    // direct request preview comes from latestMessages stored plaintext
+    // and the DTO has no encryption field, so a chat switched to e2ee
+    // (or an unknown mode) could otherwise show pre-encryption words.
+    // Group copy is rebuilt from the summary title already on the row,
+    // matching the server's own invite wording without trusting it.
+    preview: kind === "group"
+      ? `Invited you to ${summary?.title ?? "a group"}`
+      : "Wants to send you a message.",
     createdAt: str(r.createdAt) ?? "",
   };
 }
@@ -298,6 +316,32 @@ export const isEncryptedError = (e: unknown) => row(e).code === "CONVERSATION_EN
  *  lost response answers duplicate:true instead of posting twice. */
 export function newClientMessageId(random: () => string = () => crypto.randomUUID()): string {
   return random().slice(0, 64);
+}
+
+/** A clientMessageId bound to the exact send it was minted for. Retrying
+ *  the unchanged text, reply target and conversation after a lost response
+ *  reuses the id (the handler answers the original); editing the words or
+ *  the reply target mints a new id, so a retry can never replay the old
+ *  message and clear the changed draft as if it had been sent. */
+export interface PendingSend {
+  conversationId: string;
+  text: string;
+  replyToMessageId: string | null;
+  clientMessageId: string;
+}
+export function pendingSendFor(
+  held: PendingSend | null,
+  conversationId: string,
+  text: string,
+  replyToMessageId: string | null,
+  mint: () => string = newClientMessageId,
+): PendingSend {
+  return held &&
+    held.conversationId === conversationId &&
+    held.text === text &&
+    held.replyToMessageId === replyToMessageId
+    ? held
+    : { conversationId, text, replyToMessageId, clientMessageId: mint() };
 }
 
 // --- API ----------------------------------------------------------------------

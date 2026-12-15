@@ -20,13 +20,14 @@
     isEncryptedError,
     isStandard,
     mergeMessages,
-    newClientMessageId,
+    pendingSendFor,
     orderConversations,
     pollDelayMs,
     type ChatCapabilities,
     type ChatMessage,
     type Conversation,
     type MessageRequest,
+    type PendingSend,
   } from "./chats";
 
   let { session, params, go, onIdentity }: SurfaceProps = $props();
@@ -190,7 +191,7 @@
   let draft = $state("");
   let replyTo = $state<ChatMessage | null>(null);
   let sending = $state(false);
-  let pendingClientId = $state("");
+  let pendingSend = $state<PendingSend | null>(null);
   let editingId = $state("");
   let editText = $state("");
   let confirmUnsendId = $state("");
@@ -205,6 +206,9 @@
     draft = "";
     replyTo = null;
     editingId = "";
+    editText = "";
+    pendingSend = null;
+    confirmUnsendId = "";
   }
 
   async function loadConversation() {
@@ -259,18 +263,23 @@
     if (!c || !isStandard(c) || !text || sending) return;
     sending = true;
     notice = "";
-    // One id per composed message, kept across a retry so a lost response
-    // cannot post it twice (the handler answers the original).
-    pendingClientId = pendingClientId || newClientMessageId();
+    // One id per exact composed message: kept only while text and reply
+    // target are unchanged, so a lost response cannot post it twice and
+    // an edited retry is never replayed under the old id.
+    const attempt = pendingSendFor(pendingSend, c.id, text, replyTo?.id ?? null);
+    pendingSend = attempt;
     try {
-      const m = await api.sendMessage(c, text, pendingClientId, replyTo?.id);
+      const m = await api.sendMessage(c, attempt.text, attempt.clientMessageId, attempt.replyToMessageId ?? undefined);
+      if (conversation?.id !== c.id || !isStandard(conversation)) return;
       messages = mergeMessages(messages, [m]);
-      draft = "";
-      replyTo = null;
-      pendingClientId = "";
+      // Clear only what was actually sent; words typed while it was in
+      // flight are a new message, not this one.
+      if (draft.trim() === attempt.text) draft = "";
+      if ((replyTo?.id ?? null) === attempt.replyToMessageId) replyTo = null;
+      if (pendingSend?.clientMessageId === attempt.clientMessageId) pendingSend = null;
     } catch (e) {
       if (isEncryptedError(e)) becomeEncrypted({ ...c, encryption: "e2ee" });
-      else notice = `${appErrorMessage(e)} Your message is still here — sending again will not post it twice.`;
+      else notice = `${appErrorMessage(e)} Your message is still here — sending it unchanged will not post it twice.`;
     } finally {
       sending = false;
     }

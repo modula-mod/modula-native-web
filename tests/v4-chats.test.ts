@@ -8,6 +8,8 @@ import {
   mergeMessages,
   normalizeConversation,
   normalizeMessage,
+  normalizeRequest,
+  pendingSendFor,
   orderConversations,
   pollDelayMs,
 } from "../apps/web/src/lib/app/domains/chats/chats";
@@ -148,7 +150,7 @@ test("requests, mute, archive, capability-gated pin and capabilities shapes", as
     "/v1/messaging/capabilities": { version: 3, markUnread: true, chatPins: { enabled: true, max: 5 }, e2ee: { enabled: true, modeSwitch: true } },
   });
   const api = createChatsApi(f.session);
-  assert.equal((await api.requests())[0].preview, "hello?");
+  assert.equal((await api.requests())[0].preview, "Wants to send you a message.");
   assert.equal((await api.acceptRequest("c7")).id, "c7");
   await api.declineRequest("c7");
   const c = normalizeConversation(convDto());
@@ -200,4 +202,51 @@ test("the slice has no toggle, key code, HTML sink, token storage or realtime cl
   }
   assert.match(svelte, /Encrypted — open on your phone/);
   assert.match(svelte, /not live/);
+});
+
+test("review 6360986792: a request preview never reaches the UI, whatever the DTO said", async () => {
+  // fd79f336 listRequests: no encryption field; direct preview is
+  // latestMessages stored plaintext, group preview is invite copy.
+  const secret = "pre-encryption words";
+  for (const over of [
+    {},
+    { kind: undefined },
+    { kind: "something-new" },
+    { encryption: "e2ee" },
+    { encryption: "plaintext" },
+  ]) {
+    const r = normalizeRequest({ id: "c7", conversationId: "c7", kind: "direct", group: null,
+      sender: ada, preview: secret, createdAt: "2026-12-15T19:00:00.000Z", ...over });
+    assert.equal(r.preview, "Wants to send you a message.");
+    assert.ok(!JSON.stringify(r).includes(secret));
+  }
+  const g = normalizeRequest({ id: "c8", conversationId: "c8", kind: "group",
+    group: { title: "Book club", description: null, memberCount: 3, myRole: "member" },
+    sender: ada, preview: secret, createdAt: "2026-12-15T19:00:00.000Z" });
+  assert.equal(g.preview, "Invited you to Book club");
+  assert.ok(!JSON.stringify(g).includes(secret));
+  // Through the API too, not just the normaliser in isolation.
+  const f = fake({ "/v1/message-requests": { items: [
+    { id: "c7", conversationId: "c7", kind: "direct", group: null, sender: ada, preview: secret, createdAt: "2026-12-15T19:00:00.000Z" },
+  ] } });
+  assert.ok(!JSON.stringify(await createChatsApi(f.session).requests()).includes(secret));
+});
+
+test("review 6360986792: clientMessageId is bound to text, reply target and conversation", () => {
+  let n = 0;
+  const mint = () => `client-${++n}`;
+  const first = pendingSendFor(null, "c1", "hi", "m1", mint);
+  assert.equal(pendingSendFor(first, "c1", "hi", "m1", mint).clientMessageId, "client-1");
+  assert.equal(n, 1, "unchanged lost-response retry reuses the id");
+  for (const [c, text, reply] of [
+    ["c1", "hi, edited", "m1"],
+    ["c1", "hi", "m2"],
+    ["c1", "hi", null],
+    ["c2", "hi", "m1"],
+  ] as const) assert.notEqual(pendingSendFor(first, c, text, reply, mint).clientMessageId, "client-1");
+  const src = readFileSync("apps/web/src/lib/app/domains/chats/Chats.svelte", "utf8");
+  assert.ok(!src.includes("pendingClientId"));
+  assert.ok(src.includes("pendingSendFor(pendingSend, c.id, text, replyTo?.id ?? null)"));
+  assert.ok(src.includes('if (draft.trim() === attempt.text) draft = "";'),
+    "success clears only the words actually sent");
 });
