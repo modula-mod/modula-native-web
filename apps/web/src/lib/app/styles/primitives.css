@@ -1,0 +1,405 @@
+/* modula web primitives — R1 of the native-similar design restart.
+   One shared layer for controls, cards, rows and materials, consuming the
+   R0 tokens in styles/tokens.css. Surfaces compose these; they do not
+   reinvent a button, chip or row of their own. Imported by shell.css after
+   tokens and base, before the shell and surface rules, so a surface can
+   still place a primitive without redefining it.
+
+   Native rules, web materials, stated plainly: CSS cannot do Liquid Glass
+   refraction and nothing here fakes it — web glass is translucency,
+   backdrop blur and a specular edge. Material is for shell chrome and
+   presentations only; content cards are stable surfaces and the feed stays
+   frameless. Readable glass is never clear. The shell edge blur is top
+   only, so content scrolls sharp behind the floating tab capsule; a bottom
+   edge exists only inside a full-body panel. Selection is neutral primary
+   at 7-8%, accent is a mark, not a wash. White on the accent is 3.23:1, so
+   the existing primary button is carried over unchanged and no filled-
+   action shade is invented here: that accessible shade is Andrei's
+   decision, approved once. No shape or glass-intensity setting is shown
+   until appearance prefs really carry one. */
+
+:root {
+  --selection: color-mix(in srgb, var(--text-1) 8%, transparent);
+  --selection-rail: color-mix(in srgb, var(--text-1) 7%, transparent);
+  --glass-edge: color-mix(in srgb, var(--text-1) 8%, transparent);
+  --glass-rim: color-mix(in srgb, var(--white) 35%, transparent);
+}
+
+/* Glass: floating chrome and presentations, never a content card and never
+   a material slab under glass. Alpha values are the web adaptation from
+   the design maps; readable is the most opaque, so rows over live content
+   never fight sharp content behind them. The material lives in one custom
+   property, so the accessibility rules at the foot of this file can make
+   it opaque without having to out-specify a selection wash layered over
+   it, and selection can never replace the material underneath. */
+/* Declaration order is load-bearing: -webkit-backdrop-filter first, the
+   standard name last, here and in every shell rule. The CSS minifier
+   treats the pair as one property and, authored standard first, built
+   only the prefixed name, which Chromium does not support, so glass had
+   no blur and the opaque fallback never fired. No minifier setting
+   rescues that order; scripts/assert-app-build.mjs pins both names in
+   the built stylesheet so this cannot regress unseen. */
+.glass {
+  --glass-background: color-mix(in srgb, var(--surface) 68%, transparent);
+  background: var(--glass-background);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  box-shadow: inset 0 1px 0 var(--glass-rim), inset 0 0 0 0.7px var(--glass-edge), var(--shadow-low);
+}
+.glass[data-glass="clear"] { --glass-background: color-mix(in srgb, var(--surface) 52%, transparent); }
+.glass[data-glass="frosted"] { --glass-background: color-mix(in srgb, var(--surface) 84%, transparent); }
+.glass[data-glass="readable"] {
+  --glass-background: color-mix(in srgb, var(--surface) 88%, transparent);
+  box-shadow: inset 0 1px 0 var(--glass-rim), inset 0 0 0 0.7px var(--glass-edge), var(--shadow-medium);
+}
+
+/* Floating controls are objects, not slabs. A capsule may look 36px tall
+   in chrome, but its target never goes below 44. */
+.capsule {
+  display: inline-flex; align-items: center; gap: var(--space-8);
+  min-height: var(--target); padding-inline: var(--space-12);
+  border: 0; border-radius: var(--radius-pill); color: var(--text-1);
+}
+.capsule[aria-pressed="true"], .capsule[aria-selected="true"] {
+  background: var(--selection); font-weight: 600;
+}
+/* One selection composition, stated once. Inside a glass object the wash
+   above sits on the object's material. When the capsule is the glass
+   object itself, the same wash is a layer over the material, never a
+   replacement for it: whatever makes the material opaque below (reduced
+   transparency, no backdrop-filter) therefore holds for a selected plain
+   capsule exactly as for an unselected one, with no data-glass needed,
+   and forced colours restates this selector at its own specificity. */
+.glass.capsule[aria-pressed="true"], .glass.capsule[aria-selected="true"] {
+  background-color: var(--glass-background);
+  background-image: linear-gradient(var(--selection), var(--selection));
+}
+.circle-control {
+  display: inline-grid; place-items: center; flex: none;
+  width: var(--target); height: var(--target);
+  border: 0; border-radius: var(--radius-pill); color: var(--text-1);
+}
+
+/* The one progressive edge blur. The base colour sits at 94% at the outer
+   edge and shares the mask with the blur, so it never leaves before the
+   blur does: the edge is the canvas, with no grey wash and no seam, and on
+   oled the base is true black because it is the theme canvas itself.
+   Decorative only — consumers mark it aria-hidden; it never takes taps. */
+.edge-blur {
+  --edge-base: var(--canvas);
+  position: absolute; inset-inline: 0; inset-block-start: 0;
+  height: var(--edge-blur-resting);
+  pointer-events: none;
+  background: color-mix(in srgb, var(--edge-base) var(--edge-blur-base-alpha), transparent);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+  mask-image: linear-gradient(to bottom, var(--black), color-mix(in srgb, var(--black) 55%, transparent) 55%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, var(--black), color-mix(in srgb, var(--black) 55%, transparent) 55%, transparent);
+}
+.edge-blur[data-base="surface"] { --edge-base: var(--surface); }
+.edge-blur[data-base="elevated"] { --edge-base: var(--elevated); }
+.edge-blur[data-edge="pinned"] { height: var(--edge-blur-pinned); }
+.edge-blur[data-edge="panel"] { height: var(--edge-blur-panel); }
+/* No bottom blur in the shell. Only a full-body panel, and only at an edge
+   that still hides content, may fade its lower edge. */
+.edge-blur[data-edge="panel"][data-side="bottom"] {
+  inset-block-start: auto; inset-block-end: 0;
+  mask-image: linear-gradient(to top, var(--black), color-mix(in srgb, var(--black) 55%, transparent) 55%, transparent);
+  -webkit-mask-image: linear-gradient(to top, var(--black), color-mix(in srgb, var(--black) 55%, transparent) 55%, transparent);
+}
+
+/* Buttons. Targets and the CTA floor never scale with density. */
+.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-8);
+  min-height: var(--target); padding-inline: 20px;
+  border: 1px solid transparent; border-radius: var(--radius-pill);
+  font-weight: 600; font-size: var(--type-callout); text-decoration: none;
+  transition: background var(--motion-calm) var(--ease-calm), transform var(--motion-calm) var(--ease-calm), border-color var(--motion-calm) var(--ease-calm);
+}
+.button:active:not(:disabled) { transform: scale(0.98); }
+/* Carried over, not recoloured: white on accent is 3.23:1 and the
+   accessible filled shade is Andrei's decision. */
+.button.primary { background: var(--accent); color: var(--on-accent); }
+.button.secondary { background: var(--surface); border-color: var(--separator); color: var(--text-1); }
+.button.danger-outline { background: none; border-color: var(--danger); color: var(--danger); }
+.button.small { min-height: var(--target); padding-inline: var(--space-16); }
+.button.cta { min-height: var(--cta); width: 100%; font-size: var(--type-body); }
+@media (hover: hover) {
+  .button.primary:hover:not(:disabled) { background: var(--accent-strong); }
+  .button.secondary:hover:not(:disabled) { background: var(--elevated); }
+  .text-link:hover { text-decoration: underline; }
+  .icon-button:hover { background: var(--selection); color: var(--text-1); }
+}
+
+.text-link {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: var(--target); padding-inline: 4px;
+  border: 0; background: none; color: var(--accent-strong); font-weight: 600;
+}
+.icon-button {
+  display: inline-grid; place-items: center;
+  width: var(--target); height: var(--target); flex: none;
+  border: 0; border-radius: var(--radius-pill); background: none; color: var(--text-2);
+}
+[dir="rtl"] .icon-directional { transform: scaleX(-1); }
+
+/* A chip is a label, and a new interactive choice is a capsule. But a
+   chip that is already a control (the collection choices in
+   Surfaces.svelte are button.chip today) is a target whatever it is
+   called, so it carries the 44 floor here; label chips stay 26.
+   Yours is a tint with primary text, never white on the accent. */
+.chip {
+  display: inline-flex; align-items: center; min-height: 26px;
+  padding: 2px 10px; border-radius: var(--radius-pill);
+  background: var(--tint); color: var(--accent-strong);
+  font-size: var(--type-caption); font-weight: 600;
+}
+button.chip, a.chip[href] { min-height: var(--target); }
+.chip.quiet, .chip.affiliation { background: var(--elevated); color: var(--text-2); }
+.chip.yours { background: var(--tint); color: var(--text-1); box-shadow: inset 0 0 0 1px var(--accent); }
+.chip.warn { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); }
+.chip.lavender { background: var(--lavender-stage); color: var(--lavender-deep); }
+.chip-row { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+
+/* Content: stable surface, hairline, balanced radius, no shadow and no
+   hover lift. Density moves padding only. */
+.card {
+  padding: calc(var(--space-16) * var(--density));
+  border: 1px solid var(--separator); border-radius: var(--radius-balanced);
+  background: var(--surface); color: var(--text-1);
+}
+.card[data-tint] { background: color-mix(in srgb, var(--text-1) 7%, var(--surface)); }
+.list-row {
+  display: flex; align-items: center; gap: var(--row-spacing);
+  min-height: var(--row-min);
+  padding-block: calc(var(--space-8) * var(--density));
+  color: var(--text-1); text-align: start;
+}
+button.list-row, a.list-row { width: 100%; border: 0; background: none; text-decoration: none; }
+.list-row[aria-current]:not([aria-current="false"]), .list-row[aria-selected="true"] { background: var(--selection-rail); }
+.row-icon {
+  display: grid; place-items: center; flex: none;
+  width: var(--row-icon); height: var(--row-icon);
+  border-radius: var(--radius-s); background: var(--elevated); color: var(--text-2);
+}
+.section-header {
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-12);
+  padding-block: calc(var(--space-24) * var(--density)) var(--space-8);
+}
+.section-header h2, .section-header h3 {
+  font-size: var(--type-callout); font-weight: 600; color: var(--text-2);
+}
+/* No new white-on-accent text while that shade is Andrei's open decision:
+   the count is primary text on a tint, with the accent as its edge. The
+   older nav and filter counts in shell.css stay for that same decision. */
+.badge {
+  display: inline-grid; place-items: center; flex: none;
+  min-width: 18px; height: 18px; padding-inline: 5px;
+  border-radius: var(--radius-pill); background: var(--tint); color: var(--text-1);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-size: var(--type-caption); font-weight: 700;
+}
+.metric { display: grid; gap: var(--space-2); }
+.metric strong { font-size: var(--type-metric); font-weight: 600; line-height: var(--leading-title); }
+.metric span { color: var(--text-2); font-size: var(--type-caption); line-height: var(--leading-caption); }
+
+.inline-error { color: var(--danger); font-size: var(--type-callout); line-height: 1.4; }
+.inline-error.padded { padding: var(--field-pad) var(--inset) 0; }
+.inline-notice { color: var(--success); font-size: var(--type-callout); }
+.centred { text-align: center; padding-bottom: var(--space-32); }
+.load-more { display: flex; justify-content: center; padding: var(--space-24) var(--inset) 40px; }
+.honest-note {
+  display: flex; gap: 10px; align-items: flex-start;
+  padding: var(--space-16); border: 1px solid var(--separator); border-radius: var(--radius-m);
+  background: var(--surface); color: var(--text-2); font-size: var(--type-callout);
+}
+
+.avatar {
+  display: inline-grid; place-items: center; flex: none;
+  overflow: hidden; border-radius: var(--radius-pill);
+  background: linear-gradient(135deg,
+    hsl(var(--avatar-hue, 188) 42% 42%),
+    hsl(calc(var(--avatar-hue, 188) + 48) 48% 58%));
+  color: var(--white); font-weight: 700; letter-spacing: 0.01em;
+}
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.avatar.placeholder { width: 40px; height: 40px; background: var(--elevated); }
+/* Verification and Focus are never themeable and never colour alone: the
+   check and the Focus name carry the meaning. */
+.verified {
+  display: inline-grid; place-items: center; flex: none;
+  width: 18px; height: 18px; border-radius: var(--radius-pill);
+  background: var(--accent); color: var(--white); vertical-align: -3px;
+}
+.verified.large { width: 22px; height: 22px; }
+.focus-dot {
+  display: inline-block; width: 8px; height: 8px; margin-inline-end: 5px;
+  border-radius: var(--radius-pill); background: var(--accent);
+}
+
+/* Fields. Focus stays visible: a ring, not only a faint tint. */
+.field { display: grid; gap: 7px; }
+.field label { font-size: var(--type-callout); font-weight: 600; }
+.field label small { color: var(--text-3); font-weight: 400; }
+.field input, .field textarea, .field select {
+  width: 100%; min-height: 50px; padding: var(--space-12) var(--field-pad);
+  border: 1px solid var(--separator); border-radius: var(--radius-m);
+  background: var(--canvas); color: var(--text-1);
+  transition: border-color var(--motion-calm) var(--ease-calm);
+}
+.field textarea { resize: vertical; line-height: var(--leading-body); }
+.field input:focus, .field textarea:focus, .field select:focus { border-color: var(--accent); }
+.field input:focus-visible, .field textarea:focus-visible, .field select:focus-visible {
+  outline: 3px solid var(--focus-ring); outline-offset: 1px;
+}
+.field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--field-pad); }
+.form-row { display: flex; justify-content: flex-end; gap: 10px; }
+.password-field { position: relative; }
+.password-field input { padding-inline-end: 52px; }
+.password-field .icon-button { position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%); }
+.search-field {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 50px; padding-inline: var(--space-16);
+  border: 1px solid var(--separator); border-radius: var(--radius-pill);
+  background: var(--surface); color: var(--text-3);
+}
+.search-field:focus-within { border-color: var(--accent); outline: 3px solid var(--focus-ring); outline-offset: 1px; }
+.search-field input { flex: 1; min-width: 0; min-height: var(--target); border: 0; background: none; outline: none; color: var(--text-1); }
+.search-field.large { min-height: 62px; padding-inline: 20px; font-size: 1.12rem; }
+
+/* Segmented and switch: neutral track, one thumb, 44 targets. The switch
+   track is drawn inside a full-height target instead of being the target. */
+.segmented {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+  padding: 4px; border-radius: var(--radius-pill); background: var(--elevated);
+}
+.segmented button {
+  min-height: var(--target); border: 0; border-radius: var(--radius-pill);
+  background: none; color: var(--text-2); font-weight: 600;
+}
+.segmented button.on, .segmented button[aria-pressed="true"], .segmented button[aria-selected="true"] {
+  background: var(--surface); color: var(--text-1); box-shadow: var(--shadow-low);
+}
+.switch {
+  position: relative; width: 54px; height: var(--target); flex: none;
+  padding: 0; border: 0; border-radius: var(--radius-pill); background: none;
+}
+.switch::before {
+  content: ""; position: absolute; inset-inline: 0; top: 6px; height: 32px;
+  border-radius: var(--radius-pill); background: var(--elevated);
+  transition: background var(--motion-calm) var(--ease-calm);
+}
+.switch span {
+  position: absolute; inset-inline-start: 3px; top: 9px;
+  width: 26px; height: 26px; border-radius: var(--radius-pill);
+  background: var(--surface); box-shadow: var(--shadow-low);
+  transition: transform var(--motion-calm) var(--ease-calm);
+}
+.switch.on::before, .switch[aria-checked="true"]::before { background: var(--accent); }
+.switch.on span, .switch[aria-checked="true"] span { transform: translateX(22px); background: var(--white); }
+[dir="rtl"] .switch.on span, [dir="rtl"] .switch[aria-checked="true"] span { transform: translateX(-22px); }
+
+/* Loading, error, empty. Skeletons keep real row geometry. */
+.skeleton { padding: var(--space-8) var(--inset); }
+.skeleton-row {
+  display: flex; gap: var(--field-pad); padding-block: var(--inset);
+  border-bottom: 1px solid var(--separator);
+}
+.skeleton-dot { width: 42px; height: 42px; flex: none; border-radius: var(--radius-pill); }
+.skeleton-lines { display: grid; gap: 9px; flex: 1; padding-top: 3px; }
+.skeleton-line { height: 12px; border-radius: var(--radius-pill); }
+.skeleton-line.short { width: 34%; }
+.skeleton-line.mid { width: 68%; }
+.skeleton-dot, .skeleton-line {
+  background: linear-gradient(100deg, var(--elevated) 40%, var(--surface) 50%, var(--elevated) 60%);
+  background-size: 200% 100%;
+  animation: skeleton 1.4s linear infinite;
+}
+@keyframes skeleton { to { background-position: -200% 0; } }
+.section-state, .search-intro {
+  display: grid; justify-items: center; gap: 10px;
+  padding: 56px 28px; text-align: center;
+}
+.section-state h3, .search-intro h2 { font-size: 1.25rem; letter-spacing: -0.01em; }
+.section-state p, .search-intro p { max-width: 42ch; color: var(--text-2); }
+.section-state .button { margin-top: var(--space-8); }
+.section-state-icon {
+  display: grid; place-items: center; width: 60px; height: 60px;
+  border-radius: 20px; background: var(--lavender-stage); color: var(--lavender-deep);
+}
+.restoring { max-width: 480px; margin: 12vh auto; padding: var(--space-24); display: grid; justify-items: center; }
+
+/* Accessibility preferences for this layer, from the device or the
+   person's modula settings. Sources only add: either one is enough. */
+@media (prefers-reduced-motion: reduce) {
+  .button, .switch::before, .switch span, .field input, .field textarea, .field select { transition: none; }
+  .button:active:not(:disabled) { transform: none; }
+  .skeleton-dot, .skeleton-line { animation: none; }
+}
+:root[data-reduce-motion] .button, :root[data-reduce-motion] .switch::before,
+:root[data-reduce-motion] .switch span, :root[data-reduce-motion] .field input,
+:root[data-reduce-motion] .field textarea, :root[data-reduce-motion] .field select { transition: none; }
+:root[data-reduce-motion] .button:active:not(:disabled) { transform: none; }
+:root[data-reduce-motion] .skeleton-dot, :root[data-reduce-motion] .skeleton-line { animation: none; }
+
+/* Material preferences compose by order, and the order is the contract.
+   An in-app source is wrapped in :where(), which contributes no
+   specificity, so a modula setting and the same device preference weigh
+   exactly the same and neither source can out-specify the other
+   preference: device reduced transparency plus the in-app contrast
+   setting lands where both-device and both-in-app do. Increased contrast
+   first, then reduced transparency, so reduced always wins the material
+   and the filter (opaque, no blur restored) while contrast keeps its
+   real border and its missing rim, which reduced never restates. The
+   no-backdrop-filter fallback follows both, so 94% glass is never left
+   unblurred over live content, and forced colours is last of all. */
+
+/* Increased contrast: never clear glass, no specular rim, a real 1px
+   border at 40% primary; the edge keeps its full base over half the blur. */
+@media (prefers-contrast: more) {
+  .glass, .glass[data-glass] {
+    --glass-background: color-mix(in srgb, var(--surface) 94%, transparent);
+    border: 1px solid color-mix(in srgb, var(--text-1) 40%, transparent); box-shadow: none;
+  }
+  .edge-blur { background: var(--edge-base); -webkit-backdrop-filter: blur(calc(var(--glass-blur) / 2)); backdrop-filter: blur(calc(var(--glass-blur) / 2)); }
+}
+:where(:root[data-increase-contrast]) .glass, :where(:root[data-increase-contrast]) .glass[data-glass] {
+  --glass-background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-1) 40%, transparent); box-shadow: none;
+}
+:where(:root[data-increase-contrast]) .edge-blur {
+  background: var(--edge-base);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) / 2)); backdrop-filter: blur(calc(var(--glass-blur) / 2));
+}
+
+/* Reduced transparency is always opaque, contrast setting or not. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass, .glass[data-glass] { --glass-background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .edge-blur { background: var(--edge-base); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+:where(:root[data-reduce-transparency]) .glass, :where(:root[data-reduce-transparency]) .glass[data-glass] {
+  --glass-background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+:where(:root[data-reduce-transparency]) .edge-blur {
+  background: var(--edge-base); -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+
+/* No backdrop-filter at all: opaque material, selected or not. Only the
+   material is restated, so an increased-contrast border survives it. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass, .glass[data-glass] { --glass-background: var(--surface); }
+}
+
+@media (forced-colors: active) {
+  .glass, .glass[data-glass], .card, .capsule, .search-field {
+    background: Canvas; color: CanvasText; border: 1px solid CanvasText;
+    box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  .edge-blur { display: none; }
+  .capsule[aria-pressed="true"], .capsule[aria-selected="true"],
+  .glass.capsule[aria-pressed="true"], .glass.capsule[aria-selected="true"],
+  .segmented button.on, .list-row[aria-current]:not([aria-current="false"]) { background: Highlight; color: HighlightText; }
+  .switch::before { border: 1px solid ButtonText; background: Canvas; }
+  .switch span { background: ButtonText; }
+  .skeleton-dot, .skeleton-line { background: CanvasText; animation: none; }
+}
