@@ -1,0 +1,220 @@
+// The web host speaks the native bridge 0.1.0 wire, byte for byte in shape:
+// one JSON string, exact keys {version, moduleID, surfaceToken, action,
+// params}, exact version, and a reply of {ok:true,data} or
+// {ok:false,error:{code,message}} with host-written text. Source of truth:
+// modula-native packages/module-contracts (schemas/host-request,
+// host-reply) and ios/Modula/ModuleRuntime/Bridge/ModulaBridge.swift.
+// Correlation on the web is a transferred MessagePort per request, so no
+// request id is ever added to the envelope.
+//
+// Vocabulary: the 0.1.0 actions this host implements are diagnostics.*,
+// the closed navigation.open, and backend.records.*. finance.* and
+// haptics.* answer UNSUPPORTED_ACTION here (Finance is scoped to
+// digital.modula.finance on iOS; the web shell has no haptic engine to
+// pretend with). settings.own and surface.close are the rn-host-v1
+// section 4 additions, carried in the same envelope and gated by grant;
+// a host that has not implemented them answers UNSUPPORTED_ACTION.
+//
+// ONE contribution contract (2026-12-15, iOS modula-native #806): each
+// native platform gets its own full Metro plain-JavaScript bundle,
+// including the React/React Native runtime, with no host JavaScript
+// externals — the only native seam is the NativeModulaHost TurboModule.
+// That native artifact is application/vnd.modula.react-native+javascript.
+// The web is a separately built React Native Web bundle served per
+// contribution origin under its own media type,
+// application/vnd.modula.react-native-web+javascript — not that native artifact, and
+// never labelled with the native type — but it registers exactly
+// the same root name and speaks exactly this bridge envelope.
+
+export const BRIDGE_VERSION = "0.1.0";
+export const HOST_VERSION = "0.1.0";
+/** The one root a contribution registers, on every platform. Host-owned:
+ *  a package never supplies a component name. */
+export const CONTRIBUTION_ROOT = "ModulaContributionRoot";
+/** Native full-Metro bundle media type. The per-origin RNW build is a
+ *  separate artifact and is never labelled with this. */
+export const NATIVE_RN_MEDIA_TYPE = "application/vnd.modula.react-native+javascript";
+/** The per-origin React Native Web bundle this host loads. Native hosts
+ *  refuse it; this host never accepts the native type in its place. */
+export const WEB_RN_MEDIA_TYPE = "application/vnd.modula.react-native-web+javascript";
+/** Exact runtime pins. React Native is the native pin; this repo builds
+ *  React + React Native Web, and tests hold the diagnostic to them. */
+export const RUNTIME_PINS = {
+  react: "19.2.3",
+  reactNative: "0.87.1",
+  reactNativeWeb: "0.22.0",
+} as const;
+
+/** settings.own params, identical to module-contracts SettingsOwnParams.
+ *  The reply data is the settings object itself ({} after clear), never a
+ *  {values} wrapper — that is what iOS #806 sends. */
+export type SettingsOwnParams =
+  | { operation: "get" | "clear" }
+  | { operation: "set"; values: Record<string, unknown> };
+
+export const LIMITS = {
+  maxRequestBytes: 300_000,
+  maxReplyBytes: 8_000_000,
+  maxRequestsPerWindow: 240,
+  windowMs: 10_000,
+  maxInFlightBackend: 8,
+  sessionIdleMs: 15 * 60_000,
+  readyWatchdogMs: 20_000,
+  maxSettingsBytes: 65_536,
+  maxSettingsKeys: 64,
+} as const;
+
+export type HostAction =
+  | "diagnostics.ready"
+  | "diagnostics.dataReady"
+  | "diagnostics.fail"
+  | "navigation.open"
+  | "backend.records.list"
+  | "backend.records.get"
+  | "backend.records.create"
+  | "backend.records.update"
+  | "backend.records.delete"
+  | "settings.own"
+  | "surface.close";
+
+export const SUPPORTED_ACTIONS: ReadonlySet<string> = new Set<HostAction>([
+  "diagnostics.ready",
+  "diagnostics.dataReady",
+  "diagnostics.fail",
+  "navigation.open",
+  "backend.records.list",
+  "backend.records.get",
+  "backend.records.create",
+  "backend.records.update",
+  "backend.records.delete",
+  "settings.own",
+  "surface.close",
+]);
+
+export type HostErrorCode =
+  | "REQUEST_DENIED"
+  | "PERMISSION_DENIED"
+  | "SESSION_EXPIRED"
+  | "SESSION_REVOKED"
+  | "INVALID_BACKEND_REQUEST"
+  | "INVALID_PAYLOAD"
+  | "INVALID_ROUTE"
+  | "UNSUPPORTED_ACTION"
+  | "BACKEND_UNAUTHENTICATED"
+  | "BACKEND_FORBIDDEN"
+  | "BACKEND_NOT_FOUND"
+  | "BACKEND_CONFLICT"
+  | "BACKEND_VALIDATION_FAILED"
+  | "BACKEND_RATE_LIMITED"
+  | "BACKEND_UNAVAILABLE"
+  | "BACKEND_REQUEST_FAILED"
+  | "NETWORK_UNAVAILABLE"
+  | "ENCODING_FAILED"
+  | "HOST_RATE_LIMITED"
+  | "RESPONSE_TOO_LARGE";
+
+/** Fixed host text, identical to the Swift HostErrorCode messages.
+ *  Backend or transport text never reaches contribution JavaScript. */
+export const ERROR_MESSAGES: Record<HostErrorCode, string> = {
+  REQUEST_DENIED: "The host rejected this request.",
+  PERMISSION_DENIED: "This module doesn’t have permission for that.",
+  SESSION_EXPIRED: "The module session expired.",
+  SESSION_REVOKED: "The module session ended.",
+  INVALID_BACKEND_REQUEST: "The module backend request is invalid.",
+  INVALID_PAYLOAD: "The request payload is invalid.",
+  INVALID_ROUTE: "That destination isn’t available.",
+  UNSUPPORTED_ACTION: "This action isn’t supported.",
+  BACKEND_UNAUTHENTICATED: "Your session couldn’t be confirmed.",
+  BACKEND_FORBIDDEN: "This module isn’t allowed to do that.",
+  BACKEND_NOT_FOUND: "That item no longer exists.",
+  BACKEND_CONFLICT: "This item changed elsewhere. Reload and try again.",
+  BACKEND_VALIDATION_FAILED: "The server rejected this change.",
+  BACKEND_RATE_LIMITED: "Too many requests. Try again shortly.",
+  BACKEND_UNAVAILABLE: "The service is unavailable. Try again later.",
+  BACKEND_REQUEST_FAILED: "The request failed.",
+  NETWORK_UNAVAILABLE: "You appear to be offline.",
+  ENCODING_FAILED: "The host couldn’t encode the reply.",
+  HOST_RATE_LIMITED: "This module is asking too often. Try again shortly.",
+  RESPONSE_TOO_LARGE: "That reply was too large to show.",
+};
+
+/** Semantic appearance snapshot (module-contracts ModuleEnvironment subset
+ *  the web shell can honestly supply today). */
+export interface ModuleEnvironment {
+  colorScheme: "light" | "dark";
+  oled: boolean;
+  accent: string;
+  reduceMotion: boolean;
+  textScale: number;
+}
+
+/** Root context of one surface, mirroring native ModuleContext. Delivered
+ *  only to that surface's iframe, only at its exact origin. */
+export interface ModuleContext {
+  surfaceToken: string;
+  moduleID: string;
+  bridgeVersion: string;
+  environment: ModuleEnvironment;
+  /** Null unless identity.userID was declared and granted. */
+  userID: string | null;
+  signedIn: boolean;
+  initialPath?: string | null;
+}
+
+/** Closed navigation vocabulary, identical to ModulaBridge.route. */
+export type HostRoute =
+  | { route: "home" }
+  | { route: "settings" }
+  | { route: "productHub" }
+  | { route: "profile"; userId: string }
+  | { route: "post"; postId: string };
+
+export function byteLength(value: string): number {
+  return new TextEncoder().encode(value).length;
+}
+
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  const actual = Object.keys(value);
+  return actual.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+}
+
+/** ModulaBridge.validID, plus one web refusal: a lone "." or ".." is a
+ *  URL dot segment, and fetch URL normalisation can collapse it, so a
+ *  record, user or post ID of exactly that shape would no longer address
+ *  one item under the shell-built path. encodeURIComponent leaves dots
+ *  alone, so the segments are rejected here instead. */
+export function validID(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value !== "." &&
+    value !== ".." &&
+    value.length > 0 &&
+    [...value].length <= 120 &&
+    /^[A-Za-z0-9._:-]+$/.test(value)
+  );
+}
+
+/** iOS ProductUIFunctionInvokeContract.isPropertyName, unchanged: one
+ *  top-level property, never a prototype-polluting name. */
+export function isPropertyName(value: string): boolean {
+  return value !== "constructor" && value !== "prototype" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(value);
+}
+
+export function replyWire(data: unknown = null): string {
+  return JSON.stringify({ ok: true, data });
+}
+
+export function errorWire(code: HostErrorCode): string {
+  return JSON.stringify({ ok: false, error: { code, message: ERROR_MESSAGES[code] } });
+}
+
+/** 256-bit surface token, 64 lowercase hex chars (host-request schema). */
+export function newSurfaceToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}

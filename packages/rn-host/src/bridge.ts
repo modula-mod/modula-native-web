@@ -1,0 +1,402 @@
+// Shell-side bridge session: one surface, one contribution, one account.
+// This is the web counterpart of ModulaBridge.request + ModuleBackendRequest
+// + ModuleBridgeQuotaTracker in modula-native, in the same gate order:
+// wire shape -> token/module -> session live -> supported -> granted ->
+// quotas -> executor. Contribution JavaScript never supplies a URL, header,
+// account, or method name; the records path is built here from the manifest
+// the shell resolved, and only the shell's backend callback sees it.
+
+import {
+  BRIDGE_VERSION,
+  LIMITS,
+  SUPPORTED_ACTIONS,
+  byteLength,
+  errorWire,
+  exactKeys,
+  isPlainObject,
+  isPropertyName,
+  newSurfaceToken,
+  replyWire,
+  validID,
+  type HostErrorCode,
+  type HostRoute,
+  type ModuleContext,
+  type ModuleEnvironment,
+} from "./contract";
+
+/** A records operation the shell built. Never crosses into the iframe. */
+export interface BackendOperation {
+  method: string;
+  path: string;
+  body: Record<string, unknown> | null;
+}
+
+/** Thrown by the shell backend callback with a stable code only. */
+export class BackendFailure extends Error {
+  constructor(readonly code: HostErrorCode) {
+    super(code);
+  }
+}
+
+/** Key/value seam for settings.own; the shell passes localStorage in the
+ *  browser and a Map in tests. Keys are built by the session, never by JS
+ *  in the iframe. */
+export interface SettingsStorage {
+  read(key: string): string | null;
+  write(key: string, value: string): void;
+  remove(key: string): void;
+}
+
+export interface BridgeHandlers {
+  onReady?: () => void;
+  onDataReady?: () => void;
+  onFail?: () => void;
+  /** Return false when the shell cannot show that destination. */
+  onNavigate?: (route: HostRoute) => boolean;
+  /** Called after the close reply is built; the mounter defers teardown
+   *  so the reply still reaches the iframe. */
+  onClose?: () => void;
+  /** Shell-authenticated fetch (see backend.ts). Absent = records refuse. */
+  backend?: (operation: BackendOperation) => Promise<unknown>;
+  settingsStorage?: SettingsStorage;
+  /** False once the shell account changed; checked before dispatch and
+   *  again before any asynchronous reply is delivered. */
+  isAccountCurrent?: () => boolean;
+}
+
+export interface BridgeSessionConfig {
+  moduleID: string;
+  /** Collections from the resolved manifest, not from the iframe. */
+  collections: readonly string[];
+  /** Effective grant: manifest ∩ host-supported ∩ installation grant,
+   *  resolved by the shell before mount. Action names, exactly. */
+  grantedCapabilities: readonly string[];
+  /** Opaque per-account scope for local namespacing. Never sent to JS. */
+  accountScope: string;
+  signedIn: boolean;
+  environment: ModuleEnvironment;
+  /** Only when identity.userID is granted; otherwise the context is null. */
+  userID?: string | null;
+  initialPath?: string | null;
+  handlers: BridgeHandlers;
+  surfaceToken?: string;
+  now?: () => number;
+  limits?: Partial<Record<keyof typeof LIMITS, number>>;
+}
+
+function strictEncode(value: string): string {
+  // Unreserved only: "+", "&", "=", "#", "!" and non-ASCII in search text
+  // never alter the query (ModuleBackendRequest.queryValueAllowed).
+  return [...new TextEncoder().encode(value)]
+    .map((b) => {
+      const c = String.fromCharCode(b);
+      return /[A-Za-z0-9\-._~]/.test(c) ? c : `%${b.toString(16).toUpperCase().padStart(2, "0")}`;
+    })
+    .join("");
+}
+
+/** Closed record vocabulary, a direct port of ModuleBackendRequest.parse. */
+export function parseRecordsRequest(
+  action: string,
+  params: Record<string, unknown>,
+  moduleID: string,
+  collections: readonly string[],
+): BackendOperation | null {
+  const collection = params["collection"];
+  if (typeof collection !== "string" || !collections.includes(collection)) return null;
+  if (!validID(collection) || !validID(moduleID)) return null;
+  const base = `/v1/modules/${moduleID}/records/${collection}`;
+  const recordPath = (): string | null =>
+    validID(params["recordID"]) ? `${base}/${params["recordID"]}` : null;
+  const data = (): Record<string, unknown> | null =>
+    isPlainObject(params["data"]) ? params["data"] : null;
+  const revision = (): number | null => {
+    const value = params["expectedRevision"];
+    return typeof value === "number" &&
+      Number.isInteger(value) &&
+      value >= 1 &&
+      value <= 9_007_199_254_740_991
+      ? value
+      : null;
+  };
+
+  switch (action) {
+    case "backend.records.list": {
+      const allowed = ["collection", "cursor", "query", "sort", "direction"];
+      if (!Object.keys(params).every((key) => allowed.includes(key))) return null;
+      const items: [string, string][] = [
+        ["limit", "50"],
+        ["recordState", "active"],
+      ];
+      const sort = params["sort"] ?? "updatedAt";
+      if (sort !== "updatedAt" && sort !== "createdAt" && sort !== "title") return null;
+      const direction = params["direction"] ?? (sort === "title" ? "asc" : "desc");
+      if (direction !== "asc" && direction !== "desc") return null;
+      items.push(["sort", sort], ["direction", direction]);
+      if (Object.hasOwn(params, "query")) {
+        if (typeof params["query"] !== "string") return null;
+        const trimmed = params["query"].trim();
+        if ([...trimmed].length > 200 || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(trimmed)) return null;
+        if (trimmed) items.push(["q", trimmed]);
+      }
+      if (Object.hasOwn(params, "cursor")) {
+        if (typeof params["cursor"] !== "string" || !/^[0-9]{1,10}$/.test(params["cursor"])) return null;
+        items.push(["cursor", params["cursor"]]);
+      }
+      const encoded = items.map(([k, v]) => `${k}=${strictEncode(v)}`).join("&");
+      return { method: "GET", path: `${base}?${encoded}`, body: null };
+    }
+    case "backend.records.get": {
+      const path = recordPath();
+      return exactKeys(params, ["collection", "recordID"]) && path
+        ? { method: "GET", path, body: null }
+        : null;
+    }
+    case "backend.records.create": {
+      const value = data();
+      return exactKeys(params, ["collection", "data"]) && value
+        ? { method: "POST", path: base, body: { data: value } }
+        : null;
+    }
+    case "backend.records.update": {
+      const path = recordPath();
+      const value = data();
+      const expected = revision();
+      return exactKeys(params, ["collection", "recordID", "data", "expectedRevision"]) &&
+        path && value && expected !== null
+        ? { method: "PATCH", path, body: { data: value, expectedRevision: expected } }
+        : null;
+    }
+    case "backend.records.delete": {
+      const path = recordPath();
+      const expected = revision();
+      return exactKeys(params, ["collection", "recordID", "expectedRevision"]) &&
+        path && expected !== null
+        ? { method: "DELETE", path, body: { expectedRevision: expected } }
+        : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/** ModulaBridge.route, unchanged: no URL ever reaches the shell router. */
+export function parseRoute(params: Record<string, unknown>): HostRoute | null {
+  const route = params["route"];
+  if (typeof route !== "string") return null;
+  const expected =
+    route === "profile" ? ["route", "userId"] : route === "post" ? ["route", "postId"] : ["route"];
+  if (!exactKeys(params, expected)) return null;
+  switch (route) {
+    case "home":
+    case "settings":
+    case "productHub":
+      return { route };
+    case "profile":
+      return validID(params["userId"]) ? { route, userId: params["userId"] } : null;
+    case "post":
+      return validID(params["postId"]) ? { route, postId: params["postId"] } : null;
+    default:
+      return null;
+  }
+}
+
+export class BridgeSession {
+  readonly surfaceToken: string;
+  private readonly config: BridgeSessionConfig;
+  private readonly limits: Record<keyof typeof LIMITS, number>;
+  private readonly now: () => number;
+  private lastActiveAt: number;
+  private requestTimes: number[] = [];
+  private inFlight = 0;
+  private revoked = false;
+  ready = false;
+
+  constructor(config: BridgeSessionConfig) {
+    this.config = config;
+    this.limits = { ...LIMITS, ...config.limits };
+    this.now = config.now ?? Date.now;
+    this.surfaceToken = config.surfaceToken ?? newSurfaceToken();
+    this.lastActiveAt = this.now();
+  }
+
+  context(): ModuleContext {
+    return {
+      surfaceToken: this.surfaceToken,
+      moduleID: this.config.moduleID,
+      bridgeVersion: BRIDGE_VERSION,
+      environment: this.config.environment,
+      userID: this.config.grantedCapabilities.includes("identity.userID")
+        ? (this.config.userID ?? null)
+        : null,
+      signedIn: this.config.signedIn,
+      initialPath: this.config.initialPath ?? null,
+    };
+  }
+
+  /** Account change, uninstall, revocation, teardown: nothing is admitted
+   *  and no in-flight reply is delivered after this. */
+  revoke(): void {
+    this.revoked = true;
+  }
+
+  private live(renew: boolean): "ok" | "expired" | "revoked" {
+    if (this.revoked || this.config.handlers.isAccountCurrent?.() === false) return "revoked";
+    if (this.now() - this.lastActiveAt >= this.limits.sessionIdleMs) return "expired";
+    if (renew) this.lastActiveAt = this.now();
+    return "ok";
+  }
+
+  private bounded(wire: string): string {
+    return byteLength(wire) <= this.limits.maxReplyBytes ? wire : errorWire("RESPONSE_TOO_LARGE");
+  }
+
+  /** One wire string in, one reply string out — the exact native shape. */
+  async handle(wire: unknown): Promise<string> {
+    if (typeof wire !== "string" || byteLength(wire) > this.limits.maxRequestBytes) {
+      return errorWire("REQUEST_DENIED");
+    }
+    let value: unknown;
+    try {
+      value = JSON.parse(wire);
+    } catch {
+      return errorWire("REQUEST_DENIED");
+    }
+    if (
+      !isPlainObject(value) ||
+      !exactKeys(value, ["version", "moduleID", "surfaceToken", "action", "params"]) ||
+      value["version"] !== BRIDGE_VERSION ||
+      typeof value["action"] !== "string" ||
+      !isPlainObject(value["params"])
+    ) {
+      return errorWire("REQUEST_DENIED");
+    }
+    // The session is resolved from the surface-bound token; another
+    // surface's token or another module's identity resolves to nothing.
+    if (value["surfaceToken"] !== this.surfaceToken || value["moduleID"] !== this.config.moduleID) {
+      return errorWire("REQUEST_DENIED");
+    }
+    const state = this.live(true);
+    if (state !== "ok") return errorWire(state === "expired" ? "SESSION_EXPIRED" : "SESSION_REVOKED");
+
+    const action = value["action"];
+    const params = value["params"];
+    if (!SUPPORTED_ACTIONS.has(action)) return errorWire("UNSUPPORTED_ACTION");
+    if (!this.config.grantedCapabilities.includes(action)) return errorWire("PERMISSION_DENIED");
+
+    // Quotas after authorisation, before any executor: a denied caller
+    // learns nothing about limits, and an admitted request counts once.
+    const now = this.now();
+    this.requestTimes = this.requestTimes.filter((t) => now - t < this.limits.windowMs);
+    const needsSlot = action.startsWith("backend.records.");
+    if (
+      this.requestTimes.length >= this.limits.maxRequestsPerWindow ||
+      (needsSlot && this.inFlight >= this.limits.maxInFlightBackend)
+    ) {
+      return errorWire("HOST_RATE_LIMITED");
+    }
+    this.requestTimes.push(now);
+    if (needsSlot) this.inFlight += 1;
+    try {
+      return this.bounded(await this.dispatch(action, params));
+    } catch {
+      // An executor failure (settings storage quota or denial, a shell
+      // navigation, diagnostics or close handler) still answers with one
+      // stable host wire. Letting it escape would leave the contribution
+      // request hanging forever, and shell error text never crosses.
+      return errorWire("BACKEND_REQUEST_FAILED");
+    } finally {
+      if (needsSlot) this.inFlight = Math.max(0, this.inFlight - 1);
+    }
+  }
+
+  private async dispatch(action: string, params: Record<string, unknown>): Promise<string> {
+    const { handlers } = this.config;
+    if (action.startsWith("backend.records.")) {
+      const operation = parseRecordsRequest(action, params, this.config.moduleID, this.config.collections);
+      if (!operation || !handlers.backend) return errorWire("INVALID_BACKEND_REQUEST");
+      let wire: string;
+      try {
+        wire = replyWire(await handlers.backend(operation));
+      } catch (error) {
+        wire = errorWire(error instanceof BackendFailure ? error.code : "BACKEND_REQUEST_FAILED");
+      }
+      // A reply that arrives after revocation or an account change is
+      // discarded, exactly as on iOS.
+      return this.live(false) === "ok" ? wire : errorWire("SESSION_REVOKED");
+    }
+    if (action === "navigation.open") {
+      const route = parseRoute(params);
+      if (!route || !handlers.onNavigate || !handlers.onNavigate(route)) {
+        return errorWire("INVALID_ROUTE");
+      }
+      return replyWire();
+    }
+    if (action === "settings.own") return this.settings(params);
+    if (!exactKeys(params, [])) return errorWire("INVALID_PAYLOAD");
+    switch (action) {
+      case "diagnostics.ready":
+        handlers.onReady?.();
+        this.ready = true;
+        return replyWire();
+      case "diagnostics.dataReady":
+        handlers.onDataReady?.();
+        return replyWire();
+      case "diagnostics.fail":
+        handlers.onFail?.();
+        return replyWire();
+      case "surface.close":
+        // Exactly iOS #806 (ModulaBridge + requestSurfaceClose): data is
+        // {closed:boolean} — true only when a placement handler exists
+        // and was called, false when nothing can close this surface.
+        // Never null.
+        if (!handlers.onClose) return replyWire({ closed: false });
+        handlers.onClose();
+        return replyWire({ closed: true });
+      default:
+        return errorWire("UNSUPPORTED_ACTION");
+    }
+  }
+
+  /** settings.own, identical to iOS #806 (RNBridgeV1.settingsOperation +
+   *  RNContributionSettingsStore): get / set{values} / clear, exact keys,
+   *  set replaces the whole object, at most 65,536 encoded bytes and 64
+   *  property-name keys, a cap-breaking write refused whole. Reply data
+   *  is the settings object itself, {} after clear. Held by the shell,
+   *  namespaced per (account scope, module) — the iframe has no storage
+   *  of its own to reach. */
+  private settings(params: Record<string, unknown>): string {
+    const storage = this.config.handlers.settingsStorage;
+    if (!storage) return errorWire("UNSUPPORTED_ACTION");
+    const key =
+      `modula.rn-host.settings.v1:${encodeURIComponent(this.config.accountScope)}:` +
+      encodeURIComponent(this.config.moduleID);
+    const operation = params["operation"];
+    if (operation === "get" && exactKeys(params, ["operation"])) {
+      const raw = storage.read(key);
+      let values: unknown = null;
+      try {
+        values = raw !== null && byteLength(raw) <= this.limits.maxSettingsBytes ? JSON.parse(raw) : null;
+      } catch {
+        values = null;
+      }
+      return replyWire(isPlainObject(values) ? values : {});
+    }
+    if (operation === "set" && exactKeys(params, ["operation", "values"]) && isPlainObject(params["values"])) {
+      const values = params["values"];
+      const keys = Object.keys(values);
+      if (keys.length > this.limits.maxSettingsKeys || !keys.every(isPropertyName)) {
+        return errorWire("INVALID_PAYLOAD");
+      }
+      const encoded = JSON.stringify(values);
+      if (byteLength(encoded) > this.limits.maxSettingsBytes) return errorWire("INVALID_PAYLOAD");
+      storage.write(key, encoded);
+      return replyWire(values);
+    }
+    if (operation === "clear" && exactKeys(params, ["operation"])) {
+      storage.remove(key);
+      return replyWire({});
+    }
+    return errorWire("INVALID_PAYLOAD");
+  }
+}
