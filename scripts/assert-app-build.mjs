@@ -12,6 +12,10 @@
 //   - no built JS/HTML contains a route/marker string that only that site
 //     produces (a leaked chunk or a route-manifest entry fails here even
 //     when no page file was prerendered).
+//   - every built backdrop-filter carries the -webkit- and standard
+//     names with the same value, glass, edge and preference rules
+//     included, because the CSS minifier once dropped the standard
+//     name from all of them (the long note at that check says how).
 //
 // Markers are deliberately route/marker specific. The bare word "signing"
 // is NOT one: honest app copy may mention it, and the API path
@@ -96,13 +100,164 @@ function walk(dir) {
   return files;
 }
 
-const scanned = walk(buildDir).filter((file) => /\.(?:html|js|mjs)$/.test(file));
+const builtFiles = walk(buildDir);
+const scanned = builtFiles.filter((file) => /\.(?:html|js|mjs)$/.test(file));
 for (const file of scanned) {
   const text = readFileSync(file, "utf8");
   for (const marker of forbiddenMarkers) {
     if (text.includes(marker)) {
       failures.push(`forbidden marker ${JSON.stringify(marker)} in ${relative(buildDir, file)}`);
     }
+  }
+}
+
+// Backdrop blur, pinned in the built stylesheet rather than the source.
+// Vite 8 minifies CSS with Lightning CSS, which treats a prefixed and a
+// standard backdrop-filter as one property: authored standard first, the
+// build kept only -webkit-backdrop-filter, in every glass, edge, shell
+// chrome and preference rule (verified on lightningcss 1.33.0; changing
+// targets, dropping targets and excluding vendor prefixes all still drop
+// the standard name, so no minifier setting rescues that order). Chromium
+// supports the standard name and not the prefixed one, so the @supports
+// opaque fallback never fires and glass sits translucent with no blur.
+// The canonical order, prefixed first and standard last, builds both
+// names; this check proves the artifact build:app and CI actually produce
+// still carries them, because a source test cannot see the minifier.
+//
+// Every declaration block that mentions either name must carry both, with
+// the same values, and the glass, edge and preference restatements must
+// be present by name, so deleting a rule cannot pass vacuously. The
+// @supports condition itself is a prelude, not a declaration block, so it
+// can never satisfy any of this.
+
+function maskCss(css) {
+  // Blank comment and string contents, preserving length, so braces and
+  // semicolons inside them cannot confuse the block scan below.
+  const out = css.split("");
+  const blank = (from, to) => {
+    for (let i = from; i < to; i++) if (out[i] !== "\n") out[i] = " ";
+  };
+  let i = 0;
+  while (i < css.length) {
+    if (css.startsWith("/*", i)) {
+      const end = css.indexOf("*/", i + 2);
+      const stop = end === -1 ? css.length : end + 2;
+      blank(i, stop);
+      i = stop;
+    } else if (css[i] === '"' || css[i] === "'") {
+      let j = i + 1;
+      while (j < css.length && css[j] !== css[i]) j += css[j] === "\\" ? 2 : 1;
+      blank(i + 1, j);
+      i = j + 1;
+    } else {
+      i++;
+    }
+  }
+  return out.join("");
+}
+
+function declarationBlocks(css) {
+  const masked = maskCss(css);
+  const blocks = [];
+  const stack = [];
+  let segment = 0;
+  for (let i = 0; i < masked.length; i++) {
+    if (masked[i] === "{") {
+      stack.push({ prelude: css.slice(segment, i).trim(), start: i });
+      segment = i + 1;
+    } else if (masked[i] === "}") {
+      const frame = stack.pop();
+      if (frame && !masked.slice(frame.start + 1, i).includes("{")) {
+        blocks.push({
+          context: stack.map((entry) => entry.prelude),
+          selector: frame.prelude,
+          body: css.slice(frame.start + 1, i),
+        });
+      }
+      segment = i + 1;
+    } else if (masked[i] === ";" && stack.length === 0) {
+      segment = i + 1;
+    }
+  }
+  return blocks;
+}
+
+function declarations(body) {
+  const masked = maskCss(body);
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < masked.length; i++) {
+    if (masked[i] === "(" || masked[i] === "[") depth++;
+    else if (masked[i] === ")" || masked[i] === "]") depth--;
+    else if (masked[i] === ";" && depth === 0) {
+      parts.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(body.slice(start));
+  return parts.flatMap((part) => {
+    const colon = part.indexOf(":");
+    if (colon === -1) return [];
+    return [{
+      property: part.slice(0, colon).trim().toLowerCase(),
+      value: part.slice(colon + 1).trim().replace(/\s+/g, " "),
+    }];
+  });
+}
+
+const cssFiles = builtFiles.filter((file) => file.endsWith(".css"));
+if (cssFiles.length === 0) failures.push("no built CSS stylesheet in app build");
+const backdropBlocks = [];
+for (const file of cssFiles) {
+  for (const block of declarationBlocks(readFileSync(file, "utf8"))) {
+    const declared = declarations(block.body);
+    const standard = declared
+      .filter((entry) => entry.property === "backdrop-filter")
+      .map((entry) => entry.value);
+    const prefixed = declared
+      .filter((entry) => entry.property === "-webkit-backdrop-filter")
+      .map((entry) => entry.value);
+    if (standard.length === 0 && prefixed.length === 0) continue;
+    backdropBlocks.push({ ...block, standard, prefixed });
+    if (standard.length !== prefixed.length ||
+        standard.some((value, index) => value !== prefixed[index])) {
+      const where = [...block.context, block.selector].join(" ");
+      failures.push(
+        `built backdrop-filter must carry the -webkit- and standard names ` +
+          `with the same value: ${relative(buildDir, file)} ${where} ` +
+          `(standard ${JSON.stringify(standard)}, prefixed ${JSON.stringify(prefixed)})`,
+      );
+    }
+  }
+}
+
+const hasClass = (block, name) =>
+  new RegExp("\\." + name + "(?![-\\w])").test(block.selector);
+const inContext = (block, text) => block.context.some((entry) => entry.includes(text));
+const requiredBackdrop = [
+  ["glass blur", (b) => hasClass(b, "glass") &&
+    b.standard.some((v) => v.includes("blur(var(--glass-blur))") && v.includes("saturate"))],
+  ["edge blur", (b) => hasClass(b, "edge-blur") &&
+    b.standard.includes("blur(var(--glass-blur))")],
+  ["increased-contrast edge, device", (b) => inContext(b, "prefers-contrast") &&
+    hasClass(b, "edge-blur") && b.standard.some((v) => v.includes("calc(var(--glass-blur)"))],
+  ["increased-contrast edge, in-app", (b) => b.selector.includes("data-increase-contrast") &&
+    hasClass(b, "edge-blur") && b.standard.some((v) => v.includes("calc(var(--glass-blur)"))],
+  ["reduced-transparency glass, device", (b) => inContext(b, "prefers-reduced-transparency") &&
+    hasClass(b, "glass") && b.standard.includes("none")],
+  ["reduced-transparency edge, device", (b) => inContext(b, "prefers-reduced-transparency") &&
+    hasClass(b, "edge-blur") && b.standard.includes("none")],
+  ["reduced-transparency glass, in-app", (b) => b.selector.includes("data-reduce-transparency") &&
+    hasClass(b, "glass") && b.standard.includes("none")],
+  ["reduced-transparency edge, in-app", (b) => b.selector.includes("data-reduce-transparency") &&
+    hasClass(b, "edge-blur") && b.standard.includes("none")],
+  ["forced-colours glass", (b) => inContext(b, "forced-colors") &&
+    hasClass(b, "glass") && b.standard.includes("none")],
+];
+for (const [name, matches] of requiredBackdrop) {
+  if (!backdropBlocks.some(matches)) {
+    failures.push(`built CSS is missing a standard backdrop-filter for ${name}`);
   }
 }
 
@@ -114,5 +269,7 @@ if (failures.length > 0) {
 
 console.log(
   `assert-app-build: ok — home/sign-in/forgot-password present, ` +
-    `no forbidden routes or markers in ${scanned.length} JS/HTML files (${buildDir})`,
+    `no forbidden routes or markers in ${scanned.length} JS/HTML files, ` +
+    `${backdropBlocks.length} backdrop-filter rules carrying both names ` +
+    `in ${cssFiles.length} CSS files (${buildDir})`,
 );
