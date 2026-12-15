@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The Modula web shell. Desktop: nav rail, centre column, context rail.
+  // The modula web shell. Desktop: nav rail, centre column, context rail.
   // Mobile: bottom tab bar. Modules is a full-body panel sliding up, Search a
   // full-body panel sliding down — neither is a sheet or a modal card.
   //
@@ -11,6 +11,7 @@
   import { onMount, tick } from "svelte";
   import { session } from "../session.svelte";
   import Avatar from "./Avatar.svelte";
+  import Brand from "./Brand.svelte";
   import Hub from "./Hub.svelte";
   import Icon from "./Icon.svelte";
   import Moliboo from "./Moliboo.svelte";
@@ -39,8 +40,28 @@
     type OwnedIdentity,
     type Post,
     type PostAudience,
+    type FollowRequest,
+    type Installed,
     type SearchCard,
   } from "./api";
+  import {
+    SHORTCUTS,
+    activeFeedFilterCount,
+    activityTypeLabel,
+    activityTypes,
+    applyFeedFilters,
+    feedFilterPatch,
+    feedFiltersFromPreferences,
+    filterCommands,
+    isSettingsSection,
+    normalizeDensity,
+    normalizeDirection,
+    viewActivity,
+    DEFAULT_FEED_FILTERS,
+    type CommandId,
+    type FeedFilters,
+    type SettingsSectionId,
+  } from "./workspace";
   import { createRequestSequencer } from "./requests";
 
   type View = "home" | "discover" | "activity" | "identity" | "moliboo" | "settings";
@@ -120,7 +141,30 @@
   let searchError = $state("");
   let searchResults = $state<SearchCard[]>([]);
 
+  // Workspace (web v2): waiting-on-you, commands, filters, this-browser
+  // layout choices. Sidebar/density/direction are layout only in
+  // localStorage — never a token, never account data.
+  let collapsed = $state(false);
+  let shortcutsOpen = $state(false);
+  let settingsTarget = $state<SettingsSectionId | null>(null);
+  let followRequests = $state<FollowRequest[]>([]);
+  let waitingError = $state("");
+  let waitingState = $state<Load>("loading");
+  let permissionReviews = $state<Installed[]>([]);
+  let requestBusy = $state("");
+  let activityFilter = $state("all");
+  let activityQuery = $state("");
+  let feedFilters = $state<FeedFilters>({ ...DEFAULT_FEED_FILTERS });
+  let filterError = $state("");
+  const shownPosts = $derived(applyFeedFilters(posts, feedFilters));
+  const shownActivity = $derived(viewActivity(activity, activityFilter, activityQuery));
+  const commands = $derived(filterCommands(searchQuery));
+
   const unread = $derived(unreadCount(activity));
+  const waitingCount = $derived(
+    followRequests.length + unread + permissionReviews.length +
+      (companionState === "ready" && companion && !companion.name ? 1 : 0),
+  );
   const titles: Record<View, string> = {
     home: "Home",
     discover: "Discover",
@@ -410,6 +454,78 @@
     }
   }
 
+  async function loadWaiting() {
+    waitingState = "loading";
+    const [requests, installed] = await Promise.allSettled([
+      api.followRequests(),
+      api.installed(),
+    ]);
+    const failures: string[] = [];
+    if (requests.status === "fulfilled") followRequests = requests.value;
+    else failures.push(appErrorMessage(requests.reason));
+    if (installed.status === "fulfilled") {
+      permissionReviews = installed.value.filter((i) => i.permissionReviewRequired);
+    } else failures.push(appErrorMessage(installed.reason));
+    waitingError = failures[0] ?? "";
+    waitingState = failures.length === 2 ? "error" : "ready";
+  }
+
+  async function answerRequest(request: FollowRequest, accept: boolean) {
+    if (requestBusy) return;
+    requestBusy = request.id;
+    waitingError = "";
+    try {
+      await api.answerFollowRequest(request.id, accept);
+      followRequests = followRequests.filter((r) => r.id !== request.id);
+    } catch (e) {
+      waitingError = appErrorMessage(e);
+    } finally {
+      requestBusy = "";
+    }
+  }
+
+  async function setFeedFilter(key: keyof FeedFilters, value: boolean) {
+    const before = feedFilters;
+    feedFilters = { ...feedFilters, [key]: value };
+    filterError = "";
+    try {
+      await api.patchAppPreferences(feedFilterPatch(feedFilters));
+    } catch (e) {
+      feedFilters = before;
+      filterError = appErrorMessage(e);
+    }
+  }
+
+  function toggleSidebar() {
+    collapsed = !collapsed;
+    try { localStorage.setItem("modula.web.sidebar", collapsed ? "collapsed" : "open"); } catch { /* layout only */ }
+  }
+
+  function goSettings(section: SettingsSectionId | null = null) {
+    settingsTarget = section;
+    panel = null;
+    view = "settings";
+    const hash = section ? `#settings/${section}` : "#settings";
+    if (location.hash !== hash) pushState(hash, {});
+    window.scrollTo({ top: 0 });
+  }
+
+  async function runCommand(id: CommandId) {
+    if (id === "modules") return openPanel("modules");
+    if (id === "shortcuts") { panel = null; shortcutsOpen = true; return; }
+    if (id === "sidebar") { panel = null; toggleSidebar(); return; }
+    if (id === "settings") return goSettings();
+    if (id.startsWith("settings-")) return goSettings(id.slice(9) as SettingsSectionId);
+    if (id === "identity") return openIdentity(myHandle);
+    if (id === "post") {
+      go("home");
+      await tick();
+      document.getElementById("composer")?.focus();
+      return;
+    }
+    go(id as View);
+  }
+
   function ensure(next: View) {
     if (next === "discover" && discoverState === "idle") void loadDiscover();
     if (next === "activity" && activityState === "idle") void loadActivity();
@@ -419,6 +535,7 @@
   }
 
   function go(next: View) {
+    if (next === "settings") settingsTarget = null;
     panel = null;
     view = next;
     ensure(next);
@@ -485,6 +602,12 @@
       return;
     }
     if (panel === "modules") panel = null;
+    if (hash.startsWith("settings/")) {
+      const section = hash.slice("settings/".length);
+      view = "settings";
+      settingsTarget = isSettingsSection(section) ? section : null;
+      return;
+    }
     if ((["home", "discover", "activity", "identity", "moliboo", "settings"] as string[]).includes(hash)) {
       view = hash as View;
       ensure(view);
@@ -492,7 +615,15 @@
   }
 
   onMount(() => {
+    try {
+      collapsed = localStorage.getItem("modula.web.sidebar") === "collapsed";
+      document.documentElement.dataset.density = normalizeDensity(localStorage.getItem("modula.web.density"));
+      const direction = normalizeDirection(localStorage.getItem("modula.web.direction"));
+      if (direction === "auto") document.documentElement.removeAttribute("dir");
+      else document.documentElement.dir = direction;
+    } catch { /* this-browser layout only */ }
     void loadMe();
+    void loadWaiting();
     void loadMoliboo();
     void loadActivity();
     void loadDiscover();
@@ -506,6 +637,7 @@
         if (!isCurrent()) return;
         const preferred = savedFeedMode(prefs);
         if (preferred) feedMode = preferred;
+        feedFilters = feedFiltersFromPreferences(prefs);
       } catch {
         if (!isCurrent()) return;
         // For You is the honest default when nothing was chosen or read.
@@ -518,10 +650,18 @@
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       const typing = /INPUT|TEXTAREA|SELECT/.test(target.tagName) || target.isContentEditable;
-      if (event.key === "Escape" && panel) closePanel();
+      if (event.key === "Escape" && shortcutsOpen) shortcutsOpen = false;
+      else if (event.key === "Escape" && panel) closePanel();
       else if ((event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) || (event.key === "/" && !typing)) {
         event.preventDefault();
         void openPanel("search");
+      } else if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key === "?") {
+        shortcutsOpen = true;
+      } else if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "b") {
+        toggleSidebar();
+      } else if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        void runCommand("post");
       }
     };
     window.addEventListener("hashchange", onHash);
@@ -584,11 +724,10 @@
   </div>
 {/snippet}
 
-<div class="shell">
-  <aside class="rail" aria-label="Modula">
-    <button type="button" class="wordmark rail-wordmark" onclick={() => go("home")} aria-label="Modula home">
-      <img src="/modula.svg" alt="" width="38" height="38" />
-      <strong>Modula</strong>
+<div class="shell" class:collapsed>
+  <aside class="rail" aria-label="modula">
+    <button type="button" class="wordmark rail-wordmark" onclick={() => go("home")} aria-label="modula home">
+      <Brand flower={40} wordmark={!collapsed} />
     </button>
 
     <nav class="rail-nav" aria-label="Main">
@@ -599,7 +738,11 @@
       <button type="button" class="nav-item" aria-label="Search" onclick={(e) => openPanel("search", e)}>
         <span class="nav-icon"><Icon name="search" size={23} /></span>
         <span class="nav-label">Search</span>
-        <kbd class="nav-kbd">/</kbd>
+        <kbd class="nav-kbd">⌘K</kbd>
+      </button>
+      <button type="button" class="nav-item" aria-label={collapsed ? "Expand the sidebar" : "Collapse the sidebar"} aria-pressed={collapsed} onclick={toggleSidebar}>
+        <span class="nav-icon"><Icon name="arrow-right" size={20} /></span>
+        <span class="nav-label">{collapsed ? "Expand" : "Collapse"}</span>
       </button>
     </nav>
 
@@ -629,7 +772,7 @@
     <header class="centre-head">
       <div class="centre-head-row">
         <span class="mobile-wordmark">
-          <img src="/modula.svg" alt="" width="30" height="30" /><strong>Modula</strong>
+          <Brand flower={30} />
         </span>
         <h1>{view === "moliboo" && companion?.name ? companion.name : titles[view]}</h1>
         <button type="button" class="icon-button mobile-search" aria-label="Search" onclick={(e) => openPanel("search", e)}>
@@ -649,6 +792,18 @@
               {label}
             </button>
           {/each}
+          <details class="feed-filters">
+            <summary>
+              Filters{#if activeFeedFilterCount(feedFilters)} <span class="filter-count">{activeFeedFilterCount(feedFilters)}</span>{/if}
+            </summary>
+            <div class="filter-menu" role="group" aria-label="Feed filters">
+              <p>Saved to your modula preferences. They shape the posts loaded here.</p>
+              <label><input type="checkbox" checked={feedFilters.mediaOnly} onchange={(e) => setFeedFilter("mediaOnly", e.currentTarget.checked)} /> Media only</label>
+              <label><input type="checkbox" checked={feedFilters.hideModulePosts} onchange={(e) => setFeedFilter("hideModulePosts", e.currentTarget.checked)} /> Hide module posts</label>
+              <label><input type="checkbox" checked={feedFilters.showReplies} onchange={(e) => setFeedFilter("showReplies", e.currentTarget.checked)} /> Show replies</label>
+              {#if filterError}<p class="inline-error" role="alert">{filterError}</p>{/if}
+            </div>
+          </details>
         </div>
       {/if}
     </header>
@@ -658,6 +813,14 @@
     {/if}
     {#if followError}
       <p class="inline-error padded" role="alert">{followError}</p>
+    {/if}
+
+    {#if view === "home" && waitingCount > 0}
+      <button type="button" class="waiting-strip" onclick={() => go("activity")}>
+        <strong>Waiting on you</strong>
+        <span>{waitingCount} {waitingCount === 1 ? "thing" : "things"} counted from what loaded.</span>
+        <Icon name="arrow-right" size={17} />
+      </button>
     {/if}
 
     {#if view === "home"}
@@ -696,6 +859,11 @@
         <SectionState kind="loading" rows={5} />
       {:else if feedState === "error"}
         <SectionState kind="error" title="Your feed did not load" message={feedError} retry={() => loadFeed()} />
+      {:else if shownPosts.length === 0 && posts.length > 0}
+        <SectionState kind="empty" title="Nothing matches these filters" message="The loaded posts are real, but your filters hide all of them. Open Filters above to widen the view, or load more." />
+        {#if feedMore && feedCursor}
+          <p class="load-more"><button class="button secondary" type="button" disabled={loadingMore} onclick={moreFeed}>{loadingMore ? "Loading…" : "Load more"}</button></p>
+        {/if}
       {:else if posts.length === 0}
         <SectionState
           kind="empty"
@@ -710,7 +878,7 @@
           <p class="centred"><button class="button primary" type="button" onclick={() => go("discover")}>Discover people</button></p>
         {/if}
       {:else}
-        {#each posts as post (post.id)}
+        {#each shownPosts as post (post.id)}
           <PostRow
             {post}
             {api}
@@ -795,10 +963,28 @@
       {:else}
         {#if activityError}<p class="inline-error padded" role="alert">{activityError}</p>{/if}
         <div class="activity-head">
-          <p>{unread ? `${unread} unread on this page` : "Everything here is read"}</p>
+          <p>{unread ? `${unread} unread among ${activity.length} loaded` : "Everything loaded is read"}</p>
           {#if unread}<button class="text-link" type="button" onclick={markAllRead}>Mark all read</button>{/if}
         </div>
-        {#each activity as item (item.id)}
+        <div class="activity-tools">
+          <label class="search-field">
+            <Icon name="search" size={18} />
+            <span class="visually-hidden">Search loaded activity</span>
+            <input type="search" placeholder="Search loaded activity" bind:value={activityQuery} />
+          </label>
+          <label>
+            <span class="visually-hidden">Filter activity</span>
+            <select bind:value={activityFilter}>
+              <option value="all">Everything</option>
+              <option value="unread">Unread</option>
+              {#each activityTypes(activity) as type (type)}<option value={type}>{activityTypeLabel(type)}</option>{/each}
+            </select>
+          </label>
+        </div>
+        {#if shownActivity.length === 0}
+          <SectionState kind="empty" title="Nothing in the loaded pages matches" message="Search and filters look only at activity already loaded here. Load more, or clear them." />
+        {/if}
+        {#each shownActivity as item (item.id)}
           <button type="button" class="activity-row" class:unread={!item.readAt} onclick={() => markRead(item)}>
             {#if item.actor}<Avatar identity={item.actor} size={42} />
             {:else}<span class="activity-mark"><Icon name="activity" size={20} /></span>{/if}
@@ -987,6 +1173,7 @@
         handle={myHandle}
         email={session.account?.email}
         onSignOut={signOut}
+        target={settingsTarget}
       />
     {/if}
   </main>
@@ -994,9 +1181,54 @@
   <aside class="context" aria-label="Context">
     <button type="button" class="search-entry" onclick={(e) => openPanel("search", e)}>
       <Icon name="search" size={19} />
-      <span>Search Modula</span>
-      <kbd>/</kbd>
+      <span>Search or command</span>
+      <kbd>⌘K</kbd>
     </button>
+
+    <section class="context-card waiting-card" aria-label="Waiting on you">
+      <p class="eyebrow">Waiting on you</p>
+      {#if waitingState === "loading" && activityState === "loading"}
+        <p>Checking what needs you…</p>
+      {:else if waitingCount === 0 && !waitingError}
+        <h2>Nothing needs you</h2>
+        <p>No follow requests, unread activity on the loaded page, permission reviews, or an unnamed Moliboo. An honest quiet, not invented busywork.</p>
+      {:else}
+        {#if followRequests.length}
+          <h2>{followRequests.length} follow {followRequests.length === 1 ? "request" : "requests"}</h2>
+          {#each followRequests.slice(0, 3) as request (request.id)}
+            <div class="waiting-request">
+              <span>
+                <strong>{request.requester?.displayName ?? "A modula identity"}</strong>
+                {#if request.requester?.handle}<small>@{request.requester.handle}</small>{/if}
+              </span>
+              <span class="waiting-actions">
+                <button class="button primary small" type="button" disabled={requestBusy === request.id} onclick={() => answerRequest(request, true)}>Accept</button>
+                <button class="button secondary small" type="button" disabled={requestBusy === request.id} onclick={() => answerRequest(request, false)}>Reject</button>
+              </span>
+            </div>
+          {/each}
+        {/if}
+        {#if unread}
+          <button class="waiting-row" type="button" onclick={() => go("activity")}>
+            <span><strong>{unread} unread</strong><small>Among the activity loaded here</small></span>
+            <Icon name="arrow-right" size={16} />
+          </button>
+        {/if}
+        {#if permissionReviews.length}
+          <button class="waiting-row" type="button" onclick={(e) => openPanel("modules", e)}>
+            <span><strong>{permissionReviews.length} permission {permissionReviews.length === 1 ? "review" : "reviews"}</strong><small>Installed items the server flags for review</small></span>
+            <Icon name="arrow-right" size={16} />
+          </button>
+        {/if}
+        {#if companionState === "ready" && companion && !companion.name}
+          <button class="waiting-row" type="button" onclick={() => go("moliboo")}>
+            <span><strong>Your Moliboo needs a name</strong><small>They were born with your account</small></span>
+            <Icon name="arrow-right" size={16} />
+          </button>
+        {/if}
+      {/if}
+      {#if waitingError}<p class="inline-error" role="alert">Some of this could not be checked. {waitingError}</p>{/if}
+    </section>
 
     <section class="context-card moliboo-mini">
       <p class="eyebrow">Your Moliboo</p>
@@ -1028,7 +1260,7 @@
     {/if}
 
     <section class="context-card quiet-card">
-      <h2>Modula on the web</h2>
+      <h2>modula on the web</h2>
       <p>
         Your feed, identity, Hub and Moliboo are real here. Chats, installing modules and
         staying signed in after a reload are not on the web yet.
@@ -1069,8 +1301,8 @@
   >
     <header class="panel-head">
       <span class="wordmark small">
-        <img src="/modula.svg" alt="" width="30" height="30" />
-        <strong>{panel === "search" ? "Search" : "Modules"}</strong>
+        <Brand flower={30} wordmark={false} />
+        <strong>{panel === "search" ? "Commands and search" : "Modules"}</strong>
       </span>
       <button type="button" class="icon-button" aria-label="Close {panel}" onclick={closePanel}>
         <Icon name="close" size={21} />
@@ -1082,17 +1314,28 @@
         <form class="search-form" onsubmit={runSearch}>
           <div class="search-field large">
             <Icon name="search" size={21} />
-            <label class="visually-hidden" for="global-search">Search Modula</label>
+            <label class="visually-hidden" for="global-search">Search modula</label>
             <input
               id="global-search"
               type="search"
-              placeholder="People, posts, modules…"
+              placeholder="A command, person, post or module…"
               bind:value={searchQuery}
               bind:this={searchInput}
             />
           </div>
-          <button class="button primary" type="submit" disabled={!searchQuery.trim()}>Search</button>
+          <button class="button primary" type="submit" disabled={!searchQuery.trim()}>Search modula</button>
         </form>
+        <p class="palette-hint">Type to find a command, or press Enter to search identities, posts and modules for real.</p>
+        {#if commands.length}
+          <nav class="command-list" aria-label="Commands">
+            {#each commands as command (command.id)}
+              <button type="button" onclick={() => runCommand(command.id)}>
+                <span><strong>{command.label}</strong><small>{command.hint}</small></span>
+                <Icon name="arrow-right" size={16} />
+              </button>
+            {/each}
+          </nav>
+        {/if}
 
         {#if searchState === "loading"}
           <SectionState kind="loading" rows={4} />
@@ -1132,5 +1375,24 @@
         <Hub {api} />
       </div>
     {/if}
+  </div>
+{/if}
+
+{#if shortcutsOpen}
+  <div class="shortcuts-backdrop">
+    <div class="shortcuts" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+      <header>
+        <h2>Keyboard shortcuts</h2>
+        <button type="button" class="icon-button" aria-label="Close keyboard shortcuts" onclick={() => (shortcutsOpen = false)}>
+          <Icon name="close" size={20} />
+        </button>
+      </header>
+      <dl>
+        {#each SHORTCUTS as shortcut (shortcut.keys)}
+          <div><dt><kbd>{shortcut.keys}</kbd></dt><dd>{shortcut.label}</dd></div>
+        {/each}
+      </dl>
+      <p>Single-key shortcuts never fire while you are typing.</p>
+    </div>
   </div>
 {/if}

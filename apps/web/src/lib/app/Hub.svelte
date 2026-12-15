@@ -73,7 +73,7 @@
   <header class="hub-head">
     <div>
       <p class="eyebrow">Product Hub</p>
-      <h2>Modules, games and everything else Modula can gain — in one place.</h2>
+      <h2>Modules, games and everything else modula can gain — in one place.</h2>
       <p class="hub-honest">
         <Icon name="shield" size={16} />
         Installing and running modules is not on the web yet. You can browse the Hub here and
@@ -174,7 +174,7 @@
             {catalogueTruncated
               ? "not in this first page of the catalogue, so they may still be listed further on"
               : "no longer listed in the public catalogue"}.
-            They stay yours — Modula never takes away what you already have.
+            They stay yours — modula never takes away what you already have.
           </p>
         {/if}
       </div>

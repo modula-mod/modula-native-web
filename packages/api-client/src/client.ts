@@ -188,7 +188,7 @@ export async function requestJson<T>(
     res = await fetchFn(url, init);
   } catch (error) {
     // A fetch that throws is a connectivity failure, not a server answer.
-    throw new ApiError(0, "NETWORK_ERROR", "We couldn't reach Modula. Check your connection and try again.", {
+    throw new ApiError(0, "NETWORK_ERROR", "We couldn't reach modula. Check your connection and try again.", {
       retryable: true,
     });
   }
@@ -221,7 +221,7 @@ export async function requestBlob(
   try {
     res = await fetchFn(url, init);
   } catch {
-    throw new ApiError(0, "NETWORK_ERROR", "We couldn't reach Modula. Check your connection and try again.", {
+    throw new ApiError(0, "NETWORK_ERROR", "We couldn't reach modula. Check your connection and try again.", {
       retryable: true,
     });
   }
@@ -235,7 +235,7 @@ export async function requestBlob(
     throw errorFromResponse(res.status, res.headers, body, url);
   }
   if (typeof res.blob !== "function") {
-    throw new ApiError(res.status, "REQUEST_FAILED", "Modula returned media this client could not read.");
+    throw new ApiError(res.status, "REQUEST_FAILED", "modula returned media this client could not read.");
   }
   return res.blob();
 }

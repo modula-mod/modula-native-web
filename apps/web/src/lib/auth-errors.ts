@@ -5,7 +5,7 @@
 
 import { ApiError } from "../../../../packages/api-client/src/client";
 
-export const OFFLINE_MESSAGE = "We couldn't reach Modula. Check your connection and try again.";
+export const OFFLINE_MESSAGE = "We couldn't reach modula. Check your connection and try again.";
 
 /** Same email shape check as the iOS SignInView. */
 export function looksLikeEmail(value: string): boolean {
@@ -72,7 +72,7 @@ export function verificationErrorMessage(error: unknown): string {
       case "INVALID_CODE":
       case "VERIFICATION_FAILED":
       case "CHALLENGE_NOT_FOUND":
-        return "That code didn't work. Check the latest email from Modula and try again.";
+        return "That code didn't work. Check the latest email from modula and try again.";
       case "CHALLENGE_EXPIRED":
         return "That code has expired. Tap Resend code to get a new one.";
       case "CHALLENGE_REPLAYED":

@@ -221,7 +221,7 @@ test("Hub districts are derived from real kinds, games are Gubic, order is nativ
 
 test("trust is never upgraded by a guess and unavailable says so", () => {
   // The exact deployed strings, and only those.
-  assert.equal(trustLabel("firstParty"), "Made by Modula");
+  assert.equal(trustLabel("firstParty"), "Made by modula");
   assert.equal(trustLabel("verifiedPublisher"), "Verified publisher");
   assert.equal(trustLabel("reviewedCommunity"), "Reviewed community publisher");
   assert.equal(trustLabel("untrustedManifest"), "Publisher not verified");
@@ -442,8 +442,8 @@ test("sessions are a bare array and unknown is never a label", async () => {
   const sessions = await createAppApi(session).accountSessions();
   assert.deepEqual(sessions.map((s) => [s.id, s.label, s.current]), [
     ["s1", "Signed-in session", true],
-    ["s2", "Modula on iOS", false],
-    ["s3", "Modula Web", false],
+    ["s2", "modula on iOS", false],
+    ["s3", "modula Web", false],
   ]);
   assert.equal(sessions[0].lastSeenAt, "2026-12-15T12:00:00.000Z");
 });

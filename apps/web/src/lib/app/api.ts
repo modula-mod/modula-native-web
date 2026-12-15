@@ -1,4 +1,4 @@
-// Typed Modula web-app API — plain TypeScript, no Svelte, so node:test covers
+// Typed modula web-app API — plain TypeScript, no Svelte, so node:test covers
 // it with an injected fake session and no network.
 //
 // Every route here is from the deployed Greenfield surface inspected for the
@@ -24,6 +24,7 @@ import {
 } from "../../../../../packages/api-client/src/client";
 
 export type { GenesisCompanion };
+import { brandCase } from "./workspace";
 
 /** The slice of the session store this API needs (session.svelte.ts). */
 export interface SessionLike {
@@ -90,23 +91,23 @@ function labels(value: unknown, fields: string[]): string[] {
 export function appErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.code === "CAPABILITY_DISABLED" || error.code === "CAPABILITY_UNAVAILABLE") {
-      return "This part of Modula is not available right now.";
+      return "This part of modula is not available right now.";
     }
     if (error.isRateLimited) {
       const wait = error.retryAfterSeconds;
       return wait
-        ? `Modula is asking us to slow down. Try again in ${wait} seconds.`
-        : "Modula is asking us to slow down. Try again in a moment.";
+        ? `modula is asking us to slow down. Try again in ${wait} seconds.`
+        : "modula is asking us to slow down. Try again in a moment.";
     }
     if (error.code === "NETWORK_ERROR") {
-      return "We couldn't reach Modula. Check your connection and try again.";
+      return "We couldn't reach modula. Check your connection and try again.";
     }
     if (error.code === "REVISION_CONFLICT" || error.code === "CONFLICT") {
       return "This changed somewhere else first. Reload it and try again.";
     }
-    return error.message || "Something went wrong. Try again.";
+    return brandCase(error.message || "Something went wrong. Try again.");
   }
-  if (error instanceof Error && error.message) return error.message;
+  if (error instanceof Error && error.message) return brandCase(error.message);
   return "Something went wrong. Try again.";
 }
 
@@ -226,7 +227,7 @@ export function normalizeFollowResult(value: unknown): FollowResult {
     else if (r.following === true) state = "following";
     else if (r.following === false && r.pending === false) state = "none";
   }
-  if (!state) throw new Error("Modula did not confirm that follow. Try again.");
+  if (!state) throw new Error("modula did not confirm that follow. Try again.");
   return {
     state,
     requestId: str(r.requestId),
@@ -263,7 +264,7 @@ export function normalizeIdentity(value: unknown): Identity {
     id: str(r.id) ?? "",
     actorId: str(r.actorId) ?? "",
     handle,
-    displayName: str(r.displayName) ?? (handle ? `@${handle}` : "Modula identity"),
+    displayName: str(r.displayName) ?? (handle ? `@${handle}` : "modula identity"),
     kind: str(r.kind) ?? "person",
     avatarUri: str(r.avatarUri) ?? str(r.avatarUrl),
     coverUri: str(r.coverUri),
@@ -389,6 +390,7 @@ export interface Post {
   quoted: Post | null;
   linkUrl?: string;
   linkTitle?: string;
+  parentPostId?: string;
 }
 
 export interface Engagement {
@@ -480,6 +482,7 @@ export function normalizePost(value: unknown, depth = 0): Post {
     quoted: depth === 0 && r.quotedPost ? normalizePost(r.quotedPost, 1) : null,
     linkUrl: str(link.url),
     linkTitle: str(link.title),
+    parentPostId: str(r.parentPostId),
   };
 }
 
@@ -626,6 +629,25 @@ export function unreadCount(items: ActivityItem[]): number {
   return items.filter((item) => item.readAt === null).length;
 }
 
+/** A follow request waiting on you. The deployed list is a cursor page;
+ *  rows are read defensively and a row with no request id is dropped,
+ *  because a request we cannot answer must not be shown as actionable. */
+export interface FollowRequest {
+  id: string;
+  requester: Identity | null;
+  createdAt: string;
+}
+
+export function normalizeFollowRequest(value: unknown): FollowRequest {
+  const r = row(value);
+  const who = r.requester ?? r.follower ?? r.profile ?? r.actor ?? r.from;
+  return {
+    id: str(r.id) ?? str(r.requestId) ?? "",
+    requester: who && typeof who === "object" ? normalizeIdentity(who) : null,
+    createdAt: str(r.createdAt) ?? "",
+  };
+}
+
 // --- Product Hub ------------------------------------------------------------------
 
 export interface Product {
@@ -675,7 +697,7 @@ export function normalizeProduct(value: unknown): Product {
 export function trustLabel(trustLevel: string): string {
   switch (trustLevel) {
     case "firstParty":
-      return "Made by Modula";
+      return "Made by modula";
     case "verifiedPublisher":
       return "Verified publisher";
     case "reviewedCommunity":
@@ -793,12 +815,12 @@ const NOTIFICATION_SWITCHES: Array<[string, string]> = [
   ["mentionEnabled", "Mentions"],
   ["moduleEventEnabled", "Module events"],
   ["extensionEnabled", "Extensions"],
-  ["adminAnnouncementEnabled", "Modula announcements"],
+  ["adminAnnouncementEnabled", "modula announcements"],
   ["liveEnabled", "Live"],
   ["connectorFailureEnabled", "Connector problems"],
   ["aiCompletionEnabled", "AI finished"],
   ["automationFailureEnabled", "Automation problems"],
-  ["inAppEnabled", "In Modula"],
+  ["inAppEnabled", "In modula"],
   ["emailEnabled", "By email"],
   ["digestMode", "Digest instead of one by one"],
 ];
@@ -820,14 +842,14 @@ export function notificationSwitches(
  *  platform value, so it must never become the label. */
 export function sessionLabel(r: Row): string {
   const client = str(r.clientName) ?? str(r.deviceName);
-  if (client) return client;
+  if (client) return brandCase(client);
   switch (str(r.platform)) {
     case "ios":
-      return "Modula on iOS";
+      return "modula on iOS";
     case "android":
-      return "Modula on Android";
+      return "modula on Android";
     case "web":
-      return "Modula on the web";
+      return "modula on the web";
     default:
       return "Signed-in session";
   }
@@ -1040,6 +1062,19 @@ export function createAppApi(session: SessionLike, fetchFn: FetchFn = defaultFet
     },
     markAllRead(): Promise<unknown> {
       return send("/v1/notifications/read-all", "POST");
+    },
+    async followRequests(): Promise<FollowRequest[]> {
+      const value = await get<unknown>("/v1/profiles/me/follow-requests?limit=30");
+      const list = Array.isArray(value) ? value : (row(value).items ?? []);
+      return (Array.isArray(list) ? list : [])
+        .map(normalizeFollowRequest)
+        .filter((request) => request.id !== "");
+    },
+    answerFollowRequest(id: string, accept: boolean): Promise<unknown> {
+      return send(
+        `/v1/follow-requests/${encodeURIComponent(id)}/${accept ? "accept" : "reject"}`,
+        "POST",
+      );
     },
 
     // Product Hub. Browsing and installed state only: no web host has proved

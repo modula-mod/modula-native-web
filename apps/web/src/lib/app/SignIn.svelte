@@ -29,7 +29,7 @@
     event.preventDefault();
     localError = "";
     if (!looksLikeEmail(email.trim())) {
-      localError = "Enter the email address for your Modula account.";
+      localError = "Enter the email address for your modula account.";
       return;
     }
     if (!password) {

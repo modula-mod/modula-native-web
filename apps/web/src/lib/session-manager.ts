@@ -216,14 +216,14 @@ export class SessionManager {
         // network / 5xx / 429 moment must not log the user out or discard
         // the only copy. The snapshot reports signed-out (the account
         // could not be confirmed), so restore() can simply be tried again
-        // once Modula is reachable.
+        // once modula is reachable.
         this.setSnapshot({
           status: "signed-out",
           account: null,
           error:
             error instanceof ApiError && error.code === "NETWORK_ERROR"
-              ? "We couldn't reach Modula. Check your connection and try again."
-              : "Modula is temporarily unavailable. Try again shortly.",
+              ? "We couldn't reach modula. Check your connection and try again."
+              : "modula is temporarily unavailable. Try again shortly.",
         });
       } else if (error instanceof ApiError && error.isUnauthenticated) {
         this.endSession("Your session ended. Sign in again to continue.");
@@ -364,7 +364,7 @@ export class SessionManager {
       throw new ApiError(0, "INVALID_URL", "That media address is not valid.");
     }
     if (resolved.origin !== api.origin) {
-      throw new ApiError(0, "MEDIA_ORIGIN_NOT_ALLOWED", "Authenticated media can only be loaded from Modula.");
+      throw new ApiError(0, "MEDIA_ORIGIN_NOT_ALLOWED", "Authenticated media can only be loaded from modula.");
     }
     resolved.username = "";
     resolved.password = "";

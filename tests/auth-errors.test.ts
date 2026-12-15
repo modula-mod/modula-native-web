@@ -61,11 +61,11 @@ test("sign-in errors mirror the iOS copy", () => {
   );
   assert.equal(
     signInErrorMessage(new ApiError(0, "NETWORK_ERROR", "offline")),
-    "We couldn't reach Modula. Check your connection and try again.",
+    "We couldn't reach modula. Check your connection and try again.",
   );
   assert.equal(
     signInErrorMessage(new Error("fetch failed")),
-    "We couldn't reach Modula. Check your connection and try again.",
+    "We couldn't reach modula. Check your connection and try again.",
   );
 });
 

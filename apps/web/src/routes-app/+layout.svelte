@@ -13,7 +13,7 @@
 </script>
 
 <svelte:head>
-  <title>Modula — your digital world, your way</title>
+  <title>modula — your digital world, your way</title>
 </svelte:head>
 
 {@render children()}

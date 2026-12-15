@@ -6,6 +6,7 @@
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
   import { session } from "../session.svelte";
+  import Brand from "./Brand.svelte";
   import Icon from "./Icon.svelte";
   import SectionState from "./SectionState.svelte";
   import SignIn from "./SignIn.svelte";
@@ -49,8 +50,7 @@
 
   <header class="entry-top">
     <span class="wordmark">
-      <img src="/modula.svg" alt="" width="36" height="36" />
-      <strong>Modula</strong>
+      <Brand flower={40} label="modula" />
     </span>
     <button class="button secondary" type="button" onclick={() => goto("/sign-in")}>Sign in</button>
   </header>
@@ -80,14 +80,14 @@
       <p class="entry-trust">We own the infrastructure. You own the data.</p>
     </section>
 
-    <section class="entry-card" aria-label="Sign in to Modula">
+    <section class="entry-card" aria-label="Sign in to modula">
       <h2>Welcome back</h2>
       <p class="entry-card-lede">Sign in with the account you already have.</p>
       <SignIn />
       <div class="entry-new">
-        <strong>New to Modula?</strong>
+        <strong>New to modula?</strong>
         <p>
-          Account creation is not on the web yet. Create your account in the Modula app, and
+          Account creation is not on the web yet. Create your account in the modula app, and
           it will be waiting for you here.
         </p>
       </div>
@@ -97,7 +97,7 @@
   <section class="entry-catalogue" aria-label="In the Product Hub">
     <header>
       <p class="eyebrow">Product Hub</p>
-      <h2>What Modula can gain</h2>
+      <h2>What modula can gain</h2>
       <p>
         The public catalogue, as it stands today. Installing and running modules is not on
         the web yet — this is a window, not a shop counter.
@@ -137,7 +137,7 @@
   </section>
 
   <footer class="entry-foot">
-    <span>Modula on the web</span>
+    <span>modula on the web</span>
     <span>Change offered, never imposed.</span>
   </footer>
 </div>

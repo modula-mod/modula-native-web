@@ -137,14 +137,14 @@ test("a catalogue failure keeps the Moliboo and modules", async () => {
   const home = await loadHomeData(
     deps({
       listRegistryModules: async () => {
-        throw new ApiError(0, "NETWORK_ERROR", "We couldn't reach Modula. Check your connection and try again.", {
+        throw new ApiError(0, "NETWORK_ERROR", "We couldn't reach modula. Check your connection and try again.", {
           retryable: true,
         });
       },
     }),
   );
   assert.equal(home.catalogue.state, "error");
-  assert.equal(home.catalogue.error, "We couldn't reach Modula. Check your connection and try again.");
+  assert.equal(home.catalogue.error, "We couldn't reach modula. Check your connection and try again.");
   assert.equal(home.moliboo.state, "ready");
   assert.equal(home.installed.state, "ready");
 });
