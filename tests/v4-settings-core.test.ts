@@ -9,7 +9,7 @@ import {
   codeLooksComplete, createSecurityApi, normaliseEnrollment, normaliseTotpStatus,
   passwordProblem,
 } from "../apps/web/src/lib/app/domains/settings-core/security";
-import { searchSettings, settingEntries } from "../apps/web/src/lib/app/domains/settings-core/registry";
+import { deepLinkStep, searchSettings, settingEntries } from "../apps/web/src/lib/app/domains/settings-core/registry";
 
 function fake(answers: Record<string, unknown>) {
   const calls: Array<{ path: string; method?: string; body?: string }> = [];
@@ -102,7 +102,7 @@ test("password and code rules match the deployed ones", () => {
 
 test("search finds individual settings and never a failed source", () => {
   const all = settingEntries({
-    appearance: true, feed: true, sessions: true, authenticator: true,
+    appearance: true, feed: true, sessions: true, authenticator: true, recoveryCodes: true,
     switches: [{ key: "mentionEnabled", label: "Mentions", value: true }],
   });
   assert.equal(new Set(all.map((x) => x.id)).size, all.length);
@@ -111,7 +111,7 @@ test("search finds individual settings and never a failed source", () => {
   assert.equal(searchSettings(all, "2fa")[0]?.id, "authenticator");
   assert.equal(searchSettings(all, "delete account")[0]?.id, "your-data");
   assert.deepEqual(searchSettings(all, "teleport"), []);
-  const broken = settingEntries({ appearance: false, feed: false, sessions: false, authenticator: false, switches: [] });
+  const broken = settingEntries({ appearance: false, feed: false, sessions: false, authenticator: false, recoveryCodes: false, switches: [] });
   assert.deepEqual(searchSettings(broken, "authenticator"), []);
   assert.deepEqual(searchSettings(broken, "theme"), []);
   assert.ok(all.every((x) => x.persistence && x.section));
@@ -128,4 +128,48 @@ test("the page promises no export, deletion, passkey or login 2FA", () => {
   assert.match(page, /cannot be started from a browser yet/);
   assert.match(security, /Signing in does not ask/);
   assert.ok(!/\/v1\/auth\/passkeys|\/v1\/accounts\/me\/handle/.test(api));
+});
+
+test("recovery codes are registered only when their anchor renders", () => {
+  const off = settingEntries({ appearance: true, feed: true, sessions: true,
+    authenticator: true, recoveryCodes: false, switches: [] });
+  assert.ok(off.some((x) => x.id === "authenticator"));
+  assert.deepEqual(searchSettings(off, "recovery"), []); // TOTP off: no anchor, no promise
+  const on = settingEntries({ appearance: true, feed: true, sessions: true,
+    authenticator: true, recoveryCodes: true, switches: [] });
+  assert.equal(searchSettings(on, "recovery")[0]?.id, "recovery-codes");
+  // Every registered id has an anchor in one of the two components.
+  const source = readFileSync("apps/web/src/lib/app/Settings.svelte", "utf8")
+    + readFileSync("apps/web/src/lib/app/domains/settings-core/Security.svelte", "utf8");
+  for (const entry of on)
+    assert.ok(source.includes(`id="setting-${entry.id}"`), entry.id);
+});
+
+test("a cold deep link waits for async anchors, then falls back honestly", () => {
+  assert.equal(deepLinkStep({ hasSetting: true, settingFound: false, sourcesSettled: false }), "wait");
+  assert.equal(deepLinkStep({ hasSetting: true, settingFound: true, sourcesSettled: false }), "setting");
+  assert.equal(deepLinkStep({ hasSetting: true, settingFound: false, sourcesSettled: true }), "section");
+  assert.equal(deepLinkStep({ hasSetting: false, settingFound: false, sourcesSettled: false }), "section");
+  const page = readFileSync("apps/web/src/lib/app/Settings.svelte", "utf8");
+  // The effect subscribes to every async source (array, not short-circuit &&)
+  // and honours a link once, so a later save never steals focus back.
+  for (const source of ["appearance", "prefs", "notifications", "sessions", "totp"])
+    assert.match(page, new RegExp(`!!${source} \\|\\| !!${source}Error|!!${source} \\|\\| !!`));
+  assert.match(page, /deepLinkHandled === key/);
+});
+
+test("the not-yet list stays honest in the leaf, and secrets clear on failure", () => {
+  const page = readFileSync("apps/web/src/lib/app/Settings.svelte", "utf8");
+  // The scaffold still stubs chats and In-Mail and has no registration:
+  // integration removes items only when the integrated head proves them.
+  assert.match(page, /<li>Creating an account<\/li>/);
+  assert.match(page, /<li>Chats, In-Mail and calls<\/li>/);
+  const security = readFileSync("apps/web/src/lib/app/domains/settings-core/Security.svelte", "utf8");
+  assert.match(security, /current = next = again = confirmPassword = code = "";/);
+  for (const m of security.matchAll(/<button[^>]*>Cancel<\/button>/g))
+    assert.match(m[0], /disabled=\{busy\}/, m[0]);
+  for (const m of security.matchAll(/<button[^>]*onclick=\{\(\) => open\([^>]*>/g))
+    assert.match(m[0], /disabled=\{busy\}/, m[0]);
+  for (const m of security.matchAll(/<input [^>]*>/g))
+    assert.match(m[0], /disabled=\{busy\}/, m[0]);
 });

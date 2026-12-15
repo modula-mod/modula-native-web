@@ -55,8 +55,9 @@
       await action();
     } catch (e) {
       error = appErrorMessage(e);
-      // A failed confirmation keeps the panel, never the secret typed into it.
-      current = confirmPassword = code = "";
+      // A failed confirmation keeps the panel, never a secret typed into it
+      // — the new password in both its fields included.
+      current = next = again = confirmPassword = code = "";
     } finally {
       busy = false;
     }
@@ -127,19 +128,19 @@
   <div class="settings-row">
     <span>Password<small>Saved to your account · changing it signs out every other session</small></span>
     {#if flow !== "password"}
-      <button class="button secondary small" type="button" onclick={() => open("password")}>Change</button>
+      <button class="button secondary small" type="button" disabled={busy} onclick={() => open("password")}>Change</button>
     {/if}
   </div>
   {#if flow === "password"}
     <form class="panel" onsubmit={(e) => { e.preventDefault(); changePassword(); }}>
       <div class="field"><label for="pw-current">Current password</label>
-        <input id="pw-current" type="password" autocomplete="current-password" bind:value={current} /></div>
+        <input id="pw-current" disabled={busy} type="password" autocomplete="current-password" bind:value={current} /></div>
       <div class="field"><label for="pw-next">New password <small>at least 10 characters</small></label>
-        <input id="pw-next" type="password" autocomplete="new-password" bind:value={next} /></div>
+        <input id="pw-next" disabled={busy} type="password" autocomplete="new-password" bind:value={next} /></div>
       <div class="field"><label for="pw-again">New password again</label>
-        <input id="pw-again" type="password" autocomplete="new-password" bind:value={again} /></div>
+        <input id="pw-again" disabled={busy} type="password" autocomplete="new-password" bind:value={again} /></div>
       <div class="actions">
-        <button class="button secondary small" type="button" onclick={close}>Cancel</button>
+        <button class="button secondary small" type="button" disabled={busy} onclick={close}>Cancel</button>
         <button class="button primary small" type="submit" disabled={busy}>Change password</button>
       </div>
     </form>
@@ -164,9 +165,9 @@
         </small>
       </span>
       {#if status.enabled && flow !== "disable"}
-        <button class="button secondary small" type="button" onclick={() => open("disable")}>Turn off</button>
+        <button class="button secondary small" type="button" disabled={busy} onclick={() => open("disable")}>Turn off</button>
       {:else if !status.enabled && flow !== "enroll" && flow !== "verify"}
-        <button class="button secondary small" type="button" onclick={() => open("enroll")}>Set up</button>
+        <button class="button secondary small" type="button" disabled={busy} onclick={() => open("enroll")}>Set up</button>
       {/if}
     </div>
     <p class="settings-note">
@@ -180,9 +181,9 @@
     {#if flow === "enroll"}
       <form class="panel" onsubmit={(e) => { e.preventDefault(); beginEnroll(); }}>
         <div class="field"><label for="enroll-pw">Confirm your password</label>
-          <input id="enroll-pw" type="password" autocomplete="current-password" bind:value={confirmPassword} /></div>
+          <input id="enroll-pw" disabled={busy} type="password" autocomplete="current-password" bind:value={confirmPassword} /></div>
         <div class="actions">
-          <button class="button secondary small" type="button" onclick={close}>Cancel</button>
+          <button class="button secondary small" type="button" disabled={busy} onclick={close}>Cancel</button>
           <button class="button primary small" type="submit" disabled={busy || !confirmPassword}>Continue</button>
         </div>
       </form>
@@ -194,9 +195,9 @@
         </p>
         <img class="qr" src={enrollment.qrCodeDataUrl} alt="Authenticator set-up code to scan" width="196" height="196" />
         <div class="field"><label for="verify-code">Code from your app</label>
-          <input id="verify-code" inputmode="numeric" autocomplete="one-time-code" bind:value={code} /></div>
+          <input id="verify-code" disabled={busy} inputmode="numeric" autocomplete="one-time-code" bind:value={code} /></div>
         <div class="actions">
-          <button class="button secondary small" type="button" onclick={close}>Cancel</button>
+          <button class="button secondary small" type="button" disabled={busy} onclick={close}>Cancel</button>
           <button class="button primary small" type="submit" disabled={busy || !codeLooksComplete(code)}>Turn it on</button>
         </div>
       </form>
@@ -204,9 +205,9 @@
       <form class="panel" onsubmit={(e) => { e.preventDefault(); disable(); }}>
         <p class="settings-note">Your recovery codes stop working too. A code from the app is required — a password alone cannot turn this off.</p>
         <div class="field"><label for="disable-code">Code from your app</label>
-          <input id="disable-code" inputmode="numeric" autocomplete="one-time-code" bind:value={code} /></div>
+          <input id="disable-code" disabled={busy} inputmode="numeric" autocomplete="one-time-code" bind:value={code} /></div>
         <div class="actions">
-          <button class="button secondary small" type="button" onclick={close}>Cancel</button>
+          <button class="button secondary small" type="button" disabled={busy} onclick={close}>Cancel</button>
           <button class="button danger-outline small" type="submit" disabled={busy || !codeLooksComplete(code)}>Turn it off</button>
         </div>
       </form>
@@ -220,16 +221,16 @@
             <small>{status.recoveryCodesRemaining} left{#if status.recoveryCodesGeneratedAt} · made {longDate(status.recoveryCodesGeneratedAt)}{/if}</small>
           </span>
           {#if flow !== "regenerate"}
-            <button class="button secondary small" type="button" onclick={() => open("regenerate")}>Make new codes</button>
+            <button class="button secondary small" type="button" disabled={busy} onclick={() => open("regenerate")}>Make new codes</button>
           {/if}
         </div>
         {#if flow === "regenerate"}
           <form class="panel" onsubmit={(e) => { e.preventDefault(); regenerate(); }}>
             <p class="settings-note">The old set stops working the moment the new one is made.</p>
             <div class="field"><label for="regen-code">Code from your app</label>
-              <input id="regen-code" inputmode="numeric" autocomplete="one-time-code" bind:value={code} /></div>
+              <input id="regen-code" disabled={busy} inputmode="numeric" autocomplete="one-time-code" bind:value={code} /></div>
             <div class="actions">
-              <button class="button secondary small" type="button" onclick={close}>Cancel</button>
+              <button class="button secondary small" type="button" disabled={busy} onclick={close}>Cancel</button>
               <button class="button primary small" type="submit" disabled={busy || !codeLooksComplete(code)}>Make new codes</button>
             </div>
           </form>
@@ -251,15 +252,15 @@
         </small>
       </span>
       {#if otherSessions > 0 && flow !== "revoke"}
-        <button class="button secondary small" type="button" onclick={() => open("revoke")}>Sign out others</button>
+        <button class="button secondary small" type="button" disabled={busy} onclick={() => open("revoke")}>Sign out others</button>
       {/if}
     </div>
     {#if flow === "revoke"}
       <form class="panel" onsubmit={(e) => { e.preventDefault(); revoke(); }}>
         <div class="field"><label for="revoke-pw">Confirm your password</label>
-          <input id="revoke-pw" type="password" autocomplete="current-password" bind:value={confirmPassword} /></div>
+          <input id="revoke-pw" disabled={busy} type="password" autocomplete="current-password" bind:value={confirmPassword} /></div>
         <div class="actions">
-          <button class="button secondary small" type="button" onclick={close}>Cancel</button>
+          <button class="button secondary small" type="button" disabled={busy} onclick={close}>Cancel</button>
           <button class="button danger-outline small" type="submit" disabled={busy || !confirmPassword}>Sign out everywhere else</button>
         </div>
       </form>

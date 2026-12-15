@@ -28,7 +28,7 @@
   import type { SurfaceProps } from "./domains/contract";
   import Security from "./domains/settings-core/Security.svelte";
   import { createSecurityApi, type TotpStatus } from "./domains/settings-core/security";
-  import { searchSettings, settingEntries, type SettingEntry } from "./domains/settings-core/registry";
+  import { deepLinkStep, searchSettings, settingEntries, type SettingEntry } from "./domains/settings-core/registry";
 
   let {
     api,
@@ -79,18 +79,38 @@
     else document.documentElement.dir = next;
     try { localStorage.setItem("modula.web.direction", next); } catch { /* layout only */ }
   }
+  // The deep link already honoured, so a later save (a switch, a theme)
+  // never scrolls the page or steals focus back.
+  let deepLinkHandled = "";
   $effect(() => {
     const setting = surface.params.setting;
     if (!target && !setting) return;
+    const key = `${target ?? ""}/${setting ?? ""}`;
+    if (deepLinkHandled === key) return;
+    // Subscribe to every async source an anchor can arrive with: this effect
+    // reruns as appearance, preferences, switches, sessions and TOTP land
+    // (or fail), instead of giving up after one animation frame.
+    // An array, not &&: short-circuiting would leave later sources
+    // unsubscribed and the effect would never rerun when they land.
+    const sourcesSettled = [
+      !!appearance || !!appearanceError, !!prefs || !!prefsError,
+      !!notifications || !!notificationsError, !!sessions || !!sessionsError,
+      !!totp || !!totpError,
+    ].every(Boolean);
     query = "";
-    // A deep-linked setting is scrolled to and focused; the section is the
-    // honest fallback when that setting is not on the page (its read failed,
-    // or the switch no longer exists).
     requestAnimationFrame(() => {
-      const el = (setting && document.getElementById(`setting-${setting}`))
-        || (target && document.getElementById(`settings-${target}`));
+      if (deepLinkHandled === key) return;
+      const settingEl = setting ? document.getElementById(`setting-${setting}`) : null;
+      const step = deepLinkStep({ hasSetting: !!setting, settingFound: !!settingEl, sourcesSettled });
+      if (step === "wait") return; // an async arrival reruns this effect
+      deepLinkHandled = key;
+      // A deep-linked setting is scrolled to and focused; the section is the
+      // honest fallback once the page has settled without it (its read
+      // failed, or the switch no longer exists).
+      const el = step === "setting" ? settingEl
+        : (target ? document.getElementById(`settings-${target}`) : null);
       el?.scrollIntoView({ block: "start" });
-      if (setting && el instanceof HTMLElement) el.focus({ preventScroll: true });
+      if (step === "setting" && el instanceof HTMLElement) el.focus({ preventScroll: true });
     });
   });
 
@@ -116,7 +136,7 @@
   // read is an error on the page, never a searchable promise.
   const entries = $derived(settingEntries({
     appearance: !!appearance, feed: !!prefs, switches,
-    sessions: !!sessions, authenticator: !!totp,
+    sessions: !!sessions, authenticator: !!totp, recoveryCodes: !!totp?.enabled,
   }));
   const results = $derived(searchSettings(entries, query));
   const visible = (id: SettingsSectionId) =>
@@ -428,7 +448,11 @@
       <p>Plainly, so nothing here pretends.</p>
     </header>
     <ul class="not-yet">
-      <li>Calls, and reading encrypted chats (those stay on your phone)</li>
+      <!-- This leaf still sits on a scaffold with chats and In-Mail stubs and
+           no registration. Items leave this list only at integration, when
+           the exact integrated head proves them — never ahead of the train. -->
+      <li>Creating an account</li>
+      <li>Chats, In-Mail and calls</li>
       <li>Passkeys, and changing your handle</li>
       <li>Exporting your data or deleting your account from a browser</li>
       <li>Installing and running modules and games</li>

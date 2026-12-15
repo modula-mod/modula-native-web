@@ -26,7 +26,12 @@ export interface SettingsAvailability {
   feed: boolean;
   switches: NotificationSwitch[];
   sessions: boolean;
+  /** TOTP status answered at all. */
   authenticator: boolean;
+  /** The authenticator is ON — recovery codes only render then, so they are
+   *  only registered then. A search result must never promise an anchor
+   *  that is not on the page. */
+  recoveryCodes: boolean;
 }
 
 export function settingEntries(available: SettingsAvailability): SettingEntry[] {
@@ -52,10 +57,9 @@ export function settingEntries(available: SettingsAvailability): SettingEntry[] 
     { id: "password", section: "sessions", label: "Change your password", keywords: "password security account sign in", persistence: "Saved to your account" },
   );
   if (available.authenticator)
-    entries.push(
-      { id: "authenticator", section: "sessions", label: "Authenticator", keywords: "totp two factor 2fa code security app", persistence: "Saved to your account" },
-      { id: "recovery-codes", section: "sessions", label: "Recovery codes", keywords: "backup codes recovery authenticator", persistence: "Saved to your account" },
-    );
+    entries.push({ id: "authenticator", section: "sessions", label: "Authenticator", keywords: "totp two factor 2fa code security app", persistence: "Saved to your account" });
+  if (available.authenticator && available.recoveryCodes)
+    entries.push({ id: "recovery-codes", section: "sessions", label: "Recovery codes", keywords: "backup codes recovery authenticator", persistence: "Saved to your account" });
   if (available.sessions)
     entries.push(
       { id: "sessions", section: "sessions", label: "Where you are signed in", keywords: "sessions devices signed in", persistence: "Read-only" },
@@ -85,4 +89,20 @@ export function searchSettings(entries: SettingEntry[], query: string): SettingE
     .filter((x): x is { entry: SettingEntry; rank: number } => x !== null)
     .sort((a, b) => a.rank - b.rank || a.entry.label.localeCompare(b.entry.label, "en-GB"))
     .map((x) => x.entry);
+}
+
+/**
+ * What a settings deep link does on each arrival of async data. A cold link
+ * lands before appearance, preferences, switches, sessions or TOTP answer,
+ * so "not in the DOM yet" is WAIT while any source is still in flight — the
+ * effect reruns as each one lands — and only a settled page may fall back
+ * to the section. Landing on the section early and never focusing the
+ * setting was the bug.
+ */
+export function deepLinkStep(input: {
+  hasSetting: boolean; settingFound: boolean; sourcesSettled: boolean;
+}): "setting" | "section" | "wait" {
+  if (input.settingFound) return "setting";
+  if (!input.hasSetting) return "section";
+  return input.sourcesSettled ? "section" : "wait";
 }
