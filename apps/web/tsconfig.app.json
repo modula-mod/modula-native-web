@@ -1,0 +1,42 @@
+{
+  // App-only svelte-check (MODULA_APP_ONLY=1, src/routes-app).
+  //
+  // The generated .svelte-kit/tsconfig.json includes the whole src tree, so
+  // checking the app build also type-checked the other site's routes and
+  // lib components against routes-app route types — a tree that build
+  // never contains. This config is a positive list instead: the generated
+  // app types, routes-app, lib/app, and the shared session/auth files the
+  // app imports. Anything those import (packages/api-client) still enters
+  // the programme through the import graph, so this is a genuine check of
+  // exactly what ships in the app artifact, not a narrower one.
+  // `npm run check:app` syncs .svelte-kit to routes-app first;
+  // `npm run check:web` re-syncs it to the default tree.
+  "extends": "./.svelte-kit/tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "forceConsistentCasingInFileNames": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "noEmit": true,
+    "skipLibCheck": true,
+    "strict": true
+  },
+  "include": [
+    ".svelte-kit/ambient.d.ts",
+    ".svelte-kit/env.d.ts",
+    ".svelte-kit/non-ambient.d.ts",
+    ".svelte-kit/types/**/$types.d.ts",
+    "vite.config.ts",
+    "src/app.d.ts",
+    "src/routes-app/**/*.js",
+    "src/routes-app/**/*.ts",
+    "src/routes-app/**/*.svelte",
+    "src/lib/app/**/*.ts",
+    "src/lib/app/**/*.svelte",
+    "src/lib/session.svelte.ts",
+    "src/lib/session-manager.ts",
+    "src/lib/auth-errors.ts"
+  ],
+  "exclude": ["node_modules/**"]
+}

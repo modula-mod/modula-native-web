@@ -50,9 +50,15 @@ interface Call {
   body?: string;
 }
 
+interface StubResponse {
+  status: number;
+  body: unknown;
+  blob?: Blob;
+}
+
 /** A stub fetch that routes by path and records every call. */
 function routingFetch(
-  routes: Record<string, (call: Call) => { status: number; body: unknown }>,
+  routes: Record<string, (call: Call) => StubResponse>,
   calls: Call[],
 ): FetchFn {
   return async (url, init) => {
@@ -67,12 +73,17 @@ function routingFetch(
     const route = routes[path];
     if (!route) return { ok: false, status: 404, json: async () => errorEnvelope("NOT_FOUND", "No such route") };
     const res = route(call);
-    return { ok: res.status >= 200 && res.status < 300, status: res.status, json: async () => res.body };
+    return {
+      ok: res.status >= 200 && res.status < 300,
+      status: res.status,
+      json: async () => res.body,
+      blob: async () => res.blob ?? new Blob([]),
+    };
   };
 }
 
 function managerWith(
-  routes: Record<string, (call: Call) => { status: number; body: unknown }>,
+  routes: Record<string, (call: Call) => StubResponse>,
   storage: TokenStorage = memoryTokenStorage(),
 ): { manager: SessionManager; calls: Call[] } {
   const calls: Call[] = [];
@@ -156,7 +167,7 @@ test("restore on a network error keeps the saved tokens and reports offline", as
   assert.equal(manager.snapshot.status, "signed-out");
   assert.equal(
     manager.snapshot.error,
-    "We couldn't reach Modula. Check your connection and try again.",
+    "We couldn't reach modula. Check your connection and try again.",
   );
   assert.deepEqual(storage.load(), saved);
   // Once connectivity returns, the kept tokens still restore the session.
@@ -381,4 +392,230 @@ test("authedJson is the typed path over authedFetch", async () => {
     "/v1/me/moliboo/genesis",
   );
   assert.deepEqual(moliboo, { registryId: "MLB-GEN-1", name: "Pip" });
+});
+
+// --- 2026-12-15 overhaul: transient refresh, expired sign-out, media ------
+
+test("signOut with an expired access token refreshes first, then revokes with the fresh bearer", async () => {
+  const storage = memoryTokenStorage();
+  const saved = makeTokens();
+  storage.save(saved);
+  const { manager, calls } = managerWith(
+    {
+      "/v1/accounts/me": () => ({ status: 200, body: envelope(ACCOUNT) }),
+      "/v1/sessions/refresh": () => ({
+        status: 200,
+        body: envelope(makeTokens({ accessToken: "access-2", refreshToken: "refresh-2" })),
+      }),
+      "/v1/sessions/current": (call) => {
+        assert.equal(call.method, "DELETE");
+        assert.equal(call.auth, "Bearer access-2");
+        return { status: 200, body: envelope({ revoked: true }) };
+      },
+    },
+    storage,
+  );
+  await manager.restore();
+  // Time passes: the access token expires while the refresh token lives on.
+  saved.accessExpiresAt = new Date(Date.now() - 1000).toISOString();
+  await manager.signOut();
+  const paths = calls.map((c) => new URL(c.url).pathname);
+  assert.ok(paths.indexOf("/v1/sessions/refresh") < paths.indexOf("/v1/sessions/current"));
+  assert.equal(manager.snapshot.status, "signed-out");
+  assert.equal(storage.load(), null);
+  assert.equal(manager.snapshot.error, null);
+});
+
+test("signOut clears locally with an honest message when the pre-revoke refresh fails transiently", async () => {
+  const storage = memoryTokenStorage();
+  const saved = makeTokens();
+  storage.save(saved);
+  const { manager, calls } = managerWith(
+    {
+      "/v1/accounts/me": () => ({ status: 200, body: envelope(ACCOUNT) }),
+      "/v1/sessions/refresh": () => {
+        throw new Error("fetch failed");
+      },
+    },
+    storage,
+  );
+  await manager.restore();
+  saved.accessExpiresAt = new Date(Date.now() - 1000).toISOString();
+  await manager.signOut();
+  // No revoke was attempted with the dead access token, and the message
+  // does not claim the server confirmed anything.
+  assert.ok(!calls.some((c) => c.url.endsWith("/v1/sessions/current")));
+  assert.equal(manager.snapshot.status, "signed-out");
+  assert.equal(storage.load(), null);
+  assert.equal(manager.snapshot.error, "Signed out locally. Server revocation could not be confirmed.");
+});
+
+for (const [name, refresh] of [
+  ["a network error", () => { throw new Error("fetch failed"); }],
+  ["a 5xx", () => ({ status: 503, body: errorEnvelope("REQUEST_FAILED", "Boom") })],
+  ["a 429", () => ({ status: 429, body: errorEnvelope("RATE_LIMITED", "Slow down", { retryAfterSeconds: 5 }) })],
+] as const) {
+  test(`transient refresh failure (${name}) keeps the tokens and the session`, async () => {
+    const storage = memoryTokenStorage();
+    const saved = makeTokens();
+    storage.save(saved);
+    let refreshCalls = 0;
+    const { manager } = managerWith(
+      {
+        "/v1/accounts/me": () => ({ status: 200, body: envelope(ACCOUNT) }),
+        "/v1/sessions/refresh": () => {
+          refreshCalls += 1;
+          return refresh();
+        },
+      },
+      storage,
+    );
+    await manager.restore();
+    saved.accessExpiresAt = new Date(Date.now() - 1000).toISOString();
+    await assert.rejects(manager.authedFetch("/v1/accounts/me"));
+    // Exactly one refresh attempt inside this call. A later call may
+    // present the same single-use token again — safe, because either it
+    // never rotated (the session is rescued) or nothing usable remains
+    // (the reuse becomes a clean definitive 401). See refreshTokens.
+    assert.equal(refreshCalls, 1);
+    assert.equal(manager.snapshot.status, "signed-in");
+    assert.deepEqual(storage.load(), saved);
+  });
+}
+
+test("restore keeps the saved tokens when the refresh itself fails transiently", async () => {
+  const storage = memoryTokenStorage();
+  const saved = makeTokens({ accessExpiresAt: new Date(Date.now() - 1000).toISOString() });
+  storage.save(saved);
+  const { manager } = managerWith(
+    {
+      "/v1/sessions/refresh": () => ({ status: 500, body: errorEnvelope("REQUEST_FAILED", "Boom") }),
+    },
+    storage,
+  );
+  await manager.restore();
+  assert.equal(manager.snapshot.status, "signed-out");
+  assert.equal(manager.snapshot.error, "modula is temporarily unavailable. Try again shortly.");
+  assert.deepEqual(storage.load(), saved);
+});
+
+test("a definitive 401 refresh rejection clears the tokens and ends the session", async () => {
+  const storage = memoryTokenStorage();
+  const saved = makeTokens();
+  storage.save(saved);
+  const { manager } = managerWith(
+    {
+      "/v1/accounts/me": () => ({ status: 200, body: envelope(ACCOUNT) }),
+      "/v1/sessions/refresh": () => ({
+        status: 401,
+        body: errorEnvelope("UNAUTHENTICATED", "Refresh token revoked"),
+      }),
+    },
+    storage,
+  );
+  await manager.restore();
+  saved.accessExpiresAt = new Date(Date.now() - 1000).toISOString();
+  await assert.rejects(manager.authedFetch("/v1/accounts/me"), { code: "UNAUTHENTICATED" });
+  assert.equal(manager.snapshot.status, "signed-out");
+  assert.equal(storage.load(), null);
+});
+
+test("authedBlob sends the bearer to the API origin and returns only the blob", async () => {
+  const storage = memoryTokenStorage();
+  storage.save(makeTokens());
+  const { manager, calls } = managerWith(
+    {
+      "/v1/accounts/me": () => ({ status: 200, body: envelope(ACCOUNT) }),
+      "/v1/media/photo-1": (call) => {
+        assert.equal(call.auth, "Bearer access-1");
+        return { status: 200, body: null, blob: new Blob(["pixels"], { type: "image/jpeg" }) };
+      },
+    },
+    storage,
+  );
+  await manager.restore();
+  // Relative path and absolute API URL both resolve to the API origin.
+  assert.equal(await (await manager.authedBlob("/v1/media/photo-1")).text(), "pixels");
+  assert.equal(
+    await (await manager.authedBlob("https://api.modula.digital/v1/media/photo-1")).text(),
+    "pixels",
+  );
+  assert.ok(calls.filter((c) => c.url.includes("/v1/media/")).every((c) => c.url.startsWith("https://api.modula.digital/")));
+});
+
+test("authedBlob refuses every other origin before any request is made", async () => {
+  const storage = memoryTokenStorage();
+  storage.save(makeTokens());
+  const { manager, calls } = managerWith(
+    { "/v1/accounts/me": () => ({ status: 200, body: envelope(ACCOUNT) }) },
+    storage,
+  );
+  await manager.restore();
+  const before = calls.length;
+  for (const url of [
+    "https://example.com/v1/media/photo-1",
+    "//example.com/v1/media/photo-1",
+    "https://api.modula.digital.example.com/v1/media/photo-1",
+    "https://api.modula.digital@example.com/v1/media/photo-1",
+    "http://api.modula.digital/v1/media/photo-1",
+  ]) {
+    await assert.rejects(manager.authedBlob(url), { code: "MEDIA_ORIGIN_NOT_ALLOWED" });
+  }
+  assert.equal(calls.length, before);
+});
+
+test("authedBlob refreshes and retries exactly once after a 401", async () => {
+  const storage = memoryTokenStorage();
+  storage.save(makeTokens());
+  let mediaCalls = 0;
+  let refreshCalls = 0;
+  const { manager } = managerWith(
+    {
+      "/v1/accounts/me": () => ({ status: 200, body: envelope(ACCOUNT) }),
+      "/v1/sessions/refresh": () => {
+        refreshCalls += 1;
+        return { status: 200, body: envelope(makeTokens({ accessToken: "access-2", refreshToken: "refresh-2" })) };
+      },
+      "/v1/media/photo-1": (call) => {
+        mediaCalls += 1;
+        if (mediaCalls === 1) {
+          return { status: 401, body: errorEnvelope("UNAUTHENTICATED", "Token expired") };
+        }
+        assert.equal(call.auth, "Bearer access-2");
+        return { status: 200, body: null, blob: new Blob(["pixels"]) };
+      },
+    },
+    storage,
+  );
+  await manager.restore();
+  assert.equal(await (await manager.authedBlob("/v1/media/photo-1")).text(), "pixels");
+  assert.equal(mediaCalls, 2);
+  assert.equal(refreshCalls, 1);
+});
+
+test("authedBlob surfaces a second 401 instead of retrying again, and throws ApiError on other failures", async () => {
+  const storage = memoryTokenStorage();
+  storage.save(makeTokens());
+  let mediaCalls = 0;
+  let refreshCalls = 0;
+  const { manager } = managerWith(
+    {
+      "/v1/accounts/me": () => ({ status: 200, body: envelope(ACCOUNT) }),
+      "/v1/sessions/refresh": () => {
+        refreshCalls += 1;
+        return { status: 200, body: envelope(makeTokens({ accessToken: "access-2", refreshToken: "refresh-2" })) };
+      },
+      "/v1/media/photo-1": () => {
+        mediaCalls += 1;
+        return { status: 401, body: errorEnvelope("UNAUTHENTICATED", "Nope") };
+      },
+      "/v1/media/missing": () => ({ status: 404, body: errorEnvelope("NOT_FOUND", "No such media") }),
+    },
+    storage,
+  );
+  await manager.restore();
+  await assert.rejects(manager.authedBlob("/v1/media/photo-1"), { code: "UNAUTHENTICATED", status: 401 });
+  assert.equal(mediaCalls, 2);
+  assert.equal(refreshCalls, 1);
+  await assert.rejects(manager.authedBlob("/v1/media/missing"), { code: "NOT_FOUND", status: 404 });
 });

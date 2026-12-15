@@ -63,6 +63,11 @@ class SessionStore {
   authedJson<T>(path: string): Promise<T> {
     return manager.authedJson<T>(path);
   }
+
+  /** Authenticated media as a Blob; API-origin only, token never exposed. */
+  authedBlob(url: string): Promise<Blob> {
+    return manager.authedBlob(url);
+  }
 }
 
 export const session = new SessionStore();

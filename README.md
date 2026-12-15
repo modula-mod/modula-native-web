@@ -20,21 +20,70 @@ in the browser tab instead of on the phone — the ownership rules do not change
   iOS-first; this repo is the parallel web track, not a replacement.
 - `modula-native-android` — the Android client (Jetpack Compose track).
 - `modula-latest` — the Greenfield server. It owns product truth: the API
-  this client talks to is `https://api.modula.digital` (production,
-  verified live 2026-12-04: release `6df0a003`, version `1.1.0`, migration
-  `139_composer_panel_contributions`, all components operational).
+  this client talks to is `https://api.modula.digital`. The 2026-12-15 web
+  overhaul was built only against the deployed production surface inspected
+  that day (`f6b3c33e`, migration 187) — nothing from undeployed server
+  `main`, and no endpoint invented.
 - `modula-product-standard` — MPS 1.0, the canonical product contract for
   everything installable in Modula, including the modules this shell hosts.
 
 ## Status
 
-M1 done (2026-12-04). M2 done (2026-12-04, branch `web/m2-signed-in-home`):
-the signed-in home — account view, the account's Moliboo card (live from
-`GET /v1/me/moliboo/genesis`), the account's installed modules (live from
-`GET /v1/modules/installed`, read-only) and the public catalogue (live from
-`GET /v1/registry/modules`; verified 2026-12-04: Vault Notes 2.0.2 published
-and installable, CRM / GAIA Atlas / Tasks planned). 44 tests. No module
-runtime yet — the iframe host + bridge is M3.
+Web overhaul in this branch (2026-12-15), **not deployed**: the app-only
+shell in `apps/web/src/routes-app/` + `apps/web/src/lib/app/`, built alone
+with `MODULA_APP_ONLY=1` (`npm run build:app`, then
+`scripts/assert-app-build.mjs` proves the expected app pages exist and no
+other site's routes or markers are in the artifact). `npm run check:app`
+type-checks exactly that tree — routes-app, lib/app and the shared
+session/auth files (`apps/web/tsconfig.app.json`); `npm run check:web`
+re-syncs and checks the default tree. 76 tests (`npm test`); the app API
+tests pin the deployed request/response shapes, including the awkward ones
+(snake_case comments, index-shaped search, object location/website, the
+app-preferences wrapper that rejects any extra key).
+
+What the web app does, against real deployed routes only:
+
+- Signed out: the entry page with the live public catalogue, sign-in, and
+  forgot-password.
+- Home: the three feeds (For You / Following / Modules, opening on the
+  saved default), text posts with an audience, like / save / repost,
+  comments, deleting your own post, and authenticated media through a
+  bearer-token blob loader (never a plain tag for API media).
+- Discover: trending topics, suggested identities with follow, and Explore.
+- Search as a full-body panel over the deployed index results.
+- Activity: notifications, mark read / mark all read. There is no
+  unread-count endpoint, so unread is derived from the loaded page.
+- Identity: your own and other people's, affiliations and badges as the
+  server gates them, Focus, posts, follow, your identities listed, and
+  editing your primary identity (name, bio, location, website).
+- Modules as a full-body panel: the Product Hub catalogue by the kinds
+  really present (games are Gubic), trust and availability said plainly,
+  and what is already yours — browsing and installed state only.
+- Your Moliboo from their real Genesis DNA, including naming them. The API
+  returns no artwork URL, so no stock character is dressed up as yours.
+- Settings: appearance (the cross-device theme), the home-feed default,
+  the notification switches the server really returns, and your sessions
+  read-only.
+
+What it does not do — Settings lists most of this plainly, and nothing
+pretends otherwise:
+create an account; chats, In-Mail or calls (the realtime socket cannot be
+authenticated from a browser today); install, open or run modules and games
+(no web host has proved load-use-persist-uninstall); talk with your Moliboo
+(there is no companion chat endpoint); act as a company or secondary
+identity (CORS does not allow the acting-actor header); upload media;
+payments or Premium checkout; start a data export or account deletion
+(they need an idempotency header CORS does not allow); or stay signed in
+after a reload.
+
+**The session is memory-only.** Tokens live in the tab's memory and never
+touch localStorage, sessionStorage or a cookie, so reloading the page signs
+you out. Views inside the shell are state plus the hash for exactly that
+reason. Where tokens should live in the browser is still Andrei's decision.
+
+Earlier milestones: M1 shell + auth and M2 signed-in home (both
+2026-12-04). The default `src/routes/` tree is unchanged by the overhaul
+except for the shared session fixes; the app artifact never contains it.
 
 ## Tech direction (decided: Svelte)
 
@@ -52,9 +101,10 @@ separate site on `modula.digital`. The app never targets `modula.digital`.
 
 ## Layout
 
-- `apps/web/` — the browser shell app (SvelteKit: `src/routes/` for `/`,
-  `/sign-in`, `/forgot-password`; `src/lib/` session manager + error copy +
-  home data loader).
+- `apps/web/` — the browser shell app (SvelteKit). `src/routes-app/` +
+  `src/lib/app/` are the Modula web app (the app-only build); `src/routes/`
+  is the default tree; `src/lib/` also holds the shared session manager and
+  error copy. `tsconfig.app.json` is the app-only check.
 - `packages/api-client/` — typed seam for the Greenfield API
   (`src/client.ts`: envelope, `ApiError`, auth, Moliboo, installed modules,
   public catalogue; `src/shell.ts`: doctrine).
@@ -68,12 +118,18 @@ separate site on `modula.digital`. The app never targets `modula.digital`.
 npm ci
 npm run typecheck
 npm test
-npm run check:web   # svelte-check over the SvelteKit app
+npm run check:web   # svelte-check over the default SvelteKit tree
 npm run build       # static build into apps/web/build
+npm run check:app   # svelte-check over routes-app + lib/app + shared session
+                    # (MODULA_APP_ONLY=1, apps/web/tsconfig.app.json)
+npm run build:app   # reproducible app-only artifact for app.modula.digital:
+                    # builds src/routes-app alone, then asserts the expected
+                    # app pages exist and no other site's routes or markers
+                    # are present (scripts/assert-app-build.mjs)
 npm run dev --workspace=@modula/web   # local dev server
 ```
 
-Node `>=22.13.0 <23` (same pin as `modula-native`).
+Node `>=22.13.0 <25` (the `engines` pin in `package.json`).
 
 ## License
 
