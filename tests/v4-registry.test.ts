@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   DESTINATIONS, DISPATCH_VIEWS, SURFACE_VIEWS, destinationFor, hashFor, parseHash,
 } from "../apps/web/src/lib/app/registry";
@@ -79,4 +80,58 @@ test("contract readers stay defensive and page only reads items", () => {
     items: [1], nextCursor: "n", hasMore: true,
   });
   assert.equal(qs({ a: 1, b: null, c: "", d: undefined }), "?a=1");
+});
+
+// Review 6360647846 blockers. No Svelte component harness exists here, so
+// the wiring is pinned at source level, as workspace.test.ts pins assets.
+
+function awaitBlock(source: string, marker: string): string {
+  const start = source.indexOf(marker);
+  assert.notEqual(start, -1, marker);
+  const end = source.indexOf("{/await}", start);
+  assert.notEqual(end, -1, marker);
+  return source.slice(start, end);
+}
+
+test("lazy extras on working pages fail contained and honest, never uncaught", () => {
+  // Svelte rethrows a rejected await with no catch branch, so a stale or
+  // unfetchable chunk would take down the working page around the extra.
+  const shell = readFileSync("apps/web/src/lib/app/Shell.svelte", "utf8");
+  const settings = readFileSync("apps/web/src/lib/app/Settings.svelte", "utf8");
+  for (const [source, marker] of [
+    [shell, "IdentityExtra.svelte"],
+    [settings, "SettingsFamilies.svelte"],
+    [shell, "./Surfaces.svelte"],
+  ] as const) {
+    const block = awaitBlock(source, marker);
+    assert.match(block, /\{:catch\}/, marker);
+    // Honest error state, not silent pretence the section is absent.
+    assert.match(block.slice(block.indexOf("{:catch}")), /SectionState[\s\S]*kind="error"/, marker);
+  }
+});
+
+test("go validates the hash before mutating state or starting a load", () => {
+  // The throws go() relies on: missing object, orphan later segment.
+  assert.throws(() => hashFor("post", {}), /needs id/);
+  assert.throws(() => hashFor("hashtag", {}), /needs tag/);
+  assert.throws(() => hashFor("settings", { setting: "theme" }), /without the segment/);
+  const shell = readFileSync("apps/web/src/lib/app/Shell.svelte", "utf8");
+  const start = shell.indexOf("function go(next: ViewId");
+  assert.notEqual(start, -1);
+  const body = shell.slice(start, shell.indexOf("\n  }", start));
+  const validated = body.indexOf("const hash = hashFor(next, nextParams);");
+  assert.notEqual(validated, -1);
+  for (const mutation of [
+    "openPanel(", "panel = null", "view = next", "params = nextParams",
+    "settingsTarget =", "loadIdentity(", "ensure(next)", "pushState(",
+  ]) {
+    const at = body.indexOf(mutation);
+    assert.notEqual(at, -1, mutation);
+    assert.ok(validated < at, `hashFor must run before ${mutation}`);
+  }
+});
+
+test("Surfaces remounts on a same-view params change, like Dispatch", () => {
+  const shell = readFileSync("apps/web/src/lib/app/Shell.svelte", "utf8");
+  assert.match(shell, /\{#key `\$\{view\}\/\$\{JSON\.stringify\(params\)\}`\}/);
 });

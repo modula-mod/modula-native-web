@@ -658,13 +658,17 @@
   }
 
   function go(next: ViewId, nextParams: RouteParams = {}) {
+    // Validate first: hashFor throws on a missing required object or a
+    // later segment without the earlier one, and that programming error
+    // must leave the shell exactly where it was — no cleared panel, no
+    // invalid view, no load started, old hash still true.
+    const hash = hashFor(next, nextParams);
     if (next === "modules") return void openPanel("modules");
     panel = null;
     view = next; params = nextParams;
     settingsTarget = next === "settings" && nextParams.section && isSettingsSection(nextParams.section) ? nextParams.section : null;
     if (next === "identity") void loadIdentity(nextParams.handle || myHandle);
     else ensure(next);
-    const hash = hashFor(next, nextParams);
     if (location.hash !== hash) pushState(hash, {});
     window.scrollTo({ top: 0 });
   }
@@ -1382,6 +1386,12 @@
         {#await import("./domains/identity/IdentityExtra.svelte") then module}
           {@const IdentityExtra = module.default}
           <IdentityExtra {...surface()} handle={identity.handle} own={ownIdentity} />
+        {:catch}
+          <SectionState
+            kind="error"
+            title="Part of this identity did not load"
+            message="That extra section could not be fetched. The rest of this identity still works."
+          />
         {/await}
         <section aria-label="Identity content">
           <div class="text-tabs identity-tabs" role="tablist" aria-label="Identity">
@@ -1433,7 +1443,7 @@
       {/if}
 
     {:else if SURFACE_VIEWS.includes(view)}
-      {#key view}
+      {#key `${view}/${JSON.stringify(params)}`}
         {#await import("./Surfaces.svelte")}
           <SectionState kind="loading" rows={4} />
         {:then module}

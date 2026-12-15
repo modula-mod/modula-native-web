@@ -361,6 +361,12 @@
   {#await import("./domains/settings-families/SettingsFamilies.svelte") then module}
     {@const SettingsFamilies = module.default}
     <SettingsFamilies {...surface} />
+  {:catch}
+    <SectionState
+      kind="error"
+      title="Some settings did not load"
+      message="Those extra settings could not be fetched. Everything else on this page still works."
+    />
   {/await}
 
   {#if settingsSectionVisible("not-yet", query)}
