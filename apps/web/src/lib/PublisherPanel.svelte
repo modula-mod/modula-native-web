@@ -5,10 +5,11 @@
   import { link } from "./studio.svelte";
 
   type Product = { description: string; productId: string; publisherId: string; displayName: string; state: string; visibility: string; ownerAccountId: string | null };
-  type Board = { products: Product[] };
+  type Board = { products: Product[]; profile: {status: string} | null; programme: {state: string} | null };
+  type Grant = {publisherId: string; state: string; grantKind: string; firstPartyAuthorized: boolean; validFrom: string; validUntil: string; closedAt: string | null};
   type Source = { source_connection_id: string; product_id: string; repository: string; state: string; default_branch: string; signing_verified_at: string | null; signing_challenge?: string | null };
   type ProductDetail = { product: Product; sources: Source[] };
-  type OwnPublisher = { publisherId: string; displayName: string; namespaces: { namespace: string; verified: boolean }[] };
+  type OwnPublisher = { publisherId: string; status: string; verificationStatus: string; trustLevel: string; displayName: string; namespaces: { namespace: string; verified: boolean }[] };
   type Job = { jobId: string; moduleId: string; state: string; releaseTag: string; sourceRepository: string; sourceCommit: string | null; artifactSha256: string | null; validation: { passed: boolean }; signature: { state: string }; signing: { approval: { sha256: string } | null; receipt: { provider: string; identityId: string; statementSha256: string; verifiedAt: string } | null }; permissionDelta: { reviewRequired?: boolean } | null; actions: { canValidate: boolean; canRequestSigning: boolean; canPublish: boolean; canCancel: boolean; canResume: boolean }; error: { code: string; message: string } | null; logSummary: { message: string; at: string; level: string }[] };
 
   let busy = $state(false);
@@ -16,6 +17,7 @@
   let notice = $state("");
   let board = $state<Board | null>(null);
   let ownPublishers = $state<OwnPublisher[]>([]);
+  let grants = $state<Grant[] | null>(null);
   let newPublisherId = $state("");
   let productId = $state("");
   let listingName = $state("");
@@ -41,6 +43,42 @@
   let jobs = $state<Job[]>([]);
   let acknowledged = $state(false);
 
+  // Snapshot for the builder. Only the server decides whether an action is allowed.
+  let checks = $derived.by(() => {
+    const rows: string[] = [];
+    if (!board) return rows;
+    if (board.profile?.status !== "ACTIVE") rows.push("Create or activate your developer profile.");
+    if (board.programme?.state !== "ACTIVE") rows.push("Enrol and wait for an operator to activate your Builder Programme membership.");
+    if (!detail) {
+      rows.push("Create or select a product to check its publisher, repository and grant.");
+      return rows;
+    }
+    const p = detail.product;
+    const owner = ownPublishers.find(entry => entry.publisherId === p.publisherId);
+    if (!owner || owner.status !== "verified" || owner.verificationStatus !== "verified")
+      rows.push("Ask an operator to check your publisher link and verification.");
+    const namespace = p.productId.split(".").slice(0, 2).join(".");
+    if (!owner?.namespaces.some(n => n.verified && n.namespace === namespace))
+      rows.push("Get the " + namespace + " namespace verified for this publisher.");
+    if (p.state !== "ACTIVE") rows.push("Submit an activation request for this product and wait for a separate decision.");
+    const requested = job?.moduleId === p.productId ? job.sourceRepository : releaseRepository;
+    const repo = (value: string) => {
+      try { return repositoryName(value).toLowerCase(); } catch { return ""; }
+    };
+    if (!detail.sources.some(source => source.state === "ACTIVE" && source.signing_verified_at &&
+        repo(requested) && repo(source.repository) === repo(requested)))
+      rows.push("Connect this GitHub repository and have its control proof verified.");
+    const now = Date.now();
+    const grant = grants?.find(entry => entry.publisherId === p.publisherId && entry.state === "ACTIVE" && !entry.closedAt &&
+      Date.parse(entry.validFrom) <= now && Date.parse(entry.validUntil) > now &&
+      entry.firstPartyAuthorized === (owner?.trustLevel === "firstParty"));
+    if (!grants) rows.push("Grant history unavailable. Refresh before requesting a signature.");
+    else if (!grant) rows.push("Ask another grantor for a current signing grant under " + p.publisherId + ".");
+    else if (grant.grantKind === "PROBATIONARY") rows.push("This is a trial. Check your eligibility for publication separately.");
+    if (job && job.moduleId !== p.productId) rows.push("This job is for another product. Select its product before comparing these checks.");
+    return rows;
+  });
+
   function message(caught: unknown) { return caught instanceof Error ? caught.message : "The operation failed."; }
   async function operation(work: () => Promise<void>) {
     if (busy) return;
@@ -49,11 +87,12 @@
     finally { busy = false; }
   }
   async function loadBoard() {
-    const [currentBoard, publishers] = await Promise.all([
+    const [currentBoard, publishers, history] = await Promise.all([
       session.authedJson<Board>("/v1/developer/board"),
       session.authedJson<OwnPublisher[]>("/v1/developer/publishers"),
+      session.authedJson<Grant[]>("/v1/developer/signing-grants").catch(() => null),
     ]);
-    board = currentBoard; ownPublishers = publishers;
+    board = currentBoard; ownPublishers = publishers; grants = history;
     if (!newPublisherId && publishers.length) newPublisherId = publishers[0]!.publisherId;
     if (!productId && board.products.length) productId = board.products[0]!.productId;
     if (productId) await loadProduct();
@@ -268,6 +307,20 @@
 
 <section class="card stack" id="release-jobs" aria-label="Release jobs">
   <h2>Release jobs</h2>
+  {#if board}
+    <details open class="workbench-detail">
+      <summary>Before signing · {productId || "No selected product"}</summary>
+      {#if checks.length}
+        <ul>{#each checks as check}<li>{check}</li>{/each}</ul>
+      {:else}
+        <p>Profile, membership, publisher, source, product and grant checks look current. The server rechecks ownership, eligibility and approval for this exact release.</p>
+      {/if}
+      <p class="small muted">Refresh the workspace after changes. Your own build needs a different approver. A published version also needs a verified receipt.</p>
+      <div class="row-wrap"><a href={link("programme")}>Check membership and grants</a><a href={link("packages")}>Check release files</a>
+        {#if session.snapshot.account?.primaryHandle?.toLowerCase() === "modula.digital"}<a href={link("recovery")}>Vault recovery</a>{/if}
+      </div>
+    </details>
+  {/if}
   <p>Submit an immutable GitHub release, validate its bytes, obtain independent approval, then request the Vault runner and publication. A grant and all product checks are still required.</p>
   {#if productId}
     <div class="row-wrap">
