@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   canEdit,
+  completeSettingAction,
   conversationPreview,
   createChatsApi,
   mergeMessages,
@@ -12,6 +13,8 @@ import {
   pendingSendFor,
   orderConversations,
   pollDelayMs,
+  stillStandardConversation,
+  type Conversation,
 } from "../apps/web/src/lib/app/domains/chats/chats";
 import type { SessionLike } from "../apps/web/src/lib/app/api";
 
@@ -249,4 +252,93 @@ test("review 6360986792: clientMessageId is bound to text, reply target and conv
   assert.ok(src.includes("pendingSendFor(pendingSend, c.id, text, replyTo?.id ?? null)"));
   assert.ok(src.includes('if (draft.trim() === attempt.text) draft = "";'),
     "success clears only the words actually sent");
+});
+
+test("review 6361198850: an e2ee row landing during a pending setting action is never overwritten", async () => {
+  const secret = "see you there";
+  const stale = normalizeConversation(convDto());
+  assert.equal(stale.lastMessage?.body, secret);
+  let list: Conversation[] = [stale];
+  let open: Conversation | null = stale;
+  // The mute request is slow; the endpoint will confirm only a boolean.
+  let resolveMute!: (muted: boolean) => void;
+  const pending = new Promise<boolean>((r) => { resolveMute = r; });
+  const completion = pending.then((muted) => {
+    const done = completeSettingAction(list, open, "c1", { muted }, false);
+    list = done.list;
+    open = done.conversation;
+  });
+  // The poll lands first: the chat is e2ee now, its stored-plaintext
+  // preview dropped by the normaliser, and fresher facts on the row.
+  const fresh = normalizeConversation(convDto({
+    encryption: "e2ee", unreadCount: 5, updatedAt: "2026-12-15T20:05:00.000Z",
+  }));
+  list = [fresh];
+  open = { ...fresh, lastMessage: null }; // becomeEncrypted cleared the open chat
+  resolveMute(true);
+  await completion;
+  for (const rowNow of [list[0], open]) {
+    assert.equal(rowNow?.encryption, "e2ee", "the late boolean must not flip the phone row back to Standard");
+    assert.equal(rowNow?.lastMessage, null);
+    assert.equal(rowNow?.muted, true, "the confirmed setting still lands");
+    assert.equal(rowNow?.unreadCount, 5, "fresher row facts survive");
+    assert.ok(!JSON.stringify(rowNow).includes(secret));
+  }
+  // A fresher plaintext row keeps its own preview under a late pin.
+  const newer = normalizeConversation(convDto({
+    lastMessage: { id: "m10", body: "newer words", sentAt: "2026-12-15T20:06:00.000Z", senderId: "a2", kind: "text" },
+  }));
+  const pinned = completeSettingAction([newer], newer, "c1", { pinned: true }, false);
+  assert.equal(pinned.list[0].lastMessage?.body, "newer words");
+  assert.equal(pinned.conversation?.pinned, true);
+  // A row that is gone stays gone; nothing is re-inserted.
+  assert.deepEqual(completeSettingAction([], null, "c1", { pinned: true }, false),
+    { list: [], conversation: null });
+  const other = normalizeConversation(convDto({ id: "c2" }));
+  assert.deepEqual(completeSettingAction([other], other, "c1", { muted: true }, false).list, [other]);
+  // Confirmed archive leaves the bucket on screen, while the open chat
+  // keeps its current (e2ee) row with only the boolean patched in.
+  const archived = completeSettingAction([fresh], fresh, "c1", { archived: true }, false);
+  assert.deepEqual(archived.list, []);
+  assert.equal(archived.conversation?.archived, true);
+  assert.equal(archived.conversation?.encryption, "e2ee");
+  assert.equal(archived.conversation?.lastMessage, null);
+  // No bucket on screen (open chat): the row is patched, not removed.
+  assert.equal(completeSettingAction([fresh], fresh, "c1", { archived: true }, null).list.length, 1);
+  // The surface really is wired this way: actions return patches only.
+  const src = readFileSync("apps/web/src/lib/app/domains/chats/Chats.svelte", "utf8");
+  assert.ok(!/rowAction\(c, async \(\) => \(\{ \.\.\.c/.test(src),
+    "no toggle spreads the render-captured Conversation");
+  assert.ok(src.includes("completeSettingAction("));
+  assert.ok(src.includes("archived: await api.setArchived(c, !c.archived)"),
+    "archive uses the confirmed boolean, not the captured row");
+});
+
+test("review 6361198850: a late message action merges no plaintext back after becomeEncrypted", async () => {
+  const standard = normalizeConversation(convDto());
+  const e2ee = normalizeConversation(convDto({ encryption: "e2ee" }));
+  assert.equal(stillStandardConversation(standard, "c1"), true);
+  assert.equal(stillStandardConversation(e2ee, "c1"), false);
+  assert.equal(stillStandardConversation(normalizeConversation(convDto({ encryption: undefined })), "c1"), false);
+  assert.equal(stillStandardConversation(standard, "c2"), false);
+  assert.equal(stillStandardConversation(null, "c1"), false);
+  // saveEdit in flight, the chat becomes encrypted, then the edit answers.
+  let open: Conversation | null = standard;
+  let messages = [normalizeMessage(msgDto())];
+  let resolveEdit!: (m: ReturnType<typeof normalizeMessage>) => void;
+  const pending = new Promise<ReturnType<typeof normalizeMessage>>((r) => { resolveEdit = r; });
+  const completion = pending.then((updated) => {
+    if (!stillStandardConversation(open, "c1")) return;
+    messages = mergeMessages(messages, [updated]);
+  });
+  open = { ...e2ee, lastMessage: null };
+  messages = []; // becomeEncrypted dropped every plaintext row
+  resolveEdit(normalizeMessage(msgDto({ body: "edited secret" })));
+  await completion;
+  assert.deepEqual(messages, [], "plaintext stays out of memory");
+  // Wiring: messageAction gates the returned apply step, in that order.
+  const src = readFileSync("apps/web/src/lib/app/domains/chats/Chats.svelte", "utf8");
+  const gate = src.indexOf("if (!stillStandardConversation(conversation, c.id)) return;");
+  assert.ok(gate > -1 && src.indexOf("apply();", gate) > gate);
+  assert.ok(src.includes("Promise<() => void>"), "actions return an apply step, they do not mutate first");
 });

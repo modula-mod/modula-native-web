@@ -14,6 +14,7 @@
     INBOX_POLL_MS,
     MESSAGE_MAX,
     canEdit,
+    completeSettingAction,
     conversationPreview,
     conversationTitle,
     createChatsApi,
@@ -23,9 +24,11 @@
     pendingSendFor,
     orderConversations,
     pollDelayMs,
+    stillStandardConversation,
     type ChatCapabilities,
     type ChatMessage,
     type Conversation,
+    type ConversationSettingPatch,
     type MessageRequest,
     type PendingSend,
   } from "./chats";
@@ -111,16 +114,27 @@
     if (next !== "requests") void loadList();
   }
 
-  async function rowAction(c: Conversation, act: () => Promise<Conversation | null>) {
+  // Setting endpoints confirm only a boolean, and this is not sequenced
+  // against polling: a poll may install a fresher row (an e2ee one with
+  // its preview dropped) while the request is in flight. So an action
+  // returns just the confirmed patch, and completeSettingAction lands it
+  // on the current list row and current conversation — never on the row
+  // captured when the button was rendered, and not at all if it is gone.
+  async function rowAction(c: Conversation, act: () => Promise<ConversationSettingPatch>) {
     if (busyRow) return;
     busyRow = c.id;
     notice = "";
     try {
-      const updated = await act();
-      list = orderConversations(
-        updated ? list.map((x) => (x.id === c.id ? updated : x)) : list.filter((x) => x.id !== c.id),
+      const patch = await act();
+      const done = completeSettingAction(
+        list,
+        conversation,
+        c.id,
+        patch,
+        openId || tab === "requests" ? null : tab === "archived",
       );
-      if (conversation?.id === c.id && updated) conversation = updated;
+      list = done.list;
+      conversation = done.conversation;
     } catch (e) {
       notice = appErrorMessage(e);
     } finally {
@@ -129,16 +143,13 @@
   }
 
   const toggleMute = (c: Conversation) =>
-    rowAction(c, async () => ({ ...c, muted: await api.setMuted(c, !c.muted) }));
+    rowAction(c, async () => ({ muted: await api.setMuted(c, !c.muted) }));
   const togglePin = (c: Conversation) =>
-    rowAction(c, async () => ({ ...c, pinned: await api.setPinned(c, !c.pinned) }));
+    rowAction(c, async () => ({ pinned: await api.setPinned(c, !c.pinned) }));
   const toggleUnread = (c: Conversation) =>
-    rowAction(c, async () => ({ ...c, markedUnread: await api.setMarkedUnread(c, !c.markedUnread) }));
+    rowAction(c, async () => ({ markedUnread: await api.setMarkedUnread(c, !c.markedUnread) }));
   const toggleArchive = (c: Conversation) =>
-    rowAction(c, async () => {
-      await api.setArchived(c, !c.archived);
-      return openId ? { ...c, archived: !c.archived } : null; // leaves this bucket
-    });
+    rowAction(c, async () => ({ archived: await api.setArchived(c, !c.archived) }));
 
   async function startChat() {
     const handle = newHandle.trim();
@@ -285,13 +296,19 @@
     }
   }
 
-  async function messageAction(m: ChatMessage, act: (c: Conversation) => Promise<void>) {
+  // An action returns how to apply its result instead of applying it
+  // itself, so the completion can be gated first: a response landing
+  // after becomeEncrypted (or for a chat no longer open) merges no
+  // plaintext back into memory, exactly as send and loadOlder already do.
+  async function messageAction(m: ChatMessage, act: (c: Conversation) => Promise<() => void>) {
     const c = conversation;
     if (!c || !isStandard(c) || busyMessage) return;
     busyMessage = m.id;
     notice = "";
     try {
-      await act(c);
+      const apply = await act(c);
+      if (!stillStandardConversation(conversation, c.id)) return;
+      apply();
     } catch (e) {
       if (isEncryptedError(e)) becomeEncrypted({ ...c, encryption: "e2ee" });
       else notice = appErrorMessage(e);
@@ -303,23 +320,29 @@
   const saveEdit = (m: ChatMessage) =>
     messageAction(m, async (c) => {
       const updated = await api.edit(c, m.id, editText.trim());
-      messages = mergeMessages(messages, [updated]);
-      editingId = "";
+      return () => {
+        messages = mergeMessages(messages, [updated]);
+        editingId = "";
+      };
     });
 
   const unsend = (m: ChatMessage) =>
     messageAction(m, async (c) => {
       await api.unsend(c, m.id);
-      confirmUnsendId = "";
-      messages = messages.map((x) =>
-        x.id === m.id ? { ...x, deleted: true, body: "", reactions: [], attachments: [], editedAt: null } : x,
-      );
+      return () => {
+        confirmUnsendId = "";
+        messages = messages.map((x) =>
+          x.id === m.id ? { ...x, deleted: true, body: "", reactions: [], attachments: [], editedAt: null } : x,
+        );
+      };
     });
 
   const react = (m: ChatMessage, emoji: string, on: boolean) =>
     messageAction(m, async (c) => {
       const reactions = await api.react(c, m.id, emoji, on);
-      messages = messages.map((x) => (x.id === m.id ? { ...x, reactions } : x));
+      return () => {
+        messages = messages.map((x) => (x.id === m.id ? { ...x, reactions } : x));
+      };
     });
 
   // --- Polling -----------------------------------------------------------------

@@ -282,6 +282,56 @@ export function orderConversations(list: Conversation[]): Conversation[] {
   );
 }
 
+/** The only facts a per-member setting endpoint confirms. Mute, pin,
+ *  unread and archive answer a boolean, never a fresh conversation row. */
+export type ConversationSettingPatch = Partial<
+  Pick<Conversation, "muted" | "pinned" | "markedUnread" | "archived">
+>;
+
+/** Land a setting completion on the rows that are current NOW, never on
+ *  the row captured when the button was rendered. A poll may have replaced
+ *  that row while the request was in flight — including with an e2ee row
+ *  whose preview was dropped, or becomeEncrypted clearing the open chat —
+ *  so spreading the captured Conversation would resurrect the stale
+ *  plaintext copy, lastMessage and all. Only the confirmed boolean is
+ *  patched in; encryption and lastMessage stay whatever the current row
+ *  says (and a non-plaintext row never carries a preview). A row that is
+ *  gone stays gone: the completion is dropped, not re-inserted.
+ *  `listBucket` is the archived value of the list bucket on screen, or
+ *  null when no bucket is on screen (open chat, requests); a confirmed
+ *  archive change that leaves that bucket removes the row from it. */
+export function completeSettingAction(
+  list: Conversation[],
+  conversation: Conversation | null,
+  id: string,
+  patch: ConversationSettingPatch,
+  listBucket: boolean | null,
+): { list: Conversation[]; conversation: Conversation | null } {
+  const apply = (current: Conversation): Conversation => ({
+    ...current,
+    ...patch,
+    encryption: current.encryption,
+    lastMessage: isStandard(current) ? current.lastMessage : null,
+  });
+  let next = list.map((x) => (x.id === id ? apply(x) : x));
+  if (patch.archived !== undefined && listBucket !== null) {
+    next = next.filter((x) => x.id !== id || x.archived === listBucket);
+  }
+  return {
+    list: orderConversations(next),
+    conversation: conversation?.id === id ? apply(conversation) : conversation,
+  };
+}
+
+/** Post-await gate for plaintext completions: the open chat must still be
+ *  the same conversation and still Standard. A message action landing
+ *  after becomeEncrypted must merge nothing back into memory. */
+export const stillStandardConversation = (
+  current: Conversation | null,
+  id: string,
+): current is Conversation =>
+  current !== null && current.id === id && isStandard(current);
+
 /** Merge a polled latest page into what is on screen: incoming wins per id
  *  (edits, unsends and reactions land), older loaded pages stay, order is
  *  sentAt then id — the handler's own (created_at, message_id) order. */
