@@ -28,21 +28,22 @@
 /* Glass: floating chrome and presentations, never a content card and never
    a material slab under glass. Alpha values are the web adaptation from
    the design maps; readable is the most opaque, so rows over live content
-   never fight sharp content behind them. */
+   never fight sharp content behind them. The material lives in one custom
+   property, so the accessibility rules at the foot of this file can make
+   it opaque without having to out-specify a selection wash layered over
+   it, and selection can never replace the material underneath. */
 .glass {
-  background: color-mix(in srgb, var(--surface) 68%, transparent);
+  --glass-background: color-mix(in srgb, var(--surface) 68%, transparent);
+  background: var(--glass-background);
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   box-shadow: inset 0 1px 0 var(--glass-rim), inset 0 0 0 0.7px var(--glass-edge), var(--shadow-low);
 }
-.glass[data-glass="clear"] { background: color-mix(in srgb, var(--surface) 52%, transparent); }
-.glass[data-glass="frosted"] { background: color-mix(in srgb, var(--surface) 84%, transparent); }
+.glass[data-glass="clear"] { --glass-background: color-mix(in srgb, var(--surface) 52%, transparent); }
+.glass[data-glass="frosted"] { --glass-background: color-mix(in srgb, var(--surface) 84%, transparent); }
 .glass[data-glass="readable"] {
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  --glass-background: color-mix(in srgb, var(--surface) 88%, transparent);
   box-shadow: inset 0 1px 0 var(--glass-rim), inset 0 0 0 0.7px var(--glass-edge), var(--shadow-medium);
-}
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .glass, .glass[data-glass] { background: var(--surface); }
 }
 
 /* Floating controls are objects, not slabs. A capsule may look 36px tall
@@ -54,6 +55,17 @@
 }
 .capsule[aria-pressed="true"], .capsule[aria-selected="true"] {
   background: var(--selection); font-weight: 600;
+}
+/* One selection composition, stated once. Inside a glass object the wash
+   above sits on the object's material. When the capsule is the glass
+   object itself, the same wash is a layer over the material, never a
+   replacement for it: whatever makes the material opaque below (reduced
+   transparency, no backdrop-filter) therefore holds for a selected plain
+   capsule exactly as for an unselected one, with no data-glass needed,
+   and forced colours restates this selector at its own specificity. */
+.glass.capsule[aria-pressed="true"], .glass.capsule[aria-selected="true"] {
+  background-color: var(--glass-background);
+  background-image: linear-gradient(var(--selection), var(--selection));
 }
 .circle-control {
   display: inline-grid; place-items: center; flex: none;
@@ -124,7 +136,10 @@
 }
 [dir="rtl"] .icon-directional { transform: scaleX(-1); }
 
-/* Chips are labels, not targets; an interactive choice is a capsule.
+/* A chip is a label, and a new interactive choice is a capsule. But a
+   chip that is already a control (the collection choices in
+   Surfaces.svelte are button.chip today) is a target whatever it is
+   called, so it carries the 44 floor here; label chips stay 26.
    Yours is a tint with primary text, never white on the accent. */
 .chip {
   display: inline-flex; align-items: center; min-height: 26px;
@@ -132,6 +147,7 @@
   background: var(--tint); color: var(--accent-strong);
   font-size: var(--type-caption); font-weight: 600;
 }
+button.chip, a.chip[href] { min-height: var(--target); }
 .chip.quiet, .chip.affiliation { background: var(--elevated); color: var(--text-2); }
 .chip.yours { background: var(--tint); color: var(--text-1); box-shadow: inset 0 0 0 1px var(--accent); }
 .chip.warn { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); }
@@ -319,33 +335,52 @@ button.list-row, a.list-row { width: 100%; border: 0; background: none; text-dec
 :root[data-reduce-motion] .button:active:not(:disabled) { transform: none; }
 :root[data-reduce-motion] .skeleton-dot, :root[data-reduce-motion] .skeleton-line { animation: none; }
 
-@media (prefers-reduced-transparency: reduce) {
-  .glass, .glass[data-glass] { background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none; }
-  .edge-blur { background: var(--edge-base); backdrop-filter: none; -webkit-backdrop-filter: none; }
-}
-:root[data-reduce-transparency] .glass, :root[data-reduce-transparency] .glass[data-glass] {
-  background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none;
-}
-:root[data-reduce-transparency] .edge-blur {
-  background: var(--edge-base); backdrop-filter: none; -webkit-backdrop-filter: none;
-}
+/* Material preferences compose by order, and the order is the contract.
+   An in-app source is wrapped in :where(), which contributes no
+   specificity, so a modula setting and the same device preference weigh
+   exactly the same and neither source can out-specify the other
+   preference: device reduced transparency plus the in-app contrast
+   setting lands where both-device and both-in-app do. Increased contrast
+   first, then reduced transparency, so reduced always wins the material
+   and the filter (opaque, no blur restored) while contrast keeps its
+   real border and its missing rim, which reduced never restates. The
+   no-backdrop-filter fallback follows both, so 94% glass is never left
+   unblurred over live content, and forced colours is last of all. */
 
 /* Increased contrast: never clear glass, no specular rim, a real 1px
    border at 40% primary; the edge keeps its full base over half the blur. */
 @media (prefers-contrast: more) {
   .glass, .glass[data-glass] {
-    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    --glass-background: color-mix(in srgb, var(--surface) 94%, transparent);
     border: 1px solid color-mix(in srgb, var(--text-1) 40%, transparent); box-shadow: none;
   }
   .edge-blur { background: var(--edge-base); backdrop-filter: blur(calc(var(--glass-blur) / 2)); -webkit-backdrop-filter: blur(calc(var(--glass-blur) / 2)); }
 }
-:root[data-increase-contrast] .glass, :root[data-increase-contrast] .glass[data-glass] {
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
+:where(:root[data-increase-contrast]) .glass, :where(:root[data-increase-contrast]) .glass[data-glass] {
+  --glass-background: color-mix(in srgb, var(--surface) 94%, transparent);
   border: 1px solid color-mix(in srgb, var(--text-1) 40%, transparent); box-shadow: none;
 }
-:root[data-increase-contrast] .edge-blur {
+:where(:root[data-increase-contrast]) .edge-blur {
   background: var(--edge-base);
   backdrop-filter: blur(calc(var(--glass-blur) / 2)); -webkit-backdrop-filter: blur(calc(var(--glass-blur) / 2));
+}
+
+/* Reduced transparency is always opaque, contrast setting or not. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass, .glass[data-glass] { --glass-background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .edge-blur { background: var(--edge-base); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+:where(:root[data-reduce-transparency]) .glass, :where(:root[data-reduce-transparency]) .glass[data-glass] {
+  --glass-background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+:where(:root[data-reduce-transparency]) .edge-blur {
+  background: var(--edge-base); backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+
+/* No backdrop-filter at all: opaque material, selected or not. Only the
+   material is restated, so an increased-contrast border survives it. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass, .glass[data-glass] { --glass-background: var(--surface); }
 }
 
 @media (forced-colors: active) {
@@ -355,6 +390,7 @@ button.list-row, a.list-row { width: 100%; border: 0; background: none; text-dec
   }
   .edge-blur { display: none; }
   .capsule[aria-pressed="true"], .capsule[aria-selected="true"],
+  .glass.capsule[aria-pressed="true"], .glass.capsule[aria-selected="true"],
   .segmented button.on, .list-row[aria-current]:not([aria-current="false"]) { background: Highlight; color: HighlightText; }
   .switch::before { border: 1px solid ButtonText; background: Canvas; }
   .switch span { background: ButtonText; }
