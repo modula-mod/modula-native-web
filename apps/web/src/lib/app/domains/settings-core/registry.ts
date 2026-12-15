@@ -1,0 +1,88 @@
+// The settings registry (map-4 D3): every setting the core page renders,
+// with a stable id, its section, plain synonyms and where it is kept.
+// Search returns individual settings, not section theatre, and a result
+// deep-links to #settings/<section>/<setting>.
+//
+// Only settings that exist are registered. Notification switches are added
+// from the switches the server actually returned, and a family whose read
+// failed is left out by the caller — a broken source is never searchable
+// as available. B10's families mount separately; registering their entries
+// is an integration hunk, not a guess made here.
+import type { NotificationSwitch } from "../../api";
+import type { SettingsSectionId } from "../../workspace";
+
+export type Persistence = "Saved to your account" | "This browser only" | "Read-only";
+
+export interface SettingEntry {
+  id: string;
+  section: SettingsSectionId;
+  label: string;
+  keywords: string;
+  persistence: Persistence;
+}
+
+export interface SettingsAvailability {
+  appearance: boolean;
+  feed: boolean;
+  switches: NotificationSwitch[];
+  sessions: boolean;
+  authenticator: boolean;
+}
+
+export function settingEntries(available: SettingsAvailability): SettingEntry[] {
+  const entries: SettingEntry[] = [];
+  if (available.appearance)
+    entries.push({ id: "theme", section: "appearance", label: "Theme", keywords: "appearance colour color dark light dim oled system mode", persistence: "Saved to your account" });
+  entries.push(
+    { id: "density", section: "browser", label: "Density", keywords: "compact comfortable spacing layout size", persistence: "This browser only" },
+    { id: "direction", section: "browser", label: "Text direction", keywords: "rtl ltr right to left layout mirror", persistence: "This browser only" },
+  );
+  if (available.feed)
+    entries.push({ id: "default-feed", section: "home", label: "Default feed", keywords: "home for you following modules opens", persistence: "Saved to your account" });
+  for (const item of available.switches)
+    entries.push({
+      id: `notification-${item.key}`,
+      section: "notifications",
+      label: `${item.label} notifications`,
+      keywords: `notifications alerts ${item.label.toLowerCase()}`,
+      persistence: "Saved to your account",
+    });
+  entries.push(
+    { id: "shortcuts", section: "shortcuts", label: "Keyboard shortcuts", keywords: "keys command palette search", persistence: "Read-only" },
+    { id: "password", section: "sessions", label: "Change your password", keywords: "password security account sign in", persistence: "Saved to your account" },
+  );
+  if (available.authenticator)
+    entries.push(
+      { id: "authenticator", section: "sessions", label: "Authenticator", keywords: "totp two factor 2fa code security app", persistence: "Saved to your account" },
+      { id: "recovery-codes", section: "sessions", label: "Recovery codes", keywords: "backup codes recovery authenticator", persistence: "Saved to your account" },
+    );
+  if (available.sessions)
+    entries.push(
+      { id: "sessions", section: "sessions", label: "Where you are signed in", keywords: "sessions devices signed in", persistence: "Read-only" },
+      { id: "revoke-sessions", section: "sessions", label: "Sign out everywhere else", keywords: "revoke sessions devices log out security", persistence: "Saved to your account" },
+    );
+  entries.push(
+    { id: "your-data", section: "data", label: "Export or delete your data", keywords: "export download delete account data privacy", persistence: "Read-only" },
+    { id: "not-yet", section: "not-yet", label: "Not on the web yet", keywords: "missing unavailable app only calls payments", persistence: "Read-only" },
+  );
+  return entries;
+}
+
+const fold = (value: string): string =>
+  value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+/** Every word of the query must land somewhere; label hits rank first. */
+export function searchSettings(entries: SettingEntry[], query: string): SettingEntry[] {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  return entries
+    .map((entry) => {
+      const label = fold(entry.label);
+      const all = `${label} ${fold(entry.keywords)} ${entry.section}`;
+      if (!words.every((w) => all.includes(w))) return null;
+      return { entry, rank: words.every((w) => label.includes(w)) ? 0 : 1 };
+    })
+    .filter((x): x is { entry: SettingEntry; rank: number } => x !== null)
+    .sort((a, b) => a.rank - b.rank || a.entry.label.localeCompare(b.entry.label, "en-GB"))
+    .map((x) => x.entry);
+}

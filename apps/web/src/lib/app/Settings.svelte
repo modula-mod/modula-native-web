@@ -26,6 +26,9 @@
     settingsSectionVisible, type Density, type Direction, type SettingsSectionId,
   } from "./workspace";
   import type { SurfaceProps } from "./domains/contract";
+  import Security from "./domains/settings-core/Security.svelte";
+  import { createSecurityApi, type TotpStatus } from "./domains/settings-core/security";
+  import { searchSettings, settingEntries, type SettingEntry } from "./domains/settings-core/registry";
 
   let {
     api,
@@ -61,7 +64,9 @@
   let query = $state("");
   let density = $state<Density>("standard");
   let direction = $state<Direction>("auto");
-  const anyVisible = $derived(SETTINGS_SECTIONS.some((x) => settingsSectionVisible(x.id, query)));
+  const security = $derived(createSecurityApi(surface.session));
+  let totp = $state<TotpStatus | null>(null);
+  let totpError = $state("");
 
   function setDensity(next: Density) {
     density = next;
@@ -75,10 +80,18 @@
     try { localStorage.setItem("modula.web.direction", next); } catch { /* layout only */ }
   }
   $effect(() => {
-    if (!target) return;
+    const setting = surface.params.setting;
+    if (!target && !setting) return;
     query = "";
-    const id = `settings-${target}`;
-    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" }));
+    // A deep-linked setting is scrolled to and focused; the section is the
+    // honest fallback when that setting is not on the page (its read failed,
+    // or the switch no longer exists).
+    requestAnimationFrame(() => {
+      const el = (setting && document.getElementById(`setting-${setting}`))
+        || (target && document.getElementById(`settings-${target}`));
+      el?.scrollIntoView({ block: "start" });
+      if (setting && el instanceof HTMLElement) el.focus({ preventScroll: true });
+    });
   });
 
   const modes: Array<{ id: string; label: string; hint: string }> = [
@@ -99,6 +112,28 @@
   // The known deployed switches, only where the server returned a boolean
   // (see api.ts — web push is never offered without a subscription).
   const switches = $derived(notificationSwitches(notifications));
+  // The registry only ever names settings whose source answered: a failed
+  // read is an error on the page, never a searchable promise.
+  const entries = $derived(settingEntries({
+    appearance: !!appearance, feed: !!prefs, switches,
+    sessions: !!sessions, authenticator: !!totp,
+  }));
+  const results = $derived(searchSettings(entries, query));
+  const visible = (id: SettingsSectionId) =>
+    !query.trim() || settingsSectionVisible(id, query) || results.some((x) => x.section === id);
+  const anyVisible = $derived(SETTINGS_SECTIONS.some((x) => visible(x.id)) || results.length > 0);
+  function openSetting(entry: SettingEntry) {
+    query = "";
+    surface.go("settings", { section: entry.section, setting: entry.id });
+  }
+  async function reloadSessions() {
+    try { sessions = await api.accountSessions(); sessionsError = ""; }
+    catch (e) { sessionsError = appErrorMessage(e); }
+  }
+  async function reloadTotp() {
+    try { totp = await security.totpStatus(); totpError = ""; }
+    catch (e) { totpError = appErrorMessage(e); }
+  }
 
   async function run(label: string, action: () => Promise<void>) {
     if (busy) return;
@@ -150,10 +185,8 @@
       (value) => (notifications = value),
       (e) => (notificationsError = appErrorMessage(e)),
     );
-    void api.accountSessions().then(
-      (value) => (sessions = value),
-      (e) => (sessionsError = appErrorMessage(e)),
-    );
+    void reloadSessions();
+    void reloadTotp();
   });
 </script>
 
@@ -173,18 +206,29 @@
       {/each}
     </nav>
   </div>
+  {#if query.trim() && results.length}
+    <ul class="setting-results" aria-label="Matching settings">
+      {#each results as entry (entry.id)}
+        <li>
+          <button type="button" onclick={() => openSetting(entry)}>
+            <span>{entry.label}</span><small>{entry.persistence}</small>
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
   {#if !anyVisible}
     <SectionState kind="empty" title="No setting matches" message="Settings search looks at the real sections on this page only. Try theme, notifications or data." />
   {/if}
 
-  {#if settingsSectionVisible("appearance", query)}
+  {#if visible("appearance")}
   <section class="settings-group" id="settings-appearance" aria-label="Appearance">
     <header>
       <h3>Appearance</h3>
       <p>Your modula theme, shared with the app.</p>
     </header>
     {#if appearance}
-      <div class="theme-grid" role="radiogroup" aria-label="Theme">
+      <div id="setting-theme" tabindex="-1" class="theme-grid setting-anchor" role="radiogroup" aria-label="Theme">
         {#each modes as mode (mode.id)}
           <button
             type="button"
@@ -214,17 +258,17 @@
   </section>
   {/if}
 
-  {#if settingsSectionVisible("browser", query)}
+  {#if visible("browser")}
   <section class="settings-group" id="settings-browser" aria-label="This browser">
     <header><h3>This browser</h3><p>Layout only, kept in this browser. Never your session, never account data.</p></header>
-    <div class="settings-row"><span>Density</span>
+    <div id="setting-density" tabindex="-1" class="settings-row setting-anchor"><span>Density<small>This browser only</small></span>
       <span class="choice-row" role="radiogroup" aria-label="Density">
         {#each [["compact","Compact"],["standard","Standard"],["comfortable","Comfortable"]] as [id,label] (id)}
           <button type="button" role="radio" aria-checked={density === id} class:on={density === id} onclick={() => setDensity(id as Density)}>{label}</button>
         {/each}
       </span>
     </div>
-    <div class="settings-row"><span>Text direction</span>
+    <div id="setting-direction" tabindex="-1" class="settings-row setting-anchor"><span>Text direction<small>This browser only</small></span>
       <span class="choice-row" role="radiogroup" aria-label="Text direction">
         {#each [["auto","Automatic"],["ltr","Left to right"],["rtl","Right to left"]] as [id,label] (id)}
           <button type="button" role="radio" aria-checked={direction === id} class:on={direction === id} onclick={() => setDirection(id as Direction)}>{label}</button>
@@ -235,7 +279,7 @@
   </section>
   {/if}
 
-  {#if settingsSectionVisible("home", query)}
+  {#if visible("home")}
   <section class="settings-group" id="settings-home" aria-label="Home feed">
     <header>
       <h3>Home</h3>
@@ -246,7 +290,7 @@
     {:else if !prefs}
       <SectionState kind="loading" rows={1} />
     {:else}
-      <div class="segmented" role="radiogroup" aria-label="Default feed">
+      <div id="setting-default-feed" tabindex="-1" class="segmented setting-anchor" role="radiogroup" aria-label="Default feed">
         {#each feedModes as mode (mode.id)}
           <button
             type="button"
@@ -265,7 +309,7 @@
   </section>
   {/if}
 
-  {#if settingsSectionVisible("notifications", query)}
+  {#if visible("notifications")}
   <section class="settings-group" id="settings-notifications" aria-label="Notifications">
     <header>
       <h3>Notifications</h3>
@@ -282,8 +326,8 @@
       </p>
     {:else}
       {#each switches as item (item.key)}
-        <div class="settings-row">
-          <span>{item.label}</span>
+        <div id="setting-notification-{item.key}" tabindex="-1" class="settings-row setting-anchor">
+          <span>{item.label}<small>Saved to your account</small></span>
           <button
             type="button"
             class="switch"
@@ -302,8 +346,8 @@
   </section>
   {/if}
 
-  {#if settingsSectionVisible("shortcuts", query)}
-  <section class="settings-group" id="settings-shortcuts" aria-label="Keyboard shortcuts">
+  {#if visible("shortcuts")}
+  <section class="settings-group" id="settings-shortcuts" aria-label="Keyboard shortcuts"><span id="setting-shortcuts" tabindex="-1" class="setting-anchor"></span>
     <header><h3>Keyboard shortcuts</h3><p>Single keys never fire while you are typing.</p></header>
     {#each SHORTCUTS as shortcut (shortcut.keys)}
       <div class="settings-row"><span>{shortcut.label}</span><kbd>{shortcut.keys}</kbd></div>
@@ -311,15 +355,21 @@
   </section>
   {/if}
 
-  {#if settingsSectionVisible("sessions", query)}
-  <section class="settings-group" id="settings-sessions" aria-label="Sessions">
+  {#if visible("sessions")}
+  <section class="settings-group" id="settings-sessions" aria-label="Account and security">
     <header>
-      <h3>Sessions</h3>
+      <h3>Account and security</h3>
       <p>
         Where @{handle} is signed in{#if email} · {email}{/if}. This web session lives in this
         tab's memory only, so reloading signs you out.
       </p>
     </header>
+    <Security
+      {security} status={totp} statusError={totpError}
+      otherSessions={sessions ? sessions.filter((x) => !x.current).length : null}
+      onStatus={reloadTotp} onSessionsChanged={reloadSessions}
+    />
+    <div id="setting-sessions" tabindex="-1" class="setting-anchor">
     {#if sessionsError}
       <p class="inline-error" role="alert">{sessionsError}</p>
     {:else if !sessions}
@@ -341,11 +391,12 @@
         </div>
       {/each}
     {/if}
+    </div>
   </section>
   {/if}
 
-  {#if settingsSectionVisible("data", query)}
-  <section class="settings-group" id="settings-data" aria-label="Your data">
+  {#if visible("data")}
+  <section class="settings-group" id="settings-data" aria-label="Your data"><span id="setting-your-data" tabindex="-1" class="setting-anchor"></span>
     <header>
       <h3>Your data</h3>
       <p>We own the infrastructure. You own the data.</p>
@@ -353,7 +404,8 @@
     <p class="settings-note">
       Exporting your data or deleting your account cannot be started from a browser yet — the
       request needs a protection the web connection does not allow today. Both are available in
-      the app, and neither is hidden from you here on purpose.
+      the app, and neither is hidden from you here on purpose. There is no
+      button here because a button would only fail.
     </p>
   </section>
   {/if}
@@ -369,15 +421,16 @@
     />
   {/await}
 
-  {#if settingsSectionVisible("not-yet", query)}
-  <section class="settings-group" id="settings-not-yet" aria-label="Not on the web yet">
+  {#if visible("not-yet")}
+  <section class="settings-group" id="settings-not-yet" aria-label="Not on the web yet"><span id="setting-not-yet" tabindex="-1" class="setting-anchor"></span>
     <header>
       <h3>Not on the web yet</h3>
       <p>Plainly, so nothing here pretends.</p>
     </header>
     <ul class="not-yet">
-      <li>Creating an account</li>
-      <li>Chats, In-Mail and calls</li>
+      <li>Calls, and reading encrypted chats (those stay on your phone)</li>
+      <li>Passkeys, and changing your handle</li>
+      <li>Exporting your data or deleting your account from a browser</li>
       <li>Installing and running modules and games</li>
       <li>Talking with your Moliboo</li>
       <li>Acting as a company or secondary identity</li>
@@ -389,3 +442,17 @@
 
   <button class="button danger-outline" type="button" onclick={onSignOut}>Sign out</button>
 </div>
+
+<style>
+  .setting-results { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .setting-results button {
+    display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: space-between;
+    width: 100%; min-height: 48px; padding: 10px 16px; text-align: start;
+    border: 1px solid var(--separator); border-radius: var(--radius-m);
+    background: var(--surface); color: var(--text-1); font-weight: 620;
+  }
+  .setting-results button:hover { border-color: var(--accent); }
+  .setting-results small { color: var(--text-3); font-weight: 500; }
+  .setting-anchor { scroll-margin-top: 96px; }
+  .setting-anchor:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-m); }
+</style>
