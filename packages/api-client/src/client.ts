@@ -28,6 +28,9 @@ export type FetchFn = (
   status: number;
   headers?: { get: (name: string) => string | null };
   json: () => Promise<unknown>;
+  /** Present on the platform fetch; only binary (media) calls need it, so
+   *  JSON-only stubs may omit it. */
+  blob?: () => Promise<Blob>;
 }>;
 
 export async function fetchJson<T>(fetchFn: FetchFn, url: string): Promise<T> {
@@ -203,6 +206,38 @@ export async function requestJson<T>(
     throw new ApiError(res.status, "REQUEST_FAILED", `Greenfield API request failed: ${res.status} ${url}`);
   }
   return envelope.data as T;
+}
+
+/** One binary request (authenticated media): a 2xx response returns its
+ *  Blob; anything else throws an ApiError carrying the server's envelope
+ *  code when the error body is JSON. A fetch that throws is a connectivity
+ *  failure, exactly as in requestJson. */
+export async function requestBlob(
+  fetchFn: FetchFn,
+  url: string,
+  init?: { method?: string; headers?: Record<string, string>; body?: string },
+): Promise<Blob> {
+  let res: Awaited<ReturnType<FetchFn>>;
+  try {
+    res = await fetchFn(url, init);
+  } catch {
+    throw new ApiError(0, "NETWORK_ERROR", "We couldn't reach Modula. Check your connection and try again.", {
+      retryable: true,
+    });
+  }
+  if (!res.ok) {
+    let body: unknown = null;
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+    throw errorFromResponse(res.status, res.headers, body, url);
+  }
+  if (typeof res.blob !== "function") {
+    throw new ApiError(res.status, "REQUEST_FAILED", "Modula returned media this client could not read.");
+  }
+  return res.blob();
 }
 
 // --- Auth types (mirror the iOS GreenfieldClient) --------------------------
