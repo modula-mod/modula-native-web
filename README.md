@@ -33,8 +33,13 @@ the signed-in home — account view, the account's Moliboo card (live from
 `GET /v1/me/moliboo/genesis`), the account's installed modules (live from
 `GET /v1/modules/installed`, read-only) and the public catalogue (live from
 `GET /v1/registry/modules`; verified 2026-12-04: Vault Notes 2.0.2 published
-and installable, CRM / GAIA Atlas / Tasks planned). 44 tests. No module
-runtime yet — the iframe host + bridge is M3.
+and installable, CRM / GAIA Atlas / Tasks planned). M3a done
+(2026-12-05): module runtime spec (`docs/module-runtime.md`) + core
+(`packages/module-runtime`: typed bridge, host, module client), 12 tests —
+57 tests total. Mounting the host in the app and the first rendered module
+(Vault Notes read path) are M3b; see `docs/module-runtime.md` §8 for the
+open item (resolving a module's frontend URL from the registry/install
+data). Live sign-in proof is still open — see `docs/e2e-sign-in-proof.md`.
 
 ## Tech direction (decided: Svelte)
 
@@ -58,6 +63,10 @@ separate site on `modula.digital`. The app never targets `modula.digital`.
 - `packages/api-client/` — typed seam for the Greenfield API
   (`src/client.ts`: envelope, `ApiError`, auth, Moliboo, installed modules,
   public catalogue; `src/shell.ts`: doctrine).
+- `packages/module-runtime/` — web module runtime (M3a): typed `postMessage`
+  bridge, sandboxed iframe host, module client. No DOM in this package.
+- `docs/` — architecture notes: the module runtime spec, the web audit, and
+  the E2E sign-in proof status.
 - `tests/` — node:test suites run with `tsx`.
 - `.github/workflows/web-boundaries.yml` — CI, mirroring
   `modula-native`'s `native-boundaries.yml`.
