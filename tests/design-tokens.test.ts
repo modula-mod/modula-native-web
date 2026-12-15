@@ -8,6 +8,7 @@ import test from "node:test";
 // another repo. Changing a token means changing the contract first.
 const tokens = readFileSync("apps/web/src/lib/app/styles/tokens.css", "utf8");
 const base = readFileSync("apps/web/src/lib/app/styles/base.css", "utf8");
+const primitives = readFileSync("apps/web/src/lib/app/styles/primitives.css", "utf8");
 const shell = readFileSync("apps/web/src/lib/app/shell.css", "utf8");
 
 type Theme = Record<string, string>;
@@ -191,11 +192,13 @@ test("increased contrast wins the cascade for every theme", () => {
   assert.deepEqual(declarations(braced(shell, ":root[data-increase-contrast]")), pair);
 });
 
-test("cascade is tokens, then base, then shell, and raw hex lives only in tokens", () => {
+test("cascade is tokens, base, primitives, then shell, and raw hex in the app stylesheets lives only in tokens", () => {
   const imports = [...shell.matchAll(/@import "([^"]+)";/g)].map((m) => m[1]);
-  assert.deepEqual(imports, ["./styles/tokens.css", "./styles/base.css"]);
+  assert.deepEqual(imports, ["./styles/tokens.css", "./styles/base.css", "./styles/primitives.css"]);
   assert.ok(shell.indexOf("@import") < shell.indexOf(".eyebrow"));
-  for (const [name, css] of [["base", base], ["shell", shell]] as const) {
+  // Scope, stated: the app stylesheets. Component fallbacks and the
+  // non-app routes are R3 work, not silently claimed clean here.
+  for (const [name, css] of [["base", base], ["primitives", primitives], ["shell", shell]] as const) {
     assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(css), name + " has no raw hex");
   }
   // Increased contrast selectors and the contract pair are pinned by the
