@@ -21,6 +21,10 @@
     type FeedMode,
     type NotificationPreferences,
   } from "./api";
+  import {
+    SETTINGS_SECTIONS, SHORTCUTS, normalizeDensity, normalizeDirection,
+    settingsSectionVisible, type Density, type Direction, type SettingsSectionId,
+  } from "./workspace";
 
   let {
     api,
@@ -29,6 +33,7 @@
     handle,
     email,
     onSignOut,
+    target = null,
   }: {
     api: AppApi;
     appearance: Appearance | null;
@@ -36,6 +41,7 @@
     handle: string;
     email?: string | null;
     onSignOut: () => void;
+    target?: SettingsSectionId | null;
   } = $props();
 
   let busy = $state("");
@@ -49,6 +55,28 @@
   let sessions = $state<AccountSession[] | null>(null);
   let sessionsError = $state("");
   let appearanceError = $state("");
+  let query = $state("");
+  let density = $state<Density>("standard");
+  let direction = $state<Direction>("auto");
+  const anyVisible = $derived(SETTINGS_SECTIONS.some((x) => settingsSectionVisible(x.id, query)));
+
+  function setDensity(next: Density) {
+    density = next;
+    document.documentElement.dataset.density = next;
+    try { localStorage.setItem("modula.web.density", next); } catch { /* layout only */ }
+  }
+  function setDirection(next: Direction) {
+    direction = next;
+    if (next === "auto") document.documentElement.removeAttribute("dir");
+    else document.documentElement.dir = next;
+    try { localStorage.setItem("modula.web.direction", next); } catch { /* layout only */ }
+  }
+  $effect(() => {
+    if (!target) return;
+    query = "";
+    const id = `settings-${target}`;
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" }));
+  });
 
   const modes: Array<{ id: string; label: string; hint: string }> = [
     { id: "system", label: "System", hint: "Follow this device" },
@@ -104,6 +132,10 @@
   }
 
   onMount(() => {
+    try {
+      density = normalizeDensity(localStorage.getItem("modula.web.density"));
+      direction = normalizeDirection(localStorage.getItem("modula.web.direction"));
+    } catch { /* layout only */ }
     if (!appearance) {
       void api.appearance().then(onAppearance, (e) => (appearanceError = appErrorMessage(e)));
     }
@@ -126,10 +158,27 @@
   {#if error}<p class="inline-error" role="alert">{error}</p>{/if}
   {#if notice}<p class="inline-notice" role="status">{notice}</p>{/if}
 
-  <section class="settings-group" aria-label="Appearance">
+  <div class="settings-search">
+    <label class="search-field">
+      <Icon name="search" size={18} />
+      <span class="visually-hidden">Search settings</span>
+      <input type="search" placeholder="Search settings — theme, export, density…" bind:value={query} />
+    </label>
+    <nav aria-label="Settings sections">
+      {#each SETTINGS_SECTIONS as section (section.id)}
+        <a href="#settings/{section.id}">{section.label}</a>
+      {/each}
+    </nav>
+  </div>
+  {#if !anyVisible}
+    <SectionState kind="empty" title="No setting matches" message="Settings search looks at the real sections on this page only. Try theme, notifications or data." />
+  {/if}
+
+  {#if settingsSectionVisible("appearance", query)}
+  <section class="settings-group" id="settings-appearance" aria-label="Appearance">
     <header>
       <h3>Appearance</h3>
-      <p>Your Modula theme, shared with the app.</p>
+      <p>Your modula theme, shared with the app.</p>
     </header>
     {#if appearance}
       <div class="theme-grid" role="radiogroup" aria-label="Theme">
@@ -160,8 +209,31 @@
       <SectionState kind="loading" rows={1} />
     {/if}
   </section>
+  {/if}
 
-  <section class="settings-group" aria-label="Home feed">
+  {#if settingsSectionVisible("browser", query)}
+  <section class="settings-group" id="settings-browser" aria-label="This browser">
+    <header><h3>This browser</h3><p>Layout only, kept in this browser. Never your session, never account data.</p></header>
+    <div class="settings-row"><span>Density</span>
+      <span class="choice-row" role="radiogroup" aria-label="Density">
+        {#each [["compact","Compact"],["standard","Standard"],["comfortable","Comfortable"]] as [id,label] (id)}
+          <button type="button" role="radio" aria-checked={density === id} class:on={density === id} onclick={() => setDensity(id as Density)}>{label}</button>
+        {/each}
+      </span>
+    </div>
+    <div class="settings-row"><span>Text direction</span>
+      <span class="choice-row" role="radiogroup" aria-label="Text direction">
+        {#each [["auto","Automatic"],["ltr","Left to right"],["rtl","Right to left"]] as [id,label] (id)}
+          <button type="button" role="radio" aria-checked={direction === id} class:on={direction === id} onclick={() => setDirection(id as Direction)}>{label}</button>
+        {/each}
+      </span>
+    </div>
+    <p class="settings-note">Direction uses the layout's logical edges, so rails and panels mirror instead of merely flipping text. Full localisation is not on the web yet.</p>
+  </section>
+  {/if}
+
+  {#if settingsSectionVisible("home", query)}
+  <section class="settings-group" id="settings-home" aria-label="Home feed">
     <header>
       <h3>Home</h3>
       <p>Which feed Home opens on.</p>
@@ -188,8 +260,10 @@
       {#if !feedDefault}<p class="settings-note">Home opens on For You until a default is saved.</p>{/if}
     {/if}
   </section>
+  {/if}
 
-  <section class="settings-group" aria-label="Notifications">
+  {#if settingsSectionVisible("notifications", query)}
+  <section class="settings-group" id="settings-notifications" aria-label="Notifications">
     <header>
       <h3>Notifications</h3>
       <p>What may reach you, and how.</p>
@@ -223,8 +297,19 @@
       {/each}
     {/if}
   </section>
+  {/if}
 
-  <section class="settings-group" aria-label="Sessions">
+  {#if settingsSectionVisible("shortcuts", query)}
+  <section class="settings-group" id="settings-shortcuts" aria-label="Keyboard shortcuts">
+    <header><h3>Keyboard shortcuts</h3><p>Single keys never fire while you are typing.</p></header>
+    {#each SHORTCUTS as shortcut (shortcut.keys)}
+      <div class="settings-row"><span>{shortcut.label}</span><kbd>{shortcut.keys}</kbd></div>
+    {/each}
+  </section>
+  {/if}
+
+  {#if settingsSectionVisible("sessions", query)}
+  <section class="settings-group" id="settings-sessions" aria-label="Sessions">
     <header>
       <h3>Sessions</h3>
       <p>
@@ -254,8 +339,10 @@
       {/each}
     {/if}
   </section>
+  {/if}
 
-  <section class="settings-group" aria-label="Your data">
+  {#if settingsSectionVisible("data", query)}
+  <section class="settings-group" id="settings-data" aria-label="Your data">
     <header>
       <h3>Your data</h3>
       <p>We own the infrastructure. You own the data.</p>
@@ -266,8 +353,10 @@
       the app, and neither is hidden from you here on purpose.
     </p>
   </section>
+  {/if}
 
-  <section class="settings-group" aria-label="Not on the web yet">
+  {#if settingsSectionVisible("not-yet", query)}
+  <section class="settings-group" id="settings-not-yet" aria-label="Not on the web yet">
     <header>
       <h3>Not on the web yet</h3>
       <p>Plainly, so nothing here pretends.</p>
@@ -282,6 +371,7 @@
       <li>Payments and Premium checkout</li>
     </ul>
   </section>
+  {/if}
 
   <button class="button danger-outline" type="button" onclick={onSignOut}>Sign out</button>
 </div>

@@ -179,6 +179,35 @@
         </section>
       {/if}
 
+      <section class="moliboo-workspace" aria-label="Moliboo workspace">
+        <h3>Their workspace</h3>
+        <div class="workspace-grid">
+          <article>
+            <strong>Who they are</strong>
+            <p>The traits, character, family and certificate above are their real Genesis record — the same one the app reads.</p>
+          </article>
+          <article>
+            <strong>Knowledge</strong>
+            <p>Documents you choose to share with them are not on the web yet. There is no collection here to pretend otherwise.</p>
+          </article>
+          <article>
+            <strong>Memory</strong>
+            <p>What they remember about you is separate from knowledge, and this web client has no deployed way to show it yet. Nothing is summarised or invented in its place.</p>
+          </article>
+          <article>
+            <strong>Conversation</strong>
+            <p>Unavailable on the web today. When it arrives it will be your Moliboo, not a model picker and not a scripted reply.</p>
+          </article>
+        </div>
+        {#if companion.dna}
+          <p class="settings-note">
+            Appearance on record: {words(companion.dna.appearance.body)} ·
+            {words(companion.dna.appearance.silhouette)} · {words(companion.dna.appearance.eyes)} eyes.
+            Their rendered artwork still lives in the app.
+          </p>
+        {/if}
+      </section>
+
       <p class="honest-note">
         <Icon name="comment" size={16} />
         Talking with your Moliboo is not on the web yet. We would rather say that plainly than

@@ -437,7 +437,7 @@
               {#if comment.author}<Avatar identity={comment.author} size={32} />{/if}
               <div>
                 <p class="byline">
-                  <strong>{comment.author?.displayName ?? "Modula identity"}</strong>
+                  <strong>{comment.author?.displayName ?? "modula identity"}</strong>
                   {#if comment.author?.handle}<span class="byline-handle">@{comment.author.handle}</span>{/if}
                   {#if comment.createdAt}
                     <time class="byline-time" datetime={comment.createdAt}>{relativeTime(comment.createdAt)}</time>

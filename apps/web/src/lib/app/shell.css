@@ -1,6 +1,6 @@
-/* Modula web design system.
+/* modula web design system.
    Tokens are the native design contract v3 (accent #369CAA, lavender, eight
-   themes), not a third Modula look invented for the browser. Material/glass
+   themes), not a third modula look invented for the browser. Material/glass
    is reserved for shell chrome and panels; content uses stable surfaces, and
    the feed is frameless — no card, no drop blur, no shadow on a post. */
 
@@ -1062,7 +1062,7 @@ img { display: block; }
   .button.small { min-height: 44px; }
 }
 
-/* Accessibility preferences, from the device or the person's Modula settings */
+/* Accessibility preferences, from the device or the person's modula settings */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {
@@ -1100,3 +1100,181 @@ img { display: block; }
   --text-2: var(--text-1); --text-3: var(--text-1);
   --separator: rgb(127 127 127 / 0.55);
 }
+
+/* ---- web v2: real brand, workspace, density, direction ----------------- */
+.brand { display: inline-flex; align-items: center; gap: 11px; min-width: 0; }
+.brand-flower { border-radius: 24%; flex: none; }
+.brand-wordmark { height: 26px; width: auto; max-width: 128px; }
+.brand-wordmark-dark { display: none; }
+:root[data-theme="dark"] .brand-wordmark-light, :root[data-theme="dim"] .brand-wordmark-light,
+:root[data-theme="oled"] .brand-wordmark-light, :root[data-theme="midnight"] .brand-wordmark-light,
+:root[data-theme="forest"] .brand-wordmark-light, :root[data-theme="plum"] .brand-wordmark-light { display: none; }
+:root[data-theme="dark"] .brand-wordmark-dark, :root[data-theme="dim"] .brand-wordmark-dark,
+:root[data-theme="oled"] .brand-wordmark-dark, :root[data-theme="midnight"] .brand-wordmark-dark,
+:root[data-theme="forest"] .brand-wordmark-dark, :root[data-theme="plum"] .brand-wordmark-dark { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .brand-wordmark-light { display: none; }
+  :root:not([data-theme]) .brand-wordmark-dark { display: block; }
+}
+.mobile-wordmark .brand-wordmark { height: 20px; }
+.entry-top .brand-wordmark, .auth-card .brand-wordmark { height: 30px; max-width: 150px; }
+
+/* Logical edges so RTL mirrors the shell, not just the text. */
+.rail { border-right: 0; border-inline-end: 1px solid var(--separator); }
+.centre { border-right: 0; border-inline-end: 1px solid var(--separator); }
+.nav-item, .identity-capsule, .activity-row, .district-rail button, .search-entry,
+.topic, .person-main, .theme-choice { text-align: start; }
+.nav-kbd { margin-left: 0; margin-inline-start: auto; }
+[dir="rtl"] .waiting-row .icon, [dir="rtl"] .command-list .icon { transform: scaleX(-1); }
+[dir="rtl"] .switch.on span { transform: translateX(-22px); }
+/* The mobile rule above removed the centre border; the logical edge here
+   must not quietly re-add it. */
+@media (max-width: 700px) { .centre { border-inline-end: 0; } }
+/* 701-900px the rail is 78px: the flower alone fits, flower plus wordmark
+   (about 144px) does not, collapsed choice or not. Four classes deep so it
+   outranks the theme rules that display the dark wordmark. */
+@media (max-width: 900px) {
+  .shell .rail .rail-wordmark .brand-wordmark { display: none; }
+}
+
+/* Collapsed sidebar (desktop choice, kept in this browser). */
+@media (min-width: 901px) {
+  .shell.collapsed { grid-template-columns: 82px minmax(0, 640px) 320px; }
+  .shell.collapsed .rail { align-items: center; padding-inline: 10px; }
+  .shell.collapsed .nav-label, .shell.collapsed .nav-kbd, .shell.collapsed .capsule-copy { display: none; }
+  .shell.collapsed .rail-wordmark { align-self: center; padding: 4px; }
+  .shell.collapsed .nav-item { justify-content: center; width: 56px; padding: 0; }
+  .shell.collapsed .identity-capsule { justify-content: center; width: 60px; min-height: 60px; padding: 6px; }
+}
+@media (min-width: 901px) and (max-width: 1100px) {
+  .shell.collapsed { grid-template-columns: 82px minmax(0, 640px); }
+}
+
+/* Feed: plain text tabs stay text; Filters is a quiet dropdown beside them. */
+.feed-tabs { grid-template-columns: repeat(3, 1fr) auto; align-items: stretch; }
+.feed-filters { position: relative; display: flex; }
+.feed-filters summary {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 48px;
+  padding: 0 16px; color: var(--text-2); font-weight: 650; cursor: pointer; list-style: none;
+}
+.feed-filters summary::-webkit-details-marker { display: none; }
+.feed-filters summary:hover, .feed-filters[open] summary { color: var(--text-1); }
+.filter-count {
+  min-width: 20px; height: 20px; padding: 0 6px; display: grid; place-items: center;
+  border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.72rem;
+}
+.filter-menu {
+  position: absolute; z-index: 50; top: calc(100% + 8px); inset-inline-end: 10px;
+  width: min(300px, 86vw); display: grid; gap: 6px; padding: 16px;
+  border: 1px solid var(--separator); border-radius: var(--radius-m);
+  background: var(--surface); box-shadow: var(--shadow-high);
+}
+.filter-menu p { color: var(--text-3); font-size: 0.86rem; margin-bottom: 6px; }
+.filter-menu label { display: flex; gap: 11px; align-items: center; min-height: 44px; font-weight: 600; }
+.filter-menu input { width: 20px; height: 20px; accent-color: var(--accent); }
+
+/* Waiting on you */
+.waiting-card { display: grid; gap: 10px; border-color: color-mix(in srgb, var(--accent) 38%, var(--separator)); }
+.waiting-card h2 { margin: 0; }
+.waiting-request { display: grid; gap: 9px; padding: 12px 0; border-top: 1px solid var(--separator); }
+.waiting-request small, .waiting-row small { display: block; color: var(--text-3); }
+.waiting-actions { display: flex; gap: 8px; }
+.waiting-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  width: 100%; min-height: 56px; padding: 10px 0; border: 0;
+  border-top: 1px solid var(--separator); background: none; color: var(--text-1); text-align: start;
+}
+.waiting-row:hover strong { color: var(--accent-strong); }
+.waiting-note { color: var(--text-3); font-size: 0.9rem; }
+/* The centre-column home for waiting, at the top of Activity: requests are
+   answerable at every width, not only while the context rail is shown. */
+.waiting-centre {
+  display: grid; gap: 10px; margin: 16px 18px 4px; padding: 18px;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--separator));
+  border-radius: var(--radius-m); background: var(--surface);
+}
+.waiting-centre h2 { font-size: 1.12rem; letter-spacing: -0.01em; margin: 0; }
+.waiting-centre > p { color: var(--text-2); font-size: 0.95rem; }
+.waiting-strip { display: none; }
+@media (max-width: 1100px) {
+  .waiting-strip {
+    display: flex; align-items: center; gap: 12px; width: calc(100% - 36px);
+    margin: 16px 18px 0; padding: 15px 17px; text-align: start;
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--separator));
+    border-radius: var(--radius-m); background: var(--tint); color: var(--text-1);
+  }
+  .waiting-strip span { flex: 1; color: var(--text-2); font-size: 0.9rem; }
+}
+
+/* Commands palette, inside the full-body search panel */
+.palette-hint { margin: -12px 0 18px; color: var(--text-3); font-size: 0.92rem; }
+.command-list { display: grid; margin-bottom: 28px; border: 1px solid var(--separator); border-radius: var(--radius-l); overflow: hidden; background: var(--surface); }
+.command-list button {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  min-height: 60px; padding: 10px 18px; border: 0; border-bottom: 1px solid var(--separator);
+  background: none; color: var(--text-1); text-align: start;
+}
+.command-list button:last-child { border-bottom: 0; }
+.command-list button:hover, .command-list button:focus-visible { background: var(--tint); }
+.command-list small { display: block; color: var(--text-3); }
+
+/* Activity tools */
+.activity-tools { display: grid; grid-template-columns: 1fr auto; gap: 10px; padding: 4px 18px 16px; }
+.activity-tools select {
+  min-height: 50px; padding: 0 14px; border: 1px solid var(--separator);
+  border-radius: 999px; background: var(--surface); color: var(--text-1);
+}
+@media (max-width: 560px) { .activity-tools { grid-template-columns: 1fr; } .activity-tools select { width: 100%; } }
+
+/* Settings search, anchors, choices */
+.settings-search { display: grid; gap: 12px; }
+.settings-search nav { display: flex; flex-wrap: wrap; gap: 7px; }
+.settings-search nav a {
+  padding: 7px 13px; border: 1px solid var(--separator); border-radius: 999px;
+  background: var(--surface); color: var(--text-2); font-size: 0.88rem; font-weight: 620; text-decoration: none;
+}
+.settings-search nav a:hover { color: var(--text-1); border-color: var(--accent); }
+.settings-group { scroll-margin-top: 86px; }
+.choice-row { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.choice-row button {
+  min-height: 44px; padding: 0 14px; border: 1px solid var(--separator);
+  border-radius: 999px; background: none; color: var(--text-2); font-weight: 620;
+}
+.choice-row button.on { background: var(--tint); color: var(--text-1); border-color: var(--accent); }
+
+/* Moliboo workspace */
+.moliboo-workspace { display: grid; gap: 14px; }
+.moliboo-workspace h3 { font-size: 1.16rem; }
+.workspace-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.workspace-grid article {
+  display: grid; gap: 7px; align-content: start; padding: 18px;
+  border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface);
+}
+.workspace-grid p { color: var(--text-2); font-size: 0.94rem; }
+@media (max-width: 560px) { .workspace-grid { grid-template-columns: 1fr; } }
+
+/* Shortcuts help */
+.shortcuts-backdrop {
+  position: fixed; inset: 0; z-index: 80; display: grid; place-items: center;
+  padding: 18px; background: rgb(0 0 0 / 0.42);
+}
+.shortcuts {
+  width: min(460px, 100%); display: grid; gap: 16px; padding: 24px;
+  border: 1px solid var(--separator); border-radius: var(--radius-l);
+  background: var(--surface); box-shadow: var(--shadow-high);
+}
+.shortcuts header { display: flex; align-items: center; justify-content: space-between; }
+.shortcuts dl { display: grid; gap: 4px; margin: 0; }
+.shortcuts dl div { display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 46px; border-top: 1px solid var(--separator); }
+.shortcuts dd { margin: 0; color: var(--text-2); text-align: end; }
+.shortcuts p { color: var(--text-3); font-size: 0.9rem; }
+
+/* Density: rhythm only; 44px targets never shrink. */
+:root[data-density="compact"] .post, :root[data-density="compact"] .composer { padding-block: 12px; }
+:root[data-density="compact"] .activity-row { min-height: 60px; padding-block: 11px; }
+:root[data-density="compact"] .settings { gap: 12px; }
+:root[data-density="compact"] .settings-group { padding: 17px; }
+:root[data-density="comfortable"] .post, :root[data-density="comfortable"] .composer { padding-block: 26px; }
+:root[data-density="comfortable"] body { line-height: 1.58; }
+:root[data-density="comfortable"] .activity-row { min-height: 86px; padding-block: 21px; }
+:root[data-density="comfortable"] .settings { gap: 24px; }

@@ -167,7 +167,7 @@ test("restore on a network error keeps the saved tokens and reports offline", as
   assert.equal(manager.snapshot.status, "signed-out");
   assert.equal(
     manager.snapshot.error,
-    "We couldn't reach Modula. Check your connection and try again.",
+    "We couldn't reach modula. Check your connection and try again.",
   );
   assert.deepEqual(storage.load(), saved);
   // Once connectivity returns, the kept tokens still restore the session.
@@ -495,7 +495,7 @@ test("restore keeps the saved tokens when the refresh itself fails transiently",
   );
   await manager.restore();
   assert.equal(manager.snapshot.status, "signed-out");
-  assert.equal(manager.snapshot.error, "Modula is temporarily unavailable. Try again shortly.");
+  assert.equal(manager.snapshot.error, "modula is temporarily unavailable. Try again shortly.");
   assert.deepEqual(storage.load(), saved);
 });
 

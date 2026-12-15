@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The Modula web shell. Desktop: nav rail, centre column, context rail.
+  // The modula web shell. Desktop: nav rail, centre column, context rail.
   // Mobile: bottom tab bar. Modules is a full-body panel sliding up, Search a
   // full-body panel sliding down — neither is a sheet or a modal card.
   //
@@ -11,6 +11,7 @@
   import { onMount, tick } from "svelte";
   import { session } from "../session.svelte";
   import Avatar from "./Avatar.svelte";
+  import Brand from "./Brand.svelte";
   import Hub from "./Hub.svelte";
   import Icon from "./Icon.svelte";
   import Moliboo from "./Moliboo.svelte";
@@ -39,8 +40,32 @@
     type OwnedIdentity,
     type Post,
     type PostAudience,
+    type FollowRequest,
+    type Installed,
     type SearchCard,
   } from "./api";
+  import {
+    SHORTCUTS,
+    activeFeedFilterCount,
+    activityTypeLabel,
+    activityTypes,
+    applyFeedFilters,
+    createFeedFilterWriter,
+    feedFiltersFromPreferences,
+    filterCommands,
+    isSettingsSection,
+    normalizeDensity,
+    normalizeDirection,
+    viewActivity,
+    waitingFailures,
+    waitingPending,
+    waitingPhase,
+    DEFAULT_FEED_FILTERS,
+    type CommandId,
+    type FeedFilters,
+    type SettingsSectionId,
+    type WaitingSource,
+  } from "./workspace";
   import { createRequestSequencer } from "./requests";
 
   type View = "home" | "discover" | "activity" | "identity" | "moliboo" | "settings";
@@ -120,7 +145,59 @@
   let searchError = $state("");
   let searchResults = $state<SearchCard[]>([]);
 
+  // Workspace (web v2): waiting-on-you, commands, filters, this-browser
+  // layout choices. Sidebar/density/direction are layout only in
+  // localStorage — never a token, never account data.
+  let collapsed = $state(false);
+  let shortcutsOpen = $state(false);
+  let shortcutsElement = $state<HTMLElement | null>(null);
+  let shortcutsInvoker: HTMLElement | null = null;
+  let settingsTarget = $state<SettingsSectionId | null>(null);
+  // Waiting on you has four sources, each with its own state: quiet may
+  // only be said once every one of them resolved ready, and a failure is
+  // named per source, never folded into one vague error or an empty.
+  let followRequests = $state<FollowRequest[]>([]);
+  let followRequestsMore = $state(false);
+  let requestState = $state<Load>("loading");
+  let requestError = $state("");
+  let requestActionError = $state("");
+  let permissionReviews = $state<Installed[]>([]);
+  let installedState = $state<Load>("loading");
+  let installedError = $state("");
+  let requestBusy = $state("");
+  let activityFilter = $state("all");
+  let activityQuery = $state("");
+  let feedFilters = $state<FeedFilters>({ ...DEFAULT_FEED_FILTERS });
+  let filterError = $state("");
+  let feedPrefsState = $state<Load>("loading");
+  let feedPrefsError = $state("");
+  let feedModeChosen = false;
+  const filterWriter = createFeedFilterWriter({
+    read: () => feedFilters,
+    write: (filters) => (feedFilters = filters),
+    patch: (patch) => api.patchAppPreferences(patch),
+    onError: (error) => (filterError = error ? appErrorMessage(error) : ""),
+  });
+  const shownPosts = $derived(applyFeedFilters(posts, feedFilters));
+  const shownActivity = $derived(viewActivity(activity, activityFilter, activityQuery));
+  const commands = $derived(filterCommands(searchQuery));
+
   const unread = $derived(unreadCount(activity));
+  const unnamedMoliboo = $derived(companionState === "ready" && !!companion && !companion.name);
+  // What the centre column answers (Activity itself shows the unread).
+  const centreWaitingCount = $derived(
+    followRequests.length + permissionReviews.length + (unnamedMoliboo ? 1 : 0),
+  );
+  const waitingCount = $derived(centreWaitingCount + unread);
+  const waitingSources = $derived<WaitingSource[]>([
+    { label: "Follow requests", state: requestState, message: requestError },
+    { label: "Activity", state: activityState, message: activityError },
+    { label: "Permission reviews", state: installedState, message: installedError },
+    { label: "Your Moliboo", state: companionState, message: companionError },
+  ]);
+  // The Activity view reports its own failure itself; its waiting section
+  // carries the other three, so nothing is said twice or not at all.
+  const centreWaitingSources = $derived(waitingSources.filter((s) => s.label !== "Activity"));
   const titles: Record<View, string> = {
     home: "Home",
     discover: "Discover",
@@ -157,6 +234,7 @@
       const loaded = await api.moliboo();
       if (!isCurrent()) return;
       companion = loaded;
+      companionError = "";
       companionState = "ready";
     } catch (e) {
       if (!isCurrent()) return;
@@ -206,6 +284,9 @@
   }
 
   function setFeedMode(mode: FeedMode) {
+    // A mode picked by hand is never overridden by the preferences read
+    // still in flight behind it.
+    feedModeChosen = true;
     if (mode === feedMode && feedState === "ready") return;
     feedMode = mode;
     void loadFeed(mode);
@@ -410,6 +491,111 @@
     }
   }
 
+  async function loadFollowRequests() {
+    requestState = "loading";
+    try {
+      const page = await api.followRequests();
+      followRequests = page.items;
+      followRequestsMore = page.hasMore;
+      requestError = "";
+      requestState = "ready";
+    } catch (e) {
+      requestError = appErrorMessage(e);
+      requestState = "error";
+    }
+  }
+
+  async function loadInstalledReviews() {
+    installedState = "loading";
+    try {
+      permissionReviews = (await api.installed()).filter((i) => i.permissionReviewRequired);
+      installedError = "";
+      installedState = "ready";
+    } catch (e) {
+      installedError = appErrorMessage(e);
+      installedState = "error";
+    }
+  }
+
+  function loadWaiting() {
+    void loadFollowRequests();
+    void loadInstalledReviews();
+  }
+
+  async function answerRequest(request: FollowRequest, accept: boolean) {
+    if (requestBusy) return;
+    requestBusy = request.id;
+    requestActionError = "";
+    try {
+      await api.answerFollowRequest(request.id, accept);
+      followRequests = followRequests.filter((r) => r.id !== request.id);
+      // More were waiting behind the loaded page: bring the next in
+      // instead of letting the count quietly shrink below the truth.
+      if (followRequestsMore) await loadFollowRequests();
+    } catch (e) {
+      requestActionError = appErrorMessage(e);
+    } finally {
+      requestBusy = "";
+    }
+  }
+
+  function setFeedFilter(key: keyof FeedFilters, value: boolean) {
+    // No toggle before the saved filters are known (the menu disables
+    // them too): the read landing must never overwrite a choice, and a
+    // choice must never be made against defaults shown as saves.
+    if (feedPrefsState === "loading") return;
+    void filterWriter.set(key, value);
+  }
+
+  async function openShortcuts(back?: HTMLElement | null) {
+    shortcutsInvoker = back ?? (document.activeElement as HTMLElement);
+    shortcutsOpen = true;
+    await tick();
+    shortcutsElement?.querySelector<HTMLElement>("button")?.focus();
+  }
+
+  function closeShortcuts() {
+    shortcutsOpen = false;
+    if (shortcutsInvoker?.isConnected) shortcutsInvoker.focus();
+    shortcutsInvoker = null;
+  }
+
+  function toggleSidebar() {
+    collapsed = !collapsed;
+    try { localStorage.setItem("modula.web.sidebar", collapsed ? "collapsed" : "open"); } catch { /* layout only */ }
+  }
+
+  function goSettings(section: SettingsSectionId | null = null) {
+    settingsTarget = section;
+    panel = null;
+    view = "settings";
+    const hash = section ? `#settings/${section}` : "#settings";
+    if (location.hash !== hash) pushState(hash, {});
+    window.scrollTo({ top: 0 });
+  }
+
+  async function runCommand(id: CommandId) {
+    if (id === "modules") return openPanel("modules");
+    if (id === "shortcuts") {
+      // The command button is about to unmount with the panel; focus
+      // returns to whatever opened the panel, not to nothing.
+      const back = invoker;
+      panel = null;
+      return openShortcuts(back);
+    }
+    if (id === "sidebar") { panel = null; toggleSidebar(); return; }
+    if (id === "settings") return goSettings();
+    if (id.startsWith("settings-")) return goSettings(id.slice(9) as SettingsSectionId);
+    if (id === "identity") return openIdentity(myHandle);
+    if (id === "post") {
+      go("home");
+      await tick();
+      document.getElementById("composer")?.focus();
+      return;
+    }
+    go(id as View);
+  }
+
   function ensure(next: View) {
     if (next === "discover" && discoverState === "idle") void loadDiscover();
     if (next === "activity" && activityState === "idle") void loadActivity();
@@ -419,6 +605,7 @@
   }
 
   function go(next: View) {
+    if (next === "settings") settingsTarget = null;
     panel = null;
     view = next;
     ensure(next);
@@ -435,7 +622,10 @@
   }
 
   async function openPanel(which: "search" | "modules", from?: Event) {
-    invoker = (from?.currentTarget as HTMLElement) ?? (document.activeElement as HTMLElement);
+    const candidate = (from?.currentTarget as HTMLElement) ?? (document.activeElement as HTMLElement);
+    // A command run from inside a panel (Modules from search) points at a
+    // button that is about to unmount; keep the invoker that opened it.
+    if (!(panelElement && candidate && panelElement.contains(candidate))) invoker = candidate;
     panel = which;
     if (which === "modules" && location.hash !== "#modules") pushState("#modules", {});
     await tick();
@@ -449,14 +639,14 @@
     if (was === "modules" && location.hash === "#modules") {
       pushState(`#${view}`, {});
     }
-    invoker?.focus?.();
+    if (invoker?.isConnected) invoker.focus();
     invoker = null;
   }
 
-  function trapTab(event: KeyboardEvent) {
-    if (event.key !== "Tab" || !panelElement) return;
+  function trapTab(event: KeyboardEvent, container: HTMLElement | null) {
+    if (event.key !== "Tab" || !container) return;
     const focusable = [
-      ...panelElement.querySelectorAll<HTMLElement>(
+      ...container.querySelectorAll<HTMLElement>(
         "button:not([disabled]), input, textarea, select, a[href]",
       ),
     ].filter((el) => el.offsetParent !== null);
@@ -485,6 +675,12 @@
       return;
     }
     if (panel === "modules") panel = null;
+    if (hash.startsWith("settings/")) {
+      const section = hash.slice("settings/".length);
+      view = "settings";
+      settingsTarget = isSettingsSection(section) ? section : null;
+      return;
+    }
     if ((["home", "discover", "activity", "identity", "moliboo", "settings"] as string[]).includes(hash)) {
       view = hash as View;
       ensure(view);
@@ -492,25 +688,42 @@
   }
 
   onMount(() => {
+    try {
+      collapsed = localStorage.getItem("modula.web.sidebar") === "collapsed";
+      document.documentElement.dataset.density = normalizeDensity(localStorage.getItem("modula.web.density"));
+      const direction = normalizeDirection(localStorage.getItem("modula.web.direction"));
+      if (direction === "auto") document.documentElement.removeAttribute("dir");
+      else document.documentElement.dir = direction;
+    } catch { /* this-browser layout only */ }
     void loadMe();
+    void loadWaiting();
     void loadMoliboo();
     void loadActivity();
     void loadDiscover();
     void api.appearance().then(applyAppearance, () => {});
     void (async () => {
-      // Home opens where the person left it, when they have chosen — unless
-      // they have already picked a mode themselves while this was loading.
-      const isCurrent = feedRequests.begin();
+      // Preferences load on their own, never inside the feed's stale-
+      // response race: picking a feed tab while this is in flight must
+      // not discard the saved filters for the whole session. The filters
+      // always land; the saved mode only opens Home when the person has
+      // not already picked one themselves.
       try {
         const prefs = await api.appPreferences();
-        if (!isCurrent()) return;
-        const preferred = savedFeedMode(prefs);
-        if (preferred) feedMode = preferred;
-      } catch {
-        if (!isCurrent()) return;
-        // For You is the honest default when nothing was chosen or read.
+        feedFilters = feedFiltersFromPreferences(prefs);
+        filterWriter.confirm(feedFilters);
+        feedPrefsState = "ready";
+        if (!feedModeChosen) {
+          const preferred = savedFeedMode(prefs);
+          if (preferred) feedMode = preferred;
+        }
+      } catch (e) {
+        // Said in the Filters menu, not hidden: defaults on screen are
+        // not the person's saves, and a toggle from here patches only
+        // its own key, so nothing saved is overwritten unread.
+        feedPrefsError = appErrorMessage(e);
+        feedPrefsState = "error";
       }
-      await loadFeed();
+      if (!feedModeChosen) await loadFeed();
     })();
     if (location.hash) fromHash();
 
@@ -518,10 +731,23 @@
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       const typing = /INPUT|TEXTAREA|SELECT/.test(target.tagName) || target.isContentEditable;
+      if (shortcutsOpen) {
+        // Modal means modal: Esc closes it, Tab is trapped inside it, and
+        // no shortcut fires behind the backdrop.
+        if (event.key === "Escape") closeShortcuts();
+        return;
+      }
       if (event.key === "Escape" && panel) closePanel();
       else if ((event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) || (event.key === "/" && !typing)) {
         event.preventDefault();
         void openPanel("search");
+      } else if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key === "?") {
+        void openShortcuts();
+      } else if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "b") {
+        toggleSidebar();
+      } else if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        void runCommand("post");
       }
     };
     window.addEventListener("hashchange", onHash);
@@ -584,11 +810,59 @@
   </div>
 {/snippet}
 
-<div class="shell">
-  <aside class="rail" aria-label="Modula">
-    <button type="button" class="wordmark rail-wordmark" onclick={() => go("home")} aria-label="Modula home">
-      <img src="/modula.svg" alt="" width="38" height="38" />
-      <strong>Modula</strong>
+{#snippet waitingItems(full: boolean)}
+  {#if followRequests.length}
+    <h2>{followRequests.length}{followRequestsMore ? "+" : ""} follow {followRequests.length === 1 && !followRequestsMore ? "request" : "requests"}</h2>
+    {#if followRequestsMore}
+      <p>The first {followRequests.length} loaded; more are waiting behind them. Answering one brings the next in.</p>
+    {/if}
+    {#each full ? followRequests : followRequests.slice(0, 3) as request (request.id)}
+      <div class="waiting-request">
+        <span>
+          <strong>{request.requester?.displayName ?? "A modula identity"}</strong>
+          {#if request.requester?.handle}<small>@{request.requester.handle}</small>{/if}
+        </span>
+        <span class="waiting-actions">
+          <button class="button primary small" type="button" disabled={requestBusy !== ""} onclick={() => answerRequest(request, true)}>Accept</button>
+          <button class="button secondary small" type="button" disabled={requestBusy !== ""} onclick={() => answerRequest(request, false)}>Reject</button>
+        </span>
+      </div>
+    {/each}
+    {#if !full && followRequests.length > 3}
+      <button class="text-link" type="button" onclick={() => go("activity")}>Answer them all in Activity <Icon name="arrow-right" size={15} /></button>
+    {/if}
+    {#if requestActionError}<p class="inline-error" role="alert">{requestActionError}</p>{/if}
+  {/if}
+  {#if !full && unread}
+    <button class="waiting-row" type="button" onclick={() => go("activity")}>
+      <span><strong>{unread} unread</strong><small>Among the activity loaded here</small></span>
+      <Icon name="arrow-right" size={16} />
+    </button>
+  {/if}
+  {#if permissionReviews.length}
+    <button class="waiting-row" type="button" onclick={(e) => openPanel("modules", e)}>
+      <span><strong>{permissionReviews.length} permission {permissionReviews.length === 1 ? "review" : "reviews"}</strong><small>Installed items the server flags for review</small></span>
+      <Icon name="arrow-right" size={16} />
+    </button>
+  {/if}
+  {#if unnamedMoliboo}
+    <button class="waiting-row" type="button" onclick={() => go("moliboo")}>
+      <span><strong>Your Moliboo needs a name</strong><small>They were born with your account</small></span>
+      <Icon name="arrow-right" size={16} />
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet waitingProblems(sources: WaitingSource[])}
+  {#each waitingFailures(sources) as failure (failure.label)}
+    <p class="inline-error" role="alert">{failure.label} could not be checked.{failure.message ? ` ${failure.message}` : ""}</p>
+  {/each}
+{/snippet}
+
+<div class="shell" class:collapsed>
+  <aside class="rail" aria-label="modula">
+    <button type="button" class="wordmark rail-wordmark" onclick={() => go("home")} aria-label="modula home">
+      <Brand flower={40} wordmark={!collapsed} />
     </button>
 
     <nav class="rail-nav" aria-label="Main">
@@ -599,7 +873,11 @@
       <button type="button" class="nav-item" aria-label="Search" onclick={(e) => openPanel("search", e)}>
         <span class="nav-icon"><Icon name="search" size={23} /></span>
         <span class="nav-label">Search</span>
-        <kbd class="nav-kbd">/</kbd>
+        <kbd class="nav-kbd">⌘K</kbd>
+      </button>
+      <button type="button" class="nav-item" aria-label={collapsed ? "Expand the sidebar" : "Collapse the sidebar"} aria-pressed={collapsed} onclick={toggleSidebar}>
+        <span class="nav-icon"><Icon name="arrow-right" size={20} /></span>
+        <span class="nav-label">{collapsed ? "Expand" : "Collapse"}</span>
       </button>
     </nav>
 
@@ -629,7 +907,7 @@
     <header class="centre-head">
       <div class="centre-head-row">
         <span class="mobile-wordmark">
-          <img src="/modula.svg" alt="" width="30" height="30" /><strong>Modula</strong>
+          <Brand flower={30} />
         </span>
         <h1>{view === "moliboo" && companion?.name ? companion.name : titles[view]}</h1>
         <button type="button" class="icon-button mobile-search" aria-label="Search" onclick={(e) => openPanel("search", e)}>
@@ -649,6 +927,25 @@
               {label}
             </button>
           {/each}
+          <details class="feed-filters">
+            <summary>
+              Filters{#if activeFeedFilterCount(feedFilters)} <span class="filter-count">{activeFeedFilterCount(feedFilters)}</span>{/if}
+            </summary>
+            <div class="filter-menu" role="group" aria-label="Feed filters">
+              <p>Saved to your modula preferences. They shape the posts loaded here.</p>
+              {#if feedPrefsState === "loading"}
+                <p>Loading your saved filters…</p>
+              {:else if feedPrefsError}
+                <p class="inline-error" role="alert">
+                  Your saved filters could not be loaded, so none are applied. Changing one
+                  saves only that one. {feedPrefsError}
+                </p>
+              {/if}
+              <label><input type="checkbox" checked={feedFilters.mediaOnly} disabled={feedPrefsState === "loading"} onchange={(e) => setFeedFilter("mediaOnly", e.currentTarget.checked)} /> Media only</label>
+              <label><input type="checkbox" checked={feedFilters.hideModulePosts} disabled={feedPrefsState === "loading"} onchange={(e) => setFeedFilter("hideModulePosts", e.currentTarget.checked)} /> Hide module posts</label>
+              {#if filterError}<p class="inline-error" role="alert">{filterError}</p>{/if}
+            </div>
+          </details>
         </div>
       {/if}
     </header>
@@ -658,6 +955,18 @@
     {/if}
     {#if followError}
       <p class="inline-error padded" role="alert">{followError}</p>
+    {/if}
+
+    {#if view === "home" && (waitingCount > 0 || waitingFailures(waitingSources).length)}
+      <button type="button" class="waiting-strip" onclick={() => go("activity")}>
+        <strong>Waiting on you</strong>
+        <span>
+          {waitingCount > 0
+            ? `${waitingCount}${followRequestsMore ? "+" : ""} ${waitingCount === 1 && !followRequestsMore ? "thing" : "things"} counted from what loaded.`
+            : "Some of this could not be checked."}
+        </span>
+        <Icon name="arrow-right" size={17} />
+      </button>
     {/if}
 
     {#if view === "home"}
@@ -696,6 +1005,11 @@
         <SectionState kind="loading" rows={5} />
       {:else if feedState === "error"}
         <SectionState kind="error" title="Your feed did not load" message={feedError} retry={() => loadFeed()} />
+      {:else if shownPosts.length === 0 && posts.length > 0}
+        <SectionState kind="empty" title="Nothing matches these filters" message="The loaded posts are real, but your filters hide all of them. Open Filters above to widen the view, or load more." />
+        {#if feedMore && feedCursor}
+          <p class="load-more"><button class="button secondary" type="button" disabled={loadingMore} onclick={moreFeed}>{loadingMore ? "Loading…" : "Load more"}</button></p>
+        {/if}
       {:else if posts.length === 0}
         <SectionState
           kind="empty"
@@ -710,7 +1024,7 @@
           <p class="centred"><button class="button primary" type="button" onclick={() => go("discover")}>Discover people</button></p>
         {/if}
       {:else}
-        {#each posts as post (post.id)}
+        {#each shownPosts as post (post.id)}
           <PostRow
             {post}
             {api}
@@ -782,6 +1096,18 @@
       {/if}
 
     {:else if view === "activity"}
+      {#if centreWaitingCount > 0 || waitingPending(centreWaitingSources) || waitingFailures(centreWaitingSources).length}
+        <section class="waiting-centre" aria-label="Waiting on you">
+          <p class="eyebrow">Waiting on you</p>
+          {#if centreWaitingCount > 0}
+            {@render waitingItems(true)}
+            {#if waitingPending(centreWaitingSources)}<p class="waiting-note">Still checking the rest…</p>{/if}
+          {:else if waitingPending(centreWaitingSources)}
+            <p class="waiting-note">Checking follow requests, permission reviews and your Moliboo…</p>
+          {/if}
+          {@render waitingProblems(centreWaitingSources)}
+        </section>
+      {/if}
       {#if activityState === "loading" || activityState === "idle"}
         <SectionState kind="loading" rows={5} />
       {:else if activityState === "error"}
@@ -795,10 +1121,28 @@
       {:else}
         {#if activityError}<p class="inline-error padded" role="alert">{activityError}</p>{/if}
         <div class="activity-head">
-          <p>{unread ? `${unread} unread on this page` : "Everything here is read"}</p>
+          <p>{unread ? `${unread} unread among ${activity.length} loaded` : "Everything loaded is read"}</p>
           {#if unread}<button class="text-link" type="button" onclick={markAllRead}>Mark all read</button>{/if}
         </div>
-        {#each activity as item (item.id)}
+        <div class="activity-tools">
+          <label class="search-field">
+            <Icon name="search" size={18} />
+            <span class="visually-hidden">Search loaded activity</span>
+            <input type="search" placeholder="Search loaded activity" bind:value={activityQuery} />
+          </label>
+          <label>
+            <span class="visually-hidden">Filter activity</span>
+            <select bind:value={activityFilter}>
+              <option value="all">Everything</option>
+              <option value="unread">Unread</option>
+              {#each activityTypes(activity) as type (type)}<option value={type}>{activityTypeLabel(type)}</option>{/each}
+            </select>
+          </label>
+        </div>
+        {#if shownActivity.length === 0}
+          <SectionState kind="empty" title="Nothing in the loaded pages matches" message="Search and filters look only at activity already loaded here. Load more, or clear them." />
+        {/if}
+        {#each shownActivity as item (item.id)}
           <button type="button" class="activity-row" class:unread={!item.readAt} onclick={() => markRead(item)}>
             {#if item.actor}<Avatar identity={item.actor} size={42} />
             {:else}<span class="activity-mark"><Icon name="activity" size={20} /></span>{/if}
@@ -987,6 +1331,7 @@
         handle={myHandle}
         email={session.account?.email}
         onSignOut={signOut}
+        target={settingsTarget}
       />
     {/if}
   </main>
@@ -994,9 +1339,26 @@
   <aside class="context" aria-label="Context">
     <button type="button" class="search-entry" onclick={(e) => openPanel("search", e)}>
       <Icon name="search" size={19} />
-      <span>Search Modula</span>
-      <kbd>/</kbd>
+      <span>Search or command</span>
+      <kbd>⌘K</kbd>
     </button>
+
+    <section class="context-card waiting-card" aria-label="Waiting on you">
+      <p class="eyebrow">Waiting on you</p>
+      {#if waitingPhase(waitingSources, waitingCount) === "loading"}
+        <p>Checking what needs you…</p>
+      {:else if waitingPhase(waitingSources, waitingCount) === "quiet"}
+        <h2>Nothing needs you</h2>
+        <p>No follow requests, unread activity on the loaded page, permission reviews, or an unnamed Moliboo. An honest quiet, not invented busywork.</p>
+      {:else if waitingPhase(waitingSources, waitingCount) === "unavailable"}
+        <h2>Not fully checked</h2>
+        <p>What loaded needs nothing, but a failed check is not a quiet, so this will not call it one.</p>
+      {:else}
+        {@render waitingItems(false)}
+        {#if waitingPending(waitingSources)}<p class="waiting-note">Still checking the rest…</p>{/if}
+      {/if}
+      {@render waitingProblems(waitingSources)}
+    </section>
 
     <section class="context-card moliboo-mini">
       <p class="eyebrow">Your Moliboo</p>
@@ -1028,7 +1390,7 @@
     {/if}
 
     <section class="context-card quiet-card">
-      <h2>Modula on the web</h2>
+      <h2>modula on the web</h2>
       <p>
         Your feed, identity, Hub and Moliboo are real here. Chats, installing modules and
         staying signed in after a reload are not on the web yet.
@@ -1065,12 +1427,12 @@
     tabindex="-1"
     aria-label={panel === "search" ? "Search" : "Modules"}
     bind:this={panelElement}
-    onkeydown={trapTab}
+    onkeydown={(e) => trapTab(e, panelElement)}
   >
     <header class="panel-head">
       <span class="wordmark small">
-        <img src="/modula.svg" alt="" width="30" height="30" />
-        <strong>{panel === "search" ? "Search" : "Modules"}</strong>
+        <Brand flower={30} wordmark={false} />
+        <strong>{panel === "search" ? "Commands and search" : "Modules"}</strong>
       </span>
       <button type="button" class="icon-button" aria-label="Close {panel}" onclick={closePanel}>
         <Icon name="close" size={21} />
@@ -1082,17 +1444,28 @@
         <form class="search-form" onsubmit={runSearch}>
           <div class="search-field large">
             <Icon name="search" size={21} />
-            <label class="visually-hidden" for="global-search">Search Modula</label>
+            <label class="visually-hidden" for="global-search">Search modula</label>
             <input
               id="global-search"
               type="search"
-              placeholder="People, posts, modules…"
+              placeholder="A command, person, post or module…"
               bind:value={searchQuery}
               bind:this={searchInput}
             />
           </div>
-          <button class="button primary" type="submit" disabled={!searchQuery.trim()}>Search</button>
+          <button class="button primary" type="submit" disabled={!searchQuery.trim()}>Search modula</button>
         </form>
+        <p class="palette-hint">Type to find a command, or press Enter to search identities, posts and modules for real.</p>
+        {#if commands.length}
+          <nav class="command-list" aria-label="Commands">
+            {#each commands as command (command.id)}
+              <button type="button" onclick={() => runCommand(command.id)}>
+                <span><strong>{command.label}</strong><small>{command.hint}</small></span>
+                <Icon name="arrow-right" size={16} />
+              </button>
+            {/each}
+          </nav>
+        {/if}
 
         {#if searchState === "loading"}
           <SectionState kind="loading" rows={4} />
@@ -1132,5 +1505,33 @@
         <Hub {api} />
       </div>
     {/if}
+  </div>
+{/if}
+
+{#if shortcutsOpen}
+  <div class="shortcuts-backdrop">
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class="shortcuts"
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+      aria-label="Keyboard shortcuts"
+      bind:this={shortcutsElement}
+      onkeydown={(e) => trapTab(e, shortcutsElement)}
+    >
+      <header>
+        <h2>Keyboard shortcuts</h2>
+        <button type="button" class="icon-button" aria-label="Close keyboard shortcuts" onclick={closeShortcuts}>
+          <Icon name="close" size={20} />
+        </button>
+      </header>
+      <dl>
+        {#each SHORTCUTS as shortcut (shortcut.keys)}
+          <div><dt><kbd>{shortcut.keys}</kbd></dt><dd>{shortcut.label}</dd></div>
+        {/each}
+      </dl>
+      <p>Single-key shortcuts never fire while you are typing.</p>
+    </div>
   </div>
 {/if}
