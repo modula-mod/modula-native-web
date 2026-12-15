@@ -14,7 +14,7 @@
   import {
     RELATION_CAP, VERIFICATION_TYPES, affiliationStateLabel,
     canApplyForVerification, createIdentityApi, focusLabel, kindLabel,
-    monthLabel, verificationLabel, visibleLinks,
+    monthLabel, mutedFromList, verificationLabel, visibleLinks,
     type Affiliation, type Focus, type IdentityAbout, type IdentityDepth,
     type IdentityRelation, type MyPage, type Verification,
   } from "./identity";
@@ -44,6 +44,7 @@
   let blockedNow = $state(false);
   let mutedNow = $state<boolean | null>(null);
   let muteUnavailable = $state(false);
+  let muteCapped = $state(false);
 
   let pronouns = $state("");
   let visibility = $state("public");
@@ -75,6 +76,22 @@
     publicLikes = value.publicLikes;
   }
 
+  // One after-depth path for the first load and every retry, so a retry
+  // restores mute state exactly as a first load would. `wasOwn` is captured
+  // with the request, never re-read after navigation.
+  function afterDepth(value: IdentityDepth, isCurrent: () => boolean, wasOwn: boolean) {
+    seedSettings(value);
+    if (wasOwn) return;
+    mutedNow = null; muteUnavailable = false; muteCapped = false;
+    void identityApi.mutes()
+      .then((list) => {
+        if (!isCurrent()) return;
+        mutedNow = mutedFromList(list, value.id);
+        muteCapped = mutedNow === null;
+      })
+      .catch(() => { if (isCurrent()) muteUnavailable = true; });
+  }
+
   let loadedFor = "";
   $effect(() => {
     const current = handle;
@@ -85,21 +102,19 @@
     pages = idle(); affiliations = idle(); invites = idle();
     blocks = idle(); mutes = idle();
     panel = ""; busy = ""; actionError = ""; notice = "";
-    confirmingBlock = false; blockedNow = false; mutedNow = null; muteUnavailable = false;
-    void load((v) => (depth = v), () => identityApi.depth(current), isCurrent, (value) => {
-      seedSettings(value);
-      if (!own) {
-        void identityApi.mutes()
-          .then((list) => { if (isCurrent()) mutedNow = list.some((r) => r.identityId === value.id); })
-          .catch(() => { if (isCurrent()) muteUnavailable = true; });
-      }
-    });
+    confirmingBlock = false; blockedNow = false; mutedNow = null; muteUnavailable = false; muteCapped = false;
+    const wasOwn = own;
+    void load((v) => (depth = v), () => identityApi.depth(current), isCurrent,
+      (value) => afterDepth(value, isCurrent, wasOwn));
     void load((v) => (about = v), () => identityApi.about(current), isCurrent);
   });
 
   function retryDepth() {
     const isCurrent = requests.capture();
-    void load((v) => (depth = v), () => identityApi.depth(handle), isCurrent, seedSettings);
+    const current = handle;
+    const wasOwn = own;
+    void load((v) => (depth = v), () => identityApi.depth(current), isCurrent,
+      (value) => afterDepth(value, isCurrent, wasOwn));
   }
   function retryAbout() {
     void load((v) => (about = v), () => identityApi.about(handle), requests.capture());
@@ -127,15 +142,21 @@
     }
   }
 
-  async function act(name: string, work: () => Promise<void>) {
+  // Actions belong to the identity generation that started them. The
+  // handle effect clears `busy` on navigation, so a slow action for
+  // identity A must neither write its state or notice into B nor clear a
+  // busy flag B has since set: work receives the token and checks it after
+  // every await, and error/busy here are dropped when stale.
+  async function act(name: string, work: (isCurrent: () => boolean) => Promise<void>) {
     if (busy) return;
+    const isCurrent = requests.capture();
     busy = name; actionError = ""; notice = "";
     try {
-      await work();
+      await work(isCurrent);
     } catch (e) {
-      actionError = appErrorMessage(e);
+      if (isCurrent()) actionError = appErrorMessage(e);
     } finally {
-      busy = "";
+      if (isCurrent()) busy = "";
     }
   }
 
@@ -143,10 +164,11 @@
     event.preventDefault();
     const current = depth.value;
     if (!current) return;
-    void act("settings", async () => {
+    void act("settings", async (isCurrent) => {
       const saved = await identityApi.saveSettings({
         pronouns, visibility, publicLikes, expectedVersion: current.version,
       });
+      if (!isCurrent()) return;
       depth = { state: "ready", error: "", value: saved };
       seedSettings(saved);
       notice = "Saved to your account.";
@@ -154,15 +176,19 @@
   };
 
   const setFocus = (patch: { invisible?: boolean; idlePinned?: boolean }) =>
-    act("focus", async () => {
-      focus = { state: "ready", error: "", value: await identityApi.setFocus(patch) };
+    act("focus", async (isCurrent) => {
+      const value = await identityApi.setFocus(patch);
+      if (isCurrent()) focus = { state: "ready", error: "", value };
     });
 
   const toggleMute = () => {
     const current = depth.value;
     if (!current || mutedNow === null) return;
-    void act("mute", async () => {
-      mutedNow = await identityApi.setMuted(current.id, !mutedNow);
+    const wasMuted = mutedNow;
+    void act("mute", async (isCurrent) => {
+      const next = await identityApi.setMuted(current.id, !wasMuted);
+      if (!isCurrent()) return;
+      mutedNow = next;
       notice = mutedNow ? `${current.displayName} is muted.` : `${current.displayName} is no longer muted.`;
     });
   };
@@ -170,8 +196,10 @@
   const setBlocked = (on: boolean) => {
     const current = depth.value;
     if (!current) return;
-    void act("block", async () => {
-      blockedNow = await identityApi.setBlocked(current.id, on);
+    void act("block", async (isCurrent) => {
+      const next = await identityApi.setBlocked(current.id, on);
+      if (!isCurrent()) return;
+      blockedNow = next;
       confirmingBlock = false;
       notice = blockedNow
         ? `${current.displayName} is blocked. They are not told.`
@@ -180,35 +208,35 @@
   };
 
   const undoRelation = (kind: "blocks" | "mutes", relation: IdentityRelation) =>
-    act(`${kind}-${relation.identityId}`, async () => {
+    act(`${kind}-${relation.identityId}`, async (isCurrent) => {
       if (kind === "blocks") {
         await identityApi.setBlocked(relation.identityId, false);
-        if (blocks.value) blocks = { ...blocks, value: blocks.value.filter((r) => r.identityId !== relation.identityId) };
+        if (isCurrent() && blocks.value) blocks = { ...blocks, value: blocks.value.filter((r) => r.identityId !== relation.identityId) };
       } else {
         await identityApi.setMuted(relation.identityId, false);
-        if (mutes.value) mutes = { ...mutes, value: mutes.value.filter((r) => r.identityId !== relation.identityId) };
+        if (isCurrent() && mutes.value) mutes = { ...mutes, value: mutes.value.filter((r) => r.identityId !== relation.identityId) };
       }
     });
 
   const applyForVerification = (event: SubmitEvent) => {
     event.preventDefault();
-    void act("verification", async () => {
-      verification = {
-        state: "ready", error: "",
-        value: await identityApi.applyForVerification(applicationType, applicationStatement),
-      };
+    void act("verification", async (isCurrent) => {
+      const value = await identityApi.applyForVerification(applicationType, applicationStatement);
+      if (!isCurrent()) return;
+      verification = { state: "ready", error: "", value };
       applicationStatement = "";
       notice = "Application sent. modula reviews it; verification is never sold.";
     });
   };
 
   const decide = (invite: Affiliation, accept: boolean) =>
-    act(`invite-${invite.affiliationId}`, async () => {
+    act(`invite-${invite.affiliationId}`, async (isCurrent) => {
       await identityApi.decideAffiliation(invite.affiliationId, accept);
+      if (!isCurrent()) return;
       if (invites.value)
         invites = { ...invites, value: invites.value.filter((r) => r.affiliationId !== invite.affiliationId) };
       affiliations = idle();
-      void load((v) => (affiliations = v), () => identityApi.affiliations(), requests.capture());
+      void load((v) => (affiliations = v), () => identityApi.affiliations(), isCurrent);
       notice = accept ? "Affiliation accepted." : "Affiliation declined.";
     });
 </script>
@@ -281,6 +309,7 @@
           <button class="act" type="button" onclick={() => (confirmingBlock = false)}>Cancel</button>
         {:else}
           {#if muteUnavailable}<p class="note">Mute state did not load, so mute is not offered here.</p>{/if}
+          {#if muteCapped}<p class="note">Mute state could not be confirmed — modula sends only the first {RELATION_CAP} muted identities, and this one is not among them — so mute is not offered here.</p>{/if}
           {#if mutedNow !== null}
             <button class="act" type="button" aria-pressed={mutedNow} disabled={!!busy} onclick={toggleMute}>
               {mutedNow ? "Unmute" : "Mute"}

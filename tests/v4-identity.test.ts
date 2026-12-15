@@ -9,7 +9,7 @@ import {
   affiliationStateLabel, canApplyForVerification, createIdentityApi,
   focusLabel, kindLabel, monthLabel, normalizeAbout, normalizeAffiliationInvites,
   normalizeAffiliations, normalizeFocus, normalizeIdentityDepth, normalizePages,
-  normalizeRelations, normalizeVerification, verificationLabel, visibleLinks,
+  mutedFromList, normalizeRelations, normalizeVerification, RELATION_CAP, verificationLabel, visibleLinks,
 } from "../apps/web/src/lib/app/domains/identity/identity";
 
 const dto = {
@@ -134,4 +134,28 @@ test("the surface has no stub, sink, storage, acting header or paid door", () =>
     "X-Acting-Actor", "Idempotency-Key", "verification/paid-tier", "document.cookie",
   ]) assert.equal(source.includes(forbidden), false, forbidden);
   assert.match(source, /verification is never sold/);
+});
+
+test("a full mute list makes an absent identity unknown, never unmuted", () => {
+  const row = (n: number) => ({ identityId: `p${n}`, handle: `h${n}`, displayName: "X" });
+  assert.equal(mutedFromList([row(1)], "p1"), true);
+  assert.equal(mutedFromList([row(1)], "p2"), false);
+  const full = Array.from({ length: RELATION_CAP }, (_, n) => row(n));
+  assert.equal(mutedFromList(full, "beyond-the-cap"), null);
+  assert.equal(mutedFromList(full, "p7"), true);
+});
+
+test("actions and retry are sequenced with the identity that started them", () => {
+  const source = readFileSync(
+    new URL("../apps/web/src/lib/app/domains/identity/IdentityExtra.svelte", import.meta.url), "utf8");
+  // act captures the generation; stale error and busy are dropped.
+  assert.match(source, /async function act\(name: string, work: \(isCurrent: \(\) => boolean\)/);
+  assert.match(source, /if \(isCurrent\(\)\) actionError/);
+  assert.match(source, /if \(isCurrent\(\)\) busy = ""/);
+  // Every action body takes the token (no unsequenced async () => action).
+  assert.equal(/act\([^,]+, async \(\)/.test(source), false);
+  assert.equal((source.match(/async \(isCurrent\) =>/g) ?? []).length, 7);
+  // First load and retry share the one after-depth loader, mute included.
+  assert.equal((source.match(/afterDepth\(value, isCurrent, wasOwn\)/g) ?? []).length, 2);
+  assert.match(source, /mutedFromList\(list, value\.id\)/);
 });

@@ -253,6 +253,14 @@ export function normalizeRelations(value: unknown): IdentityRelation[] {
 
 export const RELATION_CAP = 500;
 
+/** Mute state from the capped list: present is muted, absent from a short
+ *  list is not muted, absent from a full list is unknown (null) — the
+ *  identity may sit beyond the cap, so no mute door is offered on a guess. */
+export function mutedFromList(list: IdentityRelation[], identityId: string): boolean | null {
+  if (list.some((r) => r.identityId === identityId)) return true;
+  return list.length >= RELATION_CAP ? null : false;
+}
+
 // --- Verification -------------------------------------------------------------------
 
 export const VERIFICATION_TYPES = [
