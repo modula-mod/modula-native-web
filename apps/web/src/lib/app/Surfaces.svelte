@@ -4,8 +4,9 @@
   import { appErrorMessage, relativeTime, safeWebUrl, type AppApi, type Identity, type Post } from "./api";
   import { channelCanEngage, feedPageNotice, pollPercent, storyRingLabel, CREATOR_VIEW_KEYS, type AudioRooms, type Channel, type ChannelMessage, type Community, type CreatorInsights, type Draft, type Reel, type Simple, type StarterPackFollow, type StoryRailEntry, type V3Api } from "./v3";
   import { createRequestSequencer } from "./requests";
+  import type { RouteParams } from "./registry";
   export type Surface="channels"|"communities"|"reels"|"saved"|"drafts"|"feeds"|"packs"|"rooms"|"stories"|"creator"|"topics";
-  let {view,api,v3,myHandle,onIdentity,go}:{view:Surface;api:AppApi;v3:V3Api;myHandle:string;onIdentity:(h:string)=>void;go:(v:string)=>void}=$props();
+  let {view,api,v3,myHandle,params,onIdentity,onPost,go}:{view:Surface;api:AppApi;v3:V3Api;myHandle:string;params:RouteParams;onIdentity:(h:string)=>void;onPost:(id:string)=>void;go:(v:string)=>void}=$props();
   let loadState = $state<"loading"|"ready"|"error">("loading");
   let error = $state(""); let action = $state(""); let busy = $state("");
   let channels = $state<Channel[]>([]); let channel = $state<Channel|null>(null);

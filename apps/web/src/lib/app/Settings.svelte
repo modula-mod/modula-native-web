@@ -25,6 +25,7 @@
     SETTINGS_SECTIONS, SHORTCUTS, normalizeDensity, normalizeDirection,
     settingsSectionVisible, type Density, type Direction, type SettingsSectionId,
   } from "./workspace";
+  import type { SurfaceProps } from "./domains/contract";
 
   let {
     api,
@@ -34,6 +35,7 @@
     email,
     onSignOut,
     target = null,
+    surface,
   }: {
     api: AppApi;
     appearance: Appearance | null;
@@ -42,6 +44,7 @@
     email?: string | null;
     onSignOut: () => void;
     target?: SettingsSectionId | null;
+    surface: SurfaceProps;
   } = $props();
 
   let busy = $state("");
@@ -354,6 +357,11 @@
     </p>
   </section>
   {/if}
+
+  {#await import("./domains/settings-families/SettingsFamilies.svelte") then module}
+    {@const SettingsFamilies = module.default}
+    <SettingsFamilies {...surface} />
+  {/await}
 
   {#if settingsSectionVisible("not-yet", query)}
   <section class="settings-group" id="settings-not-yet" aria-label="Not on the web yet">

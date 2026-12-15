@@ -29,12 +29,14 @@
     api,
     myHandle,
     onIdentity,
+    onOpen,
     onRemoved,
   }: {
     post: Post;
     api: AppApi;
     myHandle: string;
     onIdentity: (handle: string) => void;
+    onOpen?: (id: string) => void;
     onRemoved?: (id: string) => void;
   } = $props();
 
@@ -238,6 +240,9 @@
       {#if current.edited}<span class="byline-note">edited</span>{/if}
       {#if current.audience && current.audience !== "public"}
         <span class="byline-note">{current.audience === "followers" ? "Followers" : "Private"}</span>
+      {/if}
+      {#if onOpen && current.id}
+        <button class="text-link" type="button" onclick={() => onOpen(current.id)}>Open</button>
       {/if}
     </header>
 

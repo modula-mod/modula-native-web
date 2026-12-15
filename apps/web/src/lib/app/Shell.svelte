@@ -12,6 +12,7 @@
   import { session } from "../session.svelte";
   import Avatar from "./Avatar.svelte";
   import Brand from "./Brand.svelte";
+  import Dispatch from "./Dispatch.svelte";
   import Hub from "./Hub.svelte";
   import Icon from "./Icon.svelte";
   import Moliboo from "./Moliboo.svelte";
@@ -68,8 +69,13 @@
   } from "./workspace";
   import { createRequestSequencer } from "./requests";
   import { createV3Api, isNotFound } from "./v3";
+  import {
+    DESTINATIONS, DISPATCH_VIEWS, SURFACE_VIEWS, hashFor, parseHash,
+    type IconName, type RouteParams, type ShellView, type ViewId,
+  } from "./registry";
+  import type { SurfaceProps } from "./domains/contract";
 
-  type View = "home" | "discover" | "activity" | "identity" | "moliboo" | "settings" | "channels" | "communities" | "reels" | "saved" | "drafts" | "feeds" | "packs" | "rooms" | "stories" | "creator" | "topics";
+  type View = ShellView;
   type Load = "idle" | "loading" | "ready" | "error";
 
   const api = createAppApi(session);
@@ -89,6 +95,7 @@
   const myHandle = $derived(session.account?.primaryHandle ?? "");
 
   let view = $state<View>("home");
+  let params = $state<RouteParams>({});
   let scrolled = $state(false); let tabsHidden = $state(false); let lastY = 0;
   let pickerOpen = $state(false);
   let filtersOpen = $state(false);
@@ -215,16 +222,7 @@
   // The Activity view reports its own failure itself; its waiting section
   // carries the other three, so nothing is said twice or not at all.
   const centreWaitingSources = $derived(waitingSources.filter((s) => s.label !== "Activity"));
-  const titles: Record<View, string> = {
-    home: "Home",
-    discover: "Discover",
-    activity: "Activity",
-    identity: "Identity",
-    moliboo: "Moliboo",
-    settings: "Settings", channels: "Channels", communities: "Communities", reels: "Reels",
-    saved: "Saved", drafts: "Drafts", feeds: "My Feeds", packs: "My Starter Packs",
-    rooms: "Audio Rooms", stories: "Stories", creator: "Creator Studio", topics: "Topics",
-  };
+  const titles = Object.fromEntries(DESTINATIONS.filter((d) => d.id !== "modules").map((d) => [d.id, d.label])) as Record<View, string>;
   const feedLabels: Record<FeedMode,string> = { forYou:"For You", following:"Following", modules:"Modules" };
   async function loadIdentityTab(tab = identityTab) {
     if (!identity) return;
@@ -629,14 +627,8 @@
     try { localStorage.setItem("modula.web.sidebar", collapsed ? "collapsed" : "open"); } catch { /* layout only */ }
   }
 
-  function goSettings(section: SettingsSectionId | null = null) {
-    settingsTarget = section;
-    panel = null;
-    view = "settings";
-    const hash = section ? `#settings/${section}` : "#settings";
-    if (location.hash !== hash) pushState(hash, {});
-    window.scrollTo({ top: 0 });
-  }
+  const goSettings = (section: SettingsSectionId | null = null) =>
+    go("settings", section ? { section } : {});
 
   async function runCommand(id: CommandId) {
     if (id === "modules") return openPanel("modules");
@@ -657,33 +649,29 @@
       document.getElementById("composer")?.focus();
       return;
     }
-    go(id as View);
+    go(id as ViewId);
   }
 
   function ensure(next: View) {
     if (next === "discover" && discoverState === "idle") void loadDiscover();
     if (next === "activity" && activityState === "idle") void loadActivity();
-    if (next === "identity" && (identityState === "idle" || viewingHandle !== myHandle)) {
-      void loadIdentity(myHandle);
-    }
   }
 
-  function go(next: View) {
-    if (next === "settings") settingsTarget = null;
+  function go(next: ViewId, nextParams: RouteParams = {}) {
+    if (next === "modules") return void openPanel("modules");
     panel = null;
-    view = next;
-    ensure(next);
-    if (location.hash !== `#${next}`) pushState(`#${next}`, {});
+    view = next; params = nextParams;
+    settingsTarget = next === "settings" && nextParams.section && isSettingsSection(nextParams.section) ? nextParams.section : null;
+    if (next === "identity") void loadIdentity(nextParams.handle || myHandle);
+    else ensure(next);
+    const hash = hashFor(next, nextParams);
+    if (location.hash !== hash) pushState(hash, {});
     window.scrollTo({ top: 0 });
   }
 
-  function openIdentity(handle: string) {
-    panel = null;
-    view = "identity";
-    if (location.hash !== "#identity") pushState("#identity", {});
-    window.scrollTo({ top: 0 });
-    void loadIdentity(handle);
-  }
+  const openIdentity = (handle: string) => go("identity", handle ? { handle } : {});
+  const openPost = (id: string) => { if (id) go("post", { id }); };
+  const surface = (): SurfaceProps => ({ session, api, v3, myHandle, params, go, onIdentity: openIdentity, onPost: openPost });
 
   async function openPanel(which: "search" | "modules", from?: Event) {
     const candidate = (from?.currentTarget as HTMLElement) ?? (document.activeElement as HTMLElement);
@@ -701,7 +689,7 @@
     const was = panel;
     panel = null;
     if (was === "modules" && location.hash === "#modules") {
-      pushState(`#${view}`, {});
+      pushState(hashFor(view, params), {});
     }
     if (invoker?.isConnected) invoker.focus();
     invoker = null;
@@ -733,22 +721,14 @@
   }
 
   function fromHash() {
-    const hash = location.hash.replace("#", "");
-    if (hash === "modules") {
-      if (panel !== "modules") void openPanel("modules");
-      return;
-    }
+    const route = parseHash(location.hash);
+    if (!route) return;               // unknown hash: ignored, never a crash
+    if (route.view === "modules") { if (panel !== "modules") void openPanel("modules"); return; }
     if (panel === "modules") panel = null;
-    if (hash.startsWith("settings/")) {
-      const section = hash.slice("settings/".length);
-      view = "settings";
-      settingsTarget = isSettingsSection(section) ? section : null;
-      return;
-    }
-    if ((["home","discover","activity","identity","moliboo","settings","channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","creator","topics"] as string[]).includes(hash)) {
-      view = hash as View;
-      ensure(view);
-    }
+    view = route.view; params = route.params;
+    settingsTarget = route.view === "settings" && route.params.section && isSettingsSection(route.params.section) ? route.params.section : null;
+    if (route.view === "identity") void loadIdentity(route.params.handle || myHandle);
+    else ensure(route.view);
   }
 
   onMount(() => {
@@ -830,7 +810,7 @@
   });
 </script>
 
-{#snippet navButton(id: View | "modules", label: string, icon: "home" | "discover" | "modules" | "activity" | "moliboo" | "settings")}
+{#snippet navButton(id: ViewId, label: string, icon: IconName)}
   <button
     type="button"
     class="nav-item"
@@ -1129,6 +1109,7 @@
             {api}
             {myHandle}
             onIdentity={openIdentity}
+            onOpen={openPost}
             onRemoved={(id) => (posts = posts.filter((p) => p.id !== id))}
           />
         {/each}
@@ -1192,7 +1173,7 @@
             />
           {:else}
             {#each explorePosts as post (post.id)}
-              <PostRow {post} {api} {myHandle} onIdentity={openIdentity} />
+              <PostRow {post} {api} {myHandle} onIdentity={openIdentity} onOpen={openPost} />
             {/each}
           {/if}
         </section>
@@ -1398,6 +1379,10 @@
           {/if}
         </section>
 
+        {#await import("./domains/identity/IdentityExtra.svelte") then module}
+          {@const IdentityExtra = module.default}
+          <IdentityExtra {...surface()} handle={identity.handle} own={ownIdentity} />
+        {/await}
         <section aria-label="Identity content">
           <div class="text-tabs identity-tabs" role="tablist" aria-label="Identity">
             {#each [["posts","Posts"],["replies","Replies"],["likes","Likes"],...(ownIdentity?[["saved","Saved"]]:[]),["followers","Followers"],["following","Following"]] as [id,label]}
@@ -1433,6 +1418,7 @@
                 {api}
                 {myHandle}
                 onIdentity={openIdentity}
+                onOpen={openPost}
                 onRemoved={(id) => (identityPosts = identityPosts.filter((p) => p.id !== id))}
               />
             {/each}
@@ -1446,17 +1432,19 @@
         </section>
       {/if}
 
-    {:else if ["channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","creator","topics"].includes(view)}
+    {:else if SURFACE_VIEWS.includes(view)}
       {#key view}
         {#await import("./Surfaces.svelte")}
           <SectionState kind="loading" rows={4} />
         {:then module}
           {@const Surfaces = module.default}
-          <Surfaces view={view as never} {api} {v3} {myHandle} onIdentity={openIdentity} go={(v) => go(v as View)} />
+          <Surfaces view={view as never} {api} {v3} {myHandle} {params} onIdentity={openIdentity} onPost={openPost} go={(v) => go(v as View)} />
         {:catch}
           <SectionState kind="error" title="This surface did not load" message="Reloading signs you out for now, so try opening it again from navigation." />
         {/await}
       {/key}
+    {:else if DISPATCH_VIEWS.includes(view)}
+      <Dispatch {view} {...surface()} />
     {:else if view === "moliboo"}
       <Moliboo
         {api}
@@ -1475,6 +1463,7 @@
         email={session.account?.email}
         onSignOut={signOut}
         target={settingsTarget}
+        surface={surface()}
       />
     {/if}
   </main>
