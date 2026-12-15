@@ -182,10 +182,16 @@ export function exactKeys(value: Record<string, unknown>, keys: readonly string[
   return actual.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 }
 
-/** ModulaBridge.validID, unchanged. */
+/** ModulaBridge.validID, plus one web refusal: a lone "." or ".." is a
+ *  URL dot segment, and fetch URL normalisation can collapse it, so a
+ *  record, user or post ID of exactly that shape would no longer address
+ *  one item under the shell-built path. encodeURIComponent leaves dots
+ *  alone, so the segments are rejected here instead. */
 export function validID(value: unknown): value is string {
   return (
     typeof value === "string" &&
+    value !== "." &&
+    value !== ".." &&
     value.length > 0 &&
     [...value].length <= 120 &&
     /^[A-Za-z0-9._:-]+$/.test(value)

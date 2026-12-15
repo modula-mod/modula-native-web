@@ -27,5 +27,5 @@ connectToHost()
     await host.request("diagnostics.ready");
   })
   .catch(() => {
-    container.textContent = "This contribution only runs inside Modula.";
+    container.textContent = "This contribution only runs inside modula.";
   });

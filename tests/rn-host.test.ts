@@ -278,3 +278,55 @@ test("one contribution contract: root, native media type, pins", () => {
   assert.ok(main.includes("AppRegistry.registerComponent(CONTRIBUTION_ROOT"));
   assert.ok(!main.includes("ModulaModuleRoot"));
 });
+
+test("dot-segment IDs never address a record, identity or post", async () => {
+  const parse = (a: string, p: Record<string, unknown>) => parseRecordsRequest(a, p, "digital.modula.diagnostic", ["note"]);
+  for (const recordID of [".", ".."]) {
+    assert.equal(parse("backend.records.get", { collection: "note", recordID }), null, recordID);
+    assert.equal(
+      parse("backend.records.update", { collection: "note", recordID, data: {}, expectedRevision: 1 }),
+      null,
+      recordID,
+    );
+    assert.equal(
+      parse("backend.records.delete", { collection: "note", recordID, expectedRevision: 1 }),
+      null,
+      recordID,
+    );
+  }
+  // An ordinary dotted ID still works; only whole dot segments refuse.
+  assert.equal(parse("backend.records.get", { collection: "note", recordID: "a..b" })?.method, "GET");
+  const { session, seen } = makeSession();
+  for (const params of [
+    { route: "profile", userId: "." }, { route: "profile", userId: ".." },
+    { route: "post", postId: "." }, { route: "post", postId: ".." },
+  ]) {
+    assert.equal(await code(session.handle(wire("navigation.open", params))), "INVALID_ROUTE", JSON.stringify(params));
+  }
+  assert.equal(await code(session.handle(wire("backend.records.get", { collection: "note", recordID: ".." }))), "INVALID_BACKEND_REQUEST");
+  assert.deepEqual(seen, []);
+});
+
+test("throwing storage and handlers answer one stable error, never hang", async () => {
+  const boom = () => { throw new Error("shell detail that must not cross"); };
+  const { session: stored } = makeSession({
+    handlers: { settingsStorage: { read: boom, write: boom, remove: boom } },
+  });
+  for (const params of [
+    { operation: "get" }, { operation: "set", values: { count: 1 } }, { operation: "clear" },
+  ]) {
+    const reply = await stored.handle(wire("settings.own", params));
+    assert.equal(JSON.parse(reply).error.code, "BACKEND_REQUEST_FAILED", JSON.stringify(params));
+    assert.ok(!reply.includes("shell detail"));
+  }
+  const { session: navigating } = makeSession({ handlers: { onNavigate: boom } });
+  assert.equal(await code(navigating.handle(wire("navigation.open", { route: "home" }))), "BACKEND_REQUEST_FAILED");
+  const { session: readying } = makeSession({ handlers: { onReady: boom } });
+  assert.equal(await code(readying.handle(wire("diagnostics.ready"))), "BACKEND_REQUEST_FAILED");
+  assert.equal(readying.ready, false);
+  const { session: closing } = makeSession({ handlers: { onClose: boom } });
+  assert.equal(await code(closing.handle(wire("surface.close"))), "BACKEND_REQUEST_FAILED");
+  const { session: failing } = makeSession({ handlers: { onDataReady: boom, onFail: boom } });
+  assert.equal(await code(failing.handle(wire("diagnostics.dataReady"))), "BACKEND_REQUEST_FAILED");
+  assert.equal(await code(failing.handle(wire("diagnostics.fail"))), "BACKEND_REQUEST_FAILED");
+});

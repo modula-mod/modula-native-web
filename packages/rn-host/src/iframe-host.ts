@@ -16,7 +16,7 @@
 // distinct origin, so the same boundary is exercised; a same-origin path
 // is not isolation and this code will not mount it.
 
-import { LIMITS } from "./contract";
+import { LIMITS, errorWire } from "./contract";
 import type { BridgeSession, SettingsStorage } from "./bridge";
 
 export const SANDBOX = "allow-scripts allow-same-origin";
@@ -99,10 +99,17 @@ export function mountContribution(container: HTMLElement, options: MountOptions)
     if (torn || event.origin !== url.origin || event.source !== iframe.contentWindow) return;
     const port = event.ports[0];
     if (!port || typeof event.data !== "string") return;
-    void options.session.handle(event.data).then((wire) => {
-      if (!torn) port.postMessage(wire);
-      port.close();
-    });
+    void options.session
+      .handle(event.data)
+      .then((wire) => {
+        if (!torn) port.postMessage(wire);
+      })
+      .catch(() => {
+        // handle answers executor failures itself; this is the last line
+        // so no rejection can leave the request unanswered.
+        if (!torn) port.postMessage(errorWire("BACKEND_REQUEST_FAILED"));
+      })
+      .finally(() => port.close());
   };
   window.addEventListener("message", onMessage);
 

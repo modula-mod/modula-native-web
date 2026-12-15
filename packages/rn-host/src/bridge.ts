@@ -299,6 +299,12 @@ export class BridgeSession {
     if (needsSlot) this.inFlight += 1;
     try {
       return this.bounded(await this.dispatch(action, params));
+    } catch {
+      // An executor failure (settings storage quota or denial, a shell
+      // navigation, diagnostics or close handler) still answers with one
+      // stable host wire. Letting it escape would leave the contribution
+      // request hanging forever, and shell error text never crosses.
+      return errorWire("BACKEND_REQUEST_FAILED");
     } finally {
       if (needsSlot) this.inFlight = Math.max(0, this.inFlight - 1);
     }
@@ -330,8 +336,8 @@ export class BridgeSession {
     if (!exactKeys(params, [])) return errorWire("INVALID_PAYLOAD");
     switch (action) {
       case "diagnostics.ready":
-        this.ready = true;
         handlers.onReady?.();
+        this.ready = true;
         return replyWire();
       case "diagnostics.dataReady":
         handlers.onDataReady?.();

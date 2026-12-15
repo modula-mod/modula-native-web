@@ -40,7 +40,7 @@
 {#if failed}
   <div class="contribution-failed" role="alert">
     <p>{title} couldn’t start.</p>
-    <p class="hint">Your data is untouched. Close this and try again.</p>
+    <p class="hint">Close this and try again.</p>
   </div>
 {:else}
   <div class="contribution-surface" bind:this={container}></div>
