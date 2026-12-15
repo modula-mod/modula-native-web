@@ -405,11 +405,12 @@ test("explicitly choosing the settings link already in the URL scrolls again, a 
 
 test("the not-yet list follows the integrated head, and secrets clear on failure", () => {
   const page = readFileSync("apps/web/src/lib/app/Settings.svelte", "utf8");
-  // Registration (#23) and internal In-Mail (#21) are mounted in this head;
-  // chats (#30) is excluded after its E2EE race review and stays listed.
+  // Registration (#23), internal In-Mail (#21) and Standard chats (#30)
+  // are mounted in this head; only encrypted chats and calls stay listed.
   assert.ok(!page.includes("<li>Creating an account</li>"));
   assert.ok(!page.includes("In-Mail and calls"));
-  assert.match(page, /<li>Chats and calls<\/li>/);
+  assert.ok(!page.includes("<li>Chats and calls</li>"));
+  assert.match(page, /<li>Encrypted chats and calls<\/li>/);
   const security = readFileSync("apps/web/src/lib/app/domains/settings-core/Security.svelte", "utf8");
   assert.match(security, /current = next = again = confirmPassword = code = "";/);
   for (const m of security.matchAll(/<button[^>]*>Cancel<\/button>/g))

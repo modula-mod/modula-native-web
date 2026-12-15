@@ -97,7 +97,7 @@ export function settingEntries(available: SettingsAvailability): SettingEntry[] 
   if (f?.help)
     entries.push({ id: "help", section: "help", label: "Help, legal and status", keywords: "legal policies terms status support cases", persistence: "Read-only" });
   entries.push(
-    { id: "not-yet", section: "not-yet", label: "Not on the web yet", keywords: "missing unavailable app only calls payments", persistence: "Read-only" },
+    { id: "not-yet", section: "not-yet", label: "Not on the web yet", keywords: "missing unavailable app only encrypted chats calls payments", persistence: "Read-only" },
   );
   return entries;
 }

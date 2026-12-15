@@ -189,7 +189,7 @@ export const SETTINGS_SECTIONS = [
   { id: "accessibility", label: "Accessibility", keywords: "reduce motion transparency increase contrast" },
   { id: "data-state", label: "Export and deletion", keywords: "export deletion grace period state" },
   { id: "help", label: "Help, legal and status", keywords: "legal policies status support cases help" },
-  { id: "not-yet", label: "Not on the web yet", keywords: "chats calls installing payments moliboo chat" },
+  { id: "not-yet", label: "Not on the web yet", keywords: "encrypted chats calls installing payments moliboo chat" },
 ] as const;
 
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"];

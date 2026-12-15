@@ -1402,8 +1402,8 @@
     <section class="context-card quiet-card">
       <h2>modula on the web</h2>
       <p>
-        Your feed, identity, Hub and Moliboo are real here. Chats, installing modules and
-        staying signed in after a reload are not on the web yet.
+        Your feed, identity, Standard chats, Hub and Moliboo are real here. Encrypted
+        chats, installing modules and staying signed in after a reload are not on the web yet.
       </p>
     </section>
   </aside>

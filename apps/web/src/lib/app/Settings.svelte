@@ -514,11 +514,11 @@
       <p>Plainly, so nothing here pretends.</p>
     </header>
     <ul class="not-yet">
-      <!-- Integration: registration (#23) and internal In-Mail (#21) are
-           mounted in this head, so they leave the list. Chats stays: #30 is
-           excluded after its E2EE fail-closed race review, and its door
-           still lands on the named not-in-this-build stub. -->
-      <li>Chats and calls</li>
+      <!-- Integration: registration (#23), internal In-Mail (#21) and
+           Standard chats (#30) are mounted in this head, so they leave the
+           list. Encrypted chats stay fail-closed on the phone, and calls
+           are not here either. -->
+      <li>Encrypted chats and calls</li>
       <li>Passkeys, and changing your handle</li>
       <li>Exporting your data or deleting your account from a browser</li>
       <li>Installing and running modules and games</li>

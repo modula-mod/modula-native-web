@@ -122,3 +122,24 @@ test("domain cards never reuse the shell full-body panel class", () => {
     assert.ok(src.includes("domain-card"), f);
   }
 });
+
+test("Standard chats are mounted for real: rail door, lazy dispatch, no stub", () => {
+  const read = (name: string) => readFileSync("apps/web/src/lib/app/" + name, "utf8");
+  const [rail, dispatch, shell, chats] = [
+    read("Rail.svelte"), read("Dispatch.svelte"), read("Shell.svelte"),
+    read("domains/chats/Chats.svelte"),
+  ];
+  assert.match(rail, /chromeDestinations\(\["home", "discover", "modules", "activity", "chats", "in-mail"\]\)/);
+  assert.match(dispatch, /chats: \(\) => import\("\.\/domains\/chats\/Chats\.svelte"\)/);
+  assert.ok(!chats.includes("V4-STUB") && !chats.includes("not in this build yet"));
+  // params.id deep links open one conversation; Dispatch keys by params.
+  assert.match(chats, /params\.id/);
+  assert.deepEqual(parseHash("#chats/conv-1"), { view: "chats", params: { id: "conv-1" } });
+  // Honesty copy follows the mount: Standard real, encrypted phone-only.
+  assert.match(shell, /Standard chats, Hub and Moliboo are real here\. Encrypted/);
+  assert.ok(!shell.includes("Chats, installing modules"));
+  // Global shell classes must not restyle the leaf (.panel is full-body,
+  // .composer strips the textarea border and focus outline).
+  assert.ok(!chats.includes('class="panel"') && !chats.includes('class="composer"'));
+  assert.ok(chats.includes('class="chat-composer"'));
+});

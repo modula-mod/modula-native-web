@@ -580,7 +580,7 @@
           </ol>
         {/if}
 
-        <div class="composer">
+        <div class="chat-composer">
           {#if replyTo}
             <p class="replying">
               Replying to {replyTo.sender.displayName}: {replyTo.deleted ? "Message removed" : replyTo.body || "Attachment"}
@@ -740,7 +740,7 @@
   .reactions button { min-block-size: 36px; padding: 0 10px; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); color: var(--text-1); font: inherit; cursor: pointer; }
   .reactions button.mine { border-color: var(--accent); background: var(--tint); font-weight: 750; }
   .actions { display: flex; gap: 2px; flex-wrap: wrap; align-items: center; }
-  .composer { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--separator); border-radius: var(--radius-l); background: var(--surface); }
+  .chat-composer { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--separator); border-radius: var(--radius-l); background: var(--surface); }
   .replying { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
   @media (max-width: 560px) {
     .new-chat { grid-template-columns: 1fr; }
