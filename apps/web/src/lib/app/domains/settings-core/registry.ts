@@ -157,9 +157,11 @@ export function deepLinkStep(input: {
   return input.sectionPending ? "wait" : "fallback";
 }
 
-/** The deep link in the URL now, and whether this arrival was honoured. */
+/** The deep link in the URL now, the navigation arrival it came in on, and
+ *  whether that arrival was honoured. */
 export interface DeepLinkState {
   current: string;
+  arrival: number;
   handled: boolean;
 }
 
@@ -169,30 +171,47 @@ export interface DeepLinkState {
  * the URL now, not to the component for ever: opening settings/delivery,
  * going to plain settings through the rail door, then choosing Notification
  * delivery again is a new arrival and must scroll again. Plain settings
- * therefore clears both fields, and any different link starts unhandled.
- * The same link staying in the URL keeps its handled flag, so a later save
- * or async arrival never scrolls the page or steals focus back; while it
- * is still unhandled it is offered again, which is what the cold wait in
- * deepLinkStep depends on.
+ * therefore clears the link, and any different link starts unhandled.
+ *
+ * The link alone still cannot tell an explicit navigation from a save:
+ * choosing the very link already in the URL — Notification choices from
+ * search or command at settings/notifications, the same setting from
+ * settings search, the same section in the settings nav — changes no param,
+ * and the explicit doors scroll to the top on the way, so a handled flag
+ * keyed on the link alone left the person at the top with nothing scrolling
+ * back. The shell therefore carries an in-memory arrival id, bumped only by
+ * an explicit navigation to settings and never written into the shareable
+ * hash, so cold deep links stay clean. The same link under a new arrival id
+ * is unhandled and scrolls again; the same link under the same id keeps its
+ * handled flag, so a later save or async arrival never scrolls the page or
+ * steals focus back. While it is still unhandled it is offered again, which
+ * is what the cold wait in deepLinkStep depends on. A hashchange carries no
+ * new id and needs none: the hash changing means the link changed (or a
+ * panel closed over the same link, whose scroll position was never moved).
  */
 export function deepLinkArrival(
   state: DeepLinkState,
   target: string | null | undefined,
   setting: string | null | undefined,
+  arrival: number,
 ): { state: DeepLinkState; key: string | null } {
-  if (!target && !setting) return { state: { current: "", handled: false }, key: null };
+  if (!target && !setting)
+    return { state: { current: "", arrival, handled: false }, key: null };
   const key = `${target ?? ""}/${setting ?? ""}`;
-  if (state.current === key)
+  if (state.current === key && state.arrival === arrival)
     return { state, key: state.handled ? null : key };
-  return { state: { current: key, handled: false }, key };
+  return { state: { current: key, arrival, handled: false }, key };
 }
 
 /**
  * Whether a queued animation frame may still act for its link. Navigating
  * away — to plain settings or another link — before the frame runs makes
  * it stale: it must neither scroll for a link no longer in the URL nor
- * mark that link handled behind the plain arrival that cleared it.
+ * mark that link handled behind the plain arrival that cleared it. The
+ * arrival id is part of the check, so a frame queued before the same link
+ * was explicitly chosen again cannot act for, or mark handled, the new
+ * arrival — the new arrival queues its own frame with fresh snapshots.
  */
-export function deepLinkFrameLive(state: DeepLinkState, key: string): boolean {
-  return state.current === key && !state.handled;
+export function deepLinkFrameLive(state: DeepLinkState, key: string, arrival: number): boolean {
+  return state.current === key && state.arrival === arrival && !state.handled;
 }

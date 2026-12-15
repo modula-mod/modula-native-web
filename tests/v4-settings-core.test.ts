@@ -160,7 +160,7 @@ test("a cold deep link waits for async anchors, then falls back honestly", () =>
   // and honours a link once, so a later save never steals focus back.
   for (const source of ["appearance", "prefs", "notifications", "sessions", "totp"])
     assert.match(page, new RegExp(`!!${source} \\|\\| !!${source}Error|!!${source} \\|\\| !!`));
-  assert.ok(page.includes("const arrival = deepLinkArrival(deepLink, target, setting);"));
+  assert.ok(page.includes("const arrival = deepLinkArrival(deepLink, target, setting, arrivalId);"));
 });
 
 test("a cold family section link waits for the lazy component, and import failure falls back", () => {
@@ -188,7 +188,7 @@ test("a cold family section link waits for the lazy component, and import failur
   assert.match(page, /\.catch\(\(e\) => \{\s*familiesFailed = true;/);
   assert.ok(page.includes('id="settings-families-error"'));
   assert.ok(page.includes('document.getElementById("settings-families-error")'));
-  assert.match(page, /if \(step === "wait"\) return;[^\n]*\n\s*deepLink = \{ current: key, handled: true \};/);
+  assert.match(page, /if \(step === "wait"\) return;[^\n]*\n\s*deepLink = \{ current: key, arrival: arrivalId, handled: true \};/);
 });
 
 test("the same settings link scrolls again after plain settings, never while it stays", () => {
@@ -199,28 +199,31 @@ test("the same settings link scrolls again after plain settings, never while it 
   // browser here, so the scroll itself and Svelte rerunning the effect on a
   // param-only change are code inspection plus the wiring assertions below,
   // not DOM evidence.
-  let state: DeepLinkState = { current: "", handled: false };
+  let state: DeepLinkState = { current: "", arrival: 0, handled: false };
+  // One arrival id throughout: these are link changes and saves, which is
+  // exactly what a hashchange or an async rerun looks like. Explicit
+  // same-link navigation, where only the id moves, is the next test.
   const arrive = (target: string | null, setting?: string) => {
-    const arrival = deepLinkArrival(state, target, setting);
+    const arrival = deepLinkArrival(state, target, setting, 0);
     state = arrival.state;
     return arrival.key;
   };
   const honour = (key: string | null) => {
     assert.ok(key);
-    assert.ok(deepLinkFrameLive(state, key));
-    state = { current: key, handled: true };
+    assert.ok(deepLinkFrameLive(state, key, state.arrival));
+    state = { current: key, arrival: state.arrival, handled: true };
   };
 
   // Cold plain settings: nothing to honour, nothing remembered.
   assert.equal(arrive(null), null);
-  assert.deepEqual(state, { current: "", handled: false });
+  assert.deepEqual(state, { current: "", arrival: 0, handled: false });
 
   // The reviewed sequence: settings/delivery scrolls, the rail door goes to
   // plain settings in the same instance, Notification delivery again.
   honour(arrive("delivery"));
   assert.equal(arrive("delivery"), null); // still in the URL: a save never re-scrolls
   assert.equal(arrive(null), null); // plain settings clears the handled link
-  assert.deepEqual(state, { current: "", handled: false });
+  assert.deepEqual(state, { current: "", arrival: 0, handled: false });
   honour(arrive("delivery")); // the same link is a new arrival and scrolls again
 
   // Section to section, with no plain stop: each different link is offered,
@@ -253,11 +256,11 @@ test("the same settings link scrolls again after plain settings, never while it 
   assert.equal(arrive(null), null);
   const queued = arrive("delivery");
   assert.equal(arrive(null), null);
-  assert.ok(queued && !deepLinkFrameLive(state, queued));
+  assert.ok(queued && !deepLinkFrameLive(state, queued, 0));
   honour(arrive("delivery"));
   const stale = arrive("privacy");
   honour(arrive("delivery"));
-  assert.ok(stale && !deepLinkFrameLive(state, stale));
+  assert.ok(stale && !deepLinkFrameLive(state, stale, 0));
 
   const page = readFileSync("apps/web/src/lib/app/Settings.svelte", "utf8");
   // The wiring those transitions depend on, source-string checks only: the
@@ -265,11 +268,139 @@ test("the same settings link scrolls again after plain settings, never while it 
   // a scroll loop), every effect run goes through the arrival transition
   // before any early return, plain settings returns before the query clear
   // and the frame, and the frame re-checks that its link is still current.
-  assert.ok(page.includes('let deepLink: DeepLinkState = { current: "", handled: false };'));
+  assert.ok(page.includes('let deepLink: DeepLinkState = { current: "", arrival: 0, handled: false };'));
   assert.ok(!page.includes("deepLinkHandled"));
-  assert.match(page, /const arrival = deepLinkArrival\(deepLink, target, setting\);\s*deepLink = arrival\.state;\s*if \(!arrival\.key\) return;/);
+  assert.match(page, /const arrivalId = navigationArrival;\s*const arrival = deepLinkArrival\(deepLink, target, setting, arrivalId\);\s*deepLink = arrival\.state;\s*if \(!arrival\.key\) return;/);
   assert.ok(page.indexOf("if (!arrival.key) return;") < page.indexOf('query = "";', page.indexOf("if (!arrival.key) return;")));
-  assert.match(page, /requestAnimationFrame\(\(\) => \{\s*if \(!deepLinkFrameLive\(deepLink, key\)\) return;/);
+  assert.match(page, /requestAnimationFrame\(\(\) => \{\s*if \(!deepLinkFrameLive\(deepLink, key, arrivalId\)\) return;/);
+});
+
+test("explicitly choosing the settings link already in the URL scrolls again, a save never does", () => {
+  // Review 6361796889: the link alone could not tell an explicit navigation
+  // from a save, so choosing the honoured link already in the URL scrolled
+  // nowhere — and the command and settings-search doors, which go through
+  // Shell go, scrolled to the top on the way. Real pure-function behaviour:
+  // the shell counter is modelled exactly as Shell keeps it (bumped by an
+  // explicit navigation to settings, untouched by a save, an async arrival
+  // or a hashchange), and honouring marks the state exactly as the
+  // component does. Limit, named honestly: no browser here, so the scroll,
+  // the focus, the click interception and Svelte rerunning the effect when
+  // only the arrival prop moves are code inspection plus the source-string
+  // wiring assertions below, not DOM evidence.
+  let state: DeepLinkState = { current: "", arrival: 0, handled: false };
+  let counter = 0;
+  const arrive = (target: string | null, setting?: string) => {
+    const arrival = deepLinkArrival(state, target, setting, counter);
+    state = arrival.state;
+    return arrival.key;
+  };
+  // An explicit door: Shell go bumps the counter, then the effect runs.
+  const explicit = (target: string | null, setting?: string) => { counter += 1; return arrive(target, setting); };
+  const honour = (key: string | null) => {
+    assert.ok(key);
+    assert.ok(deepLinkFrameLive(state, key, counter));
+    state = { current: key, arrival: counter, handled: true };
+  };
+
+  // Cold deep link, no explicit navigation yet: honoured once, and a later
+  // save or async arrival under the same key and id never re-scrolls.
+  honour(arrive("notifications"));
+  assert.equal(arrive("notifications"), null);
+
+  // (a) Command door: Notification choices at honoured
+  // settings/notifications. Same key, new arrival id: offered again, so the
+  // frame scrolls back from the top go left it at. The save after it, same
+  // key and id, still never scrolls or steals focus. Appearance and data
+  // are the same door and the same transition.
+  honour(explicit("notifications"));
+  assert.equal(arrive("notifications"), null);
+  honour(explicit("appearance"));
+  honour(explicit("appearance"));
+  honour(explicit("data"));
+  honour(explicit("data"));
+  assert.equal(arrive("data"), null);
+
+  // (b) Settings search: the same honoured setting-specific link chosen
+  // again through openSetting. The setting key, not just its section, is
+  // offered again under the new id; the save after it is not.
+  honour(explicit("delivery", "delivery"));
+  assert.equal(arrive("delivery", "delivery"), null);
+  honour(explicit("delivery", "delivery"));
+  assert.equal(arrive("delivery", "delivery"), null);
+
+  // (c) In-page nav: the same section anchor at settings/delivery, now
+  // routed through explicit navigation instead of a same-hash href no
+  // hashchange ever fired for.
+  honour(explicit("delivery"));
+  honour(explicit("delivery"));
+  assert.equal(arrive("delivery"), null);
+
+  // Plain settings and hashchange keep working with no new id: the rail
+  // door clears the link, Back to the deep link is a different key under
+  // the same counter, and section to section by hash needs no bump either.
+  assert.equal(explicit(null), null);
+  assert.deepEqual(state, { current: "", arrival: counter, handled: false });
+  honour(arrive("delivery")); // Back, hashchange only
+  honour(arrive("privacy")); // hashchange to another section
+  honour(arrive("delivery")); // and back again
+  // A panel closing over the same link (hashchange, same key and id, scroll
+  // never moved) must not re-scroll.
+  assert.equal(arrive("delivery"), null);
+
+  // The unhandled cold wait survives the id: offered again on every async
+  // arrival under the same id, and an explicit re-choice while it is still
+  // waiting starts a fresh arrival rather than inheriting the old one.
+  assert.equal(explicit(null), null);
+  assert.equal(arrive("delivery"), "delivery/");
+  assert.equal(arrive("delivery"), "delivery/");
+  const waitingId = counter;
+  assert.equal(explicit("delivery"), "delivery/");
+  // The frame queued for the waiting arrival is stale for the same key
+  // under the old id: it may neither scroll with its older settled snapshot
+  // nor mark the new arrival handled. Only the new arrival's frame is live,
+  // and once it honours the link no frame for either id is.
+  assert.ok(!deepLinkFrameLive(state, "delivery/", waitingId));
+  assert.ok(deepLinkFrameLive(state, "delivery/", counter));
+  honour("delivery/");
+  assert.ok(!deepLinkFrameLive(state, "delivery/", waitingId));
+  assert.ok(!deepLinkFrameLive(state, "delivery/", counter));
+  assert.equal(arrive("delivery"), null);
+
+  const page = readFileSync("apps/web/src/lib/app/Settings.svelte", "utf8");
+  const shell = readFileSync("apps/web/src/lib/app/Shell.svelte", "utf8");
+  const workspace = readFileSync("apps/web/src/lib/app/workspace.ts", "utf8");
+  // One counter, in the shell, bumped in go for settings only — so every
+  // explicit door gets it and no other go consumer changes behaviour — and
+  // passed as a prop, never through params or the hash.
+  assert.ok(shell.includes("let settingsArrival = $state(0);"));
+  assert.equal(shell.match(/settingsArrival \+= 1/g)?.length, 1);
+  assert.match(shell, /const hash = hashFor\(next, nextParams\);[\s\S]*?if \(next === "modules"\) return[^\n]*\n\s*panel = null;\n\s*if \(next === "settings"\) settingsArrival \+= 1;/);
+  assert.ok(shell.includes("navigationArrival={settingsArrival}"));
+  assert.ok(!/params[^\n]*settingsArrival|settingsArrival[^\n]*hashFor|hashFor[^\n]*settingsArrival/.test(shell));
+  // fromHash never bumps it: cold load and hashchange keep the clean link
+  // and the transitions above.
+  const fromHash = shell.slice(shell.indexOf("function fromHash()"), shell.indexOf("onMount(() => {", shell.indexOf("function fromHash()")));
+  assert.ok(fromHash.length > 0 && !fromHash.includes("settingsArrival"));
+  // Door (a): all three settings commands exist and reach go through
+  // goSettings, so the one bump in go covers them.
+  for (const id of ["settings-appearance", "settings-notifications", "settings-data"])
+    assert.ok(workspace.includes(`id: "${id}"`), id);
+  assert.match(shell, /if \(id\.startsWith\("settings-"\)\) return goSettings\(id\.slice\(9\) as SettingsSectionId\);/);
+  assert.match(shell, /const goSettings = \(section: SettingsSectionId \| null = null\) =>\s*go\("settings", section \? \{ section \} : \{\}\);/);
+  // Door (b): settings search clears the query and goes through surface.go,
+  // which is Shell go itself.
+  assert.match(page, /function openSetting\(entry: SettingEntry\) \{\s*query = "";\s*surface\.go\("settings", \{ section: entry\.section, setting: entry\.id \}\);/);
+  assert.match(shell, /const surface = \(\): SurfaceProps => \(\{[^}]*params, go,/);
+  // Door (c): the section nav keeps its clean shareable href but a primary
+  // unmodified click is explicit navigation; a modified or non-primary
+  // click keeps the browser's own behaviour.
+  assert.ok(page.includes('<a href="#settings/{section.id}" onclick={(event) => openSection(event, section.id)}>'));
+  assert.match(page, /function openSection\(event: MouseEvent, id: SettingsSectionId\) \{[\s\S]*?event\.button !== 0[\s\S]*?event\.metaKey \|\| event\.ctrlKey \|\| event\.shiftKey \|\| event\.altKey\) return;\s*event\.preventDefault\(\);\s*surface\.go\("settings", \{ section: id \}\);/);
+  // The effect reads the arrival prop before its early return — an explicit
+  // same-link navigation changes nothing else, so that subscription is what
+  // reruns it — and the id never enters the URL the page writes.
+  assert.ok(page.indexOf("const arrivalId = navigationArrival;") < page.indexOf("if (!arrival.key) return;"));
+  assert.ok(!page.includes("location.hash") && !page.includes("pushState"));
 });
 
 test("the not-yet list follows the integrated head, and secrets clear on failure", () => {

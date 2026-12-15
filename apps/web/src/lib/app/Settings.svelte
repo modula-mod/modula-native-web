@@ -38,6 +38,7 @@
     email,
     onSignOut,
     target = null,
+    navigationArrival = 0,
     surface,
   }: {
     api: AppApi;
@@ -47,6 +48,9 @@
     email?: string | null;
     onSignOut: () => void;
     target?: SettingsSectionId | null;
+    /** The shell's in-memory explicit-navigation counter for settings.
+     *  Never part of the URL; see deepLinkArrival. */
+    navigationArrival?: number;
     surface: SurfaceProps;
   } = $props();
 
@@ -99,15 +103,21 @@
     else document.documentElement.dir = next;
     try { localStorage.setItem("modula.web.direction", next); } catch { /* layout only */ }
   }
-  // The deep link in the URL now and whether this arrival was honoured, so
-  // a later save (a switch, a theme) never scrolls the page or steals focus
-  // back — and plain settings clears it, so choosing the same section again
-  // in this same mounted instance scrolls again. Plain let, not $state:
-  // recording an arrival must never rerun this effect into a scroll loop.
-  let deepLink: DeepLinkState = { current: "", handled: false };
+  // The deep link in the URL now, the navigation arrival it came in on and
+  // whether that arrival was honoured, so a later save (a switch, a theme)
+  // never scrolls the page or steals focus back — while plain settings, a
+  // different link, or explicitly choosing the link already in the URL
+  // (a new arrival id from the shell) each scroll again in this same
+  // mounted instance. Plain let, not $state: recording an arrival must
+  // never rerun this effect into a scroll loop.
+  let deepLink: DeepLinkState = { current: "", arrival: 0, handled: false };
   $effect(() => {
     const setting = surface.params.setting;
-    const arrival = deepLinkArrival(deepLink, target, setting);
+    // Read before the early return, with target and setting: an explicit
+    // same-link navigation changes nothing else, so this is the subscription
+    // that reruns the effect for it.
+    const arrivalId = navigationArrival;
+    const arrival = deepLinkArrival(deepLink, target, setting, arrivalId);
     deepLink = arrival.state;
     if (!arrival.key) return;
     const key = arrival.key;
@@ -132,7 +142,7 @@
     ].every(Boolean);
     query = "";
     requestAnimationFrame(() => {
-      if (!deepLinkFrameLive(deepLink, key)) return; // navigated away, or already honoured
+      if (!deepLinkFrameLive(deepLink, key, arrivalId)) return; // navigated away, re-chosen, or already honoured
       const settingEl = setting ? document.getElementById(`setting-${setting}`) : null;
       const sectionEl = target ? document.getElementById(`settings-${target}`) : null;
       const step = deepLinkStep({
@@ -140,7 +150,7 @@
         sourcesSettled, sectionPending,
       });
       if (step === "wait") return; // an async arrival reruns this effect
-      deepLink = { current: key, handled: true };
+      deepLink = { current: key, arrival: arrivalId, handled: true };
       // A deep-linked setting is scrolled to and focused; the section is the
       // honest fallback once the page has settled without it (its read
       // failed, or the switch no longer exists). A family section that
@@ -186,6 +196,19 @@
   function openSetting(entry: SettingEntry) {
     query = "";
     surface.go("settings", { section: entry.section, setting: entry.id });
+  }
+  // The section nav is explicit navigation, not a plain same-hash anchor:
+  // at settings/delivery that fragment is not an element id and no
+  // hashchange fires, so the click produced no arrival at all. Routing it
+  // through surface.go bumps the shell arrival id exactly like the command
+  // and settings-search doors. The href stays the clean shareable link, and
+  // a modified or non-primary click keeps the browser's own behaviour
+  // (new tab, copy link) instead of being intercepted.
+  function openSection(event: MouseEvent, id: SettingsSectionId) {
+    if (event.defaultPrevented || event.button !== 0
+      || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    surface.go("settings", { section: id });
   }
   async function reloadSessions() {
     try { sessions = await api.accountSessions(); sessionsError = ""; }
@@ -263,7 +286,7 @@
     </label>
     <nav aria-label="Settings sections">
       {#each SETTINGS_SECTIONS as section (section.id)}
-        <a href="#settings/{section.id}">{section.label}</a>
+        <a href="#settings/{section.id}" onclick={(event) => openSection(event, section.id)}>{section.label}</a>
       {/each}
     </nav>
   </div>

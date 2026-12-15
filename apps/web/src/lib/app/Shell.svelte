@@ -171,6 +171,12 @@
   let shortcutsElement = $state<HTMLElement | null>(null);
   let shortcutsInvoker: HTMLElement | null = null;
   let settingsTarget = $state<SettingsSectionId | null>(null);
+  // In-memory only, never in the hash: bumped by every explicit navigation
+  // to settings (go below), so Settings can tell choosing the link already
+  // in the URL from a save or an async arrival. fromHash deliberately does
+  // not bump it — a hashchange means the link itself changed, or a panel
+  // closed over the same link without moving the scroll position.
+  let settingsArrival = $state(0);
   // Waiting on you has four sources, each with its own state: quiet may
   // only be said once every one of them resolved ready, and a failure is
   // named per source, never folded into one vague error or an empty.
@@ -639,6 +645,7 @@
     const hash = hashFor(next, nextParams);
     if (next === "modules") return void openPanel("modules");
     panel = null;
+    if (next === "settings") settingsArrival += 1;
     view = next; params = nextParams;
     settingsTarget = next === "settings" && nextParams.section && isSettingsSection(nextParams.section) ? nextParams.section : null;
     if (next === "identity") void loadIdentity(nextParams.handle || myHandle);
@@ -1333,6 +1340,7 @@
         email={session.account?.email}
         onSignOut={signOut}
         target={settingsTarget}
+        navigationArrival={settingsArrival}
         surface={surface()}
       />
     {/if}
