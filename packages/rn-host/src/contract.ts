@@ -21,7 +21,9 @@
 // externals — the only native seam is the NativeModulaHost TurboModule.
 // That native artifact is application/vnd.modula.react-native+javascript.
 // The web is a separately built React Native Web bundle served per
-// contribution origin, not that native artifact, but it registers exactly
+// contribution origin under its own media type,
+// application/vnd.modula.react-native-web+javascript — not that native artifact, and
+// never labelled with the native type — but it registers exactly
 // the same root name and speaks exactly this bridge envelope.
 
 export const BRIDGE_VERSION = "0.1.0";
@@ -32,6 +34,9 @@ export const CONTRIBUTION_ROOT = "ModulaContributionRoot";
 /** Native full-Metro bundle media type. The per-origin RNW build is a
  *  separate artifact and is never labelled with this. */
 export const NATIVE_RN_MEDIA_TYPE = "application/vnd.modula.react-native+javascript";
+/** The per-origin React Native Web bundle this host loads. Native hosts
+ *  refuse it; this host never accepts the native type in its place. */
+export const WEB_RN_MEDIA_TYPE = "application/vnd.modula.react-native-web+javascript";
 /** Exact runtime pins. React Native is the native pin; this repo builds
  *  React + React Native Web, and tests hold the diagnostic to them. */
 export const RUNTIME_PINS = {

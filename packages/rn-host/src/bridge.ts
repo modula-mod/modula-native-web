@@ -340,8 +340,13 @@ export class BridgeSession {
         handlers.onFail?.();
         return replyWire();
       case "surface.close":
-        handlers.onClose?.();
-        return replyWire();
+        // Exactly iOS #806 (ModulaBridge + requestSurfaceClose): data is
+        // {closed:boolean} — true only when a placement handler exists
+        // and was called, false when nothing can close this surface.
+        // Never null.
+        if (!handlers.onClose) return replyWire({ closed: false });
+        handlers.onClose();
+        return replyWire({ closed: true });
       default:
         return errorWire("UNSUPPORTED_ACTION");
     }

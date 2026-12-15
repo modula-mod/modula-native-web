@@ -5,8 +5,9 @@
 // watchdog trusts that signal. Native runs a full Metro plain-JS bundle
 // (application/vnd.modula.react-native+javascript, React/RN runtime
 // included, NativeModulaHost the only native seam); the web runs this
-// separately built RNW bundle from the contribution's own origin, with
-// the same root name and bridge envelope.
+// separately built RNW bundle (application/vnd.modula.react-native-web+javascript)
+// from the contribution's own origin, with the same root name and bridge
+// envelope.
 import { AppRegistry } from "react-native";
 import { CONTRIBUTION_ROOT } from "../../../packages/rn-host/src/contract";
 import { connectToHost } from "../../../packages/rn-host/src/client";

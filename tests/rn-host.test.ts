@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { BridgeSession, parseRecordsRequest, type SettingsStorage } from "../packages/rn-host/src/bridge";
 import { createShellBackend } from "../packages/rn-host/src/backend";
-import { CONTRIBUTION_ROOT, LIMITS, NATIVE_RN_MEDIA_TYPE, RUNTIME_PINS } from "../packages/rn-host/src/contract";
+import { CONTRIBUTION_ROOT, LIMITS, NATIVE_RN_MEDIA_TYPE, RUNTIME_PINS, WEB_RN_MEDIA_TYPE } from "../packages/rn-host/src/contract";
 import {
   SANDBOX,
   contributionContentSecurityPolicy,
@@ -71,7 +71,13 @@ test("honest diagnostics, navigation, settings and close", async () => {
     { count: 2 },
   );
   assert.deepEqual(JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data, { count: 2 });
-  assert.equal(JSON.parse(await session.handle(wire("surface.close"))).ok, true);
+  // iOS #806 shape exactly: {closed:boolean}, never null. No placement
+  // handler in this session, so nothing closed.
+  assert.deepEqual(JSON.parse(await session.handle(wire("surface.close"))), { ok: true, data: { closed: false } });
+  let closes = 0;
+  const closable = makeSession({ handlers: { onClose: () => { closes += 1; } } }).session;
+  assert.deepEqual(JSON.parse(await closable.handle(wire("surface.close"))), { ok: true, data: { closed: true } });
+  assert.equal(closes, 1);
 });
 
 test("envelope is exact: extra keys, wrong version, foreign token/module", async () => {
@@ -259,6 +265,8 @@ test("origin isolation: same origin and plain http refuse, CSP closes the networ
 test("one contribution contract: root, native media type, pins", () => {
   assert.equal(CONTRIBUTION_ROOT, "ModulaContributionRoot");
   assert.equal(NATIVE_RN_MEDIA_TYPE, "application/vnd.modula.react-native+javascript");
+  assert.equal(WEB_RN_MEDIA_TYPE, "application/vnd.modula.react-native-web+javascript");
+  assert.notEqual(WEB_RN_MEDIA_TYPE, NATIVE_RN_MEDIA_TYPE);
   assert.deepEqual(RUNTIME_PINS, { react: "19.2.3", reactNative: "0.87.1", reactNativeWeb: "0.22.0" });
   assert.equal(LIMITS.maxSettingsBytes, 65_536);
   assert.equal(LIMITS.maxSettingsKeys, 64);

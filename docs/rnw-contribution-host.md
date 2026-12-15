@@ -40,7 +40,9 @@ including the React/React Native runtime, with no host JavaScript
 externals — the only native seam is the `NativeModulaHost` TurboModule.
 That artifact is `application/vnd.modula.react-native+javascript`. The web
 is a separately built React Native Web bundle served per contribution
-origin, never labelled with the native media type, but registering
+origin under its own media type,
+`application/vnd.modula.react-native-web+javascript`, never labelled with the native
+media type (and native hosts refuse the web type), but registering
 exactly the same root, `ModulaContributionRoot` (host-owned; a package
 never supplies a component name), and speaking the same bridge envelope.
 Pins: React 19.2.3, React Native 0.87.1 (native), React Native Web 0.22.0;
@@ -52,8 +54,10 @@ exact keys, set replaces the whole object, at most 65,536 encoded bytes
 and 64 property-name keys, a cap-breaking write refused whole, and the
 reply data is the settings object itself (`{}` after clear), not a
 `{values}` wrapper. Settings live in the shell, namespaced per account
-scope and module. `surface.close` is carried in the same envelope and
-gated by grant.
+scope and module. `surface.close` is carried in the same envelope,
+gated by grant, and replies exactly iOS #806's shape: data
+`{closed: boolean}` — true only when a placement handler existed and
+was called, false when nothing can close the surface, never null.
 
 ## Origin isolation — development vs production
 
