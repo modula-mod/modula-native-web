@@ -8,11 +8,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  APP_PREFERENCE_KEYS, createFamiliesApi, focusLabel, normalizeAccessibility,
+  APP_PREFERENCE_KEYS, createFamiliesApi, createLatestRequest, focusLabel, normalizeAccessibility,
   normalizeDeletion, normalizeDelivery, normalizeExport, normalizeFocus,
   normalizeMessagingPrivacy, normalizePolicies, normalizePolicyText,
   normalizePreferences, normalizeStatus, normalizeSupport, preferencePatch,
 } from "../apps/web/src/lib/app/domains/settings-families/families";
+import { createAppApi } from "../apps/web/src/lib/app/api";
+import { ApiError } from "../packages/api-client/src/client";
 
 const prefsWire = {
   preferences: {
@@ -77,8 +79,10 @@ test("legal drafts stay drafts, status and support keep measured fields", () => 
   const docs = normalizePolicies({ documents: [{ documentId: "privacy", effectiveVersion: null,
     versions: [{ documentId: "privacy", version: "2026-10-03", status: "draft", title: "Privacy policy" }] }] });
   assert.equal(docs[0]?.effectiveVersion, null); assert.equal(docs[0]?.status, "draft");
-  assert.deepEqual(normalizePolicyText({ versions: [{ summary: "S", sections: [{ heading: "H", paragraphs: ["P"] }] }] }),
-    { summary: "S", sections: [{ heading: "H", paragraphs: ["P"] }] });
+  assert.deepEqual(normalizePolicyText({ versions: [
+    { version: "2026-09-01", status: "effective", summary: "old", sections: [] },
+    { version: "2026-10-03", status: "draft", summary: "S", sections: [{ heading: "H", paragraphs: ["P"] }] }] }),
+    { version: "2026-10-03", status: "draft", summary: "S", sections: [{ heading: "H", paragraphs: ["P"] }] });
   assert.equal(normalizeStatus({ status: "operational", checkedAt: "t",
     release: { commit: "fd79f336abcd", builtAt: null },
     components: [{ id: "api", name: "API", state: "operational" }] })?.commit, "fd79f336abcd");
@@ -116,4 +120,87 @@ test("surface has no fake doors, sinks or stored tokens", () => {
   for (const banned of ["{@html", "innerHTML", "localStorage", "sessionStorage", "Idempotency-Key\":",
     "X-Acting-Actor", "webPushEnabled", "/v1/safety/me/settings\",", "V4-STUB"])
     assert.equal(source.includes(banned), false, banned);
+});
+
+const conflict = () => new ApiError(409, "REVISION_CONFLICT", "changed elsewhere");
+
+test("a stale version refetches and retries once, choice preserved, both directions", async () => {
+  // Families copy stale: a per-type switch saved above (version 7 -> 8),
+  // then delivery patches with 7 and the deployed handler conflicts.
+  const calls: Array<[string, string, string?]> = [];
+  let patches = 0;
+  const deliveryWire = (version: number) => ({ frequency: "daily", bundleStyle: "focus", version,
+    quietHours: { enabled: true, start: "22:00", end: "07:00", timezone: "Europe/London", manualActive: false, activeNow: false } });
+  const api = createFamiliesApi({
+    authedJson: async <T>(p: string) => { calls.push(["GET", p]); return deliveryWire(8) as T; },
+    authedFetch: async (p: string, init?: { method?: string; body?: string }) => {
+      calls.push([init?.method ?? "", p, init?.body]);
+      if (++patches === 1) throw conflict();
+      return deliveryWire(9);
+    },
+  });
+  assert.equal((await api.patchDelivery({ frequency: "daily" }, 7)).version, 9);
+  assert.deepEqual(calls.map((c) => c[0]), ["PATCH", "GET", "PATCH"]);
+  assert.deepEqual(JSON.parse(calls[2]?.[2] ?? "{}"), { frequency: "daily", expectedVersion: 8 });
+
+  // Core copy stale the other way: accessibility saved below, then the theme.
+  const coreCalls: Array<[string, string?]> = [];
+  let corePatches = 0;
+  const core = createAppApi({
+    authedJson: async <T>(p: string) => { coreCalls.push([`GET ${p}`]);
+      return { mode: "light", variant: "standard", reduceMotion: true, version: 5 } as T; },
+    authedFetch: async (p: string, init?: { method?: string; body?: string }) => {
+      coreCalls.push([`${init?.method} ${p}`, init?.body]);
+      if (++corePatches === 1) throw conflict();
+      return { mode: "dark", variant: "standard", reduceMotion: true, version: 6 };
+    },
+  });
+  assert.equal((await core.patchAppearance({ mode: "dark" }, 4)).version, 6);
+  assert.deepEqual(JSON.parse(coreCalls[2]?.[1] ?? "{}"), { mode: "dark", expectedVersion: 5 });
+
+  // A second conflict is shown, not looped; other errors never retry.
+  let tries = 0;
+  const stuck = createFamiliesApi({
+    authedJson: async <T>() => ({ reduceMotion: false, reduceTransparency: false, increaseContrast: false, version: 2 }) as T,
+    authedFetch: async () => { tries += 1; throw conflict(); },
+  });
+  await assert.rejects(() => stuck.patchAccessibility({ reduceMotion: true }, 1), ApiError);
+  assert.equal(tries, 2);
+  let other = 0;
+  const broken = createFamiliesApi({
+    authedJson: async <T>() => ({}) as T,
+    authedFetch: async () => { other += 1; throw new ApiError(500, "INTERNAL", "boom"); },
+  });
+  await assert.rejects(() => broken.patchDelivery({ frequency: "daily" }, 1), ApiError);
+  assert.equal(other, 1);
+});
+
+test("malformed-but-200 reads are named errors, never an endless skeleton", async () => {
+  const api = createFamiliesApi({
+    authedJson: async <T>() => ({ surprise: true }) as T,
+    authedFetch: async () => ({ surprise: true }),
+  });
+  await assert.rejects(() => api.focus(), /your Focus in a shape/);
+  await assert.rejects(() => api.accessibility(), /accessibility choices in a shape/);
+  await assert.rejects(() => api.messagingPrivacy(), /chat privacy in a shape/);
+  await assert.rejects(() => api.publicLikes(), /public-likes choice in a shape/);
+  await assert.rejects(() => api.status(), /service status in a shape/);
+  await assert.rejects(() => api.policyText("privacy"), /that policy in a shape/);
+  await assert.rejects(() => api.patchFocus({ invisible: true }), /your Focus in a shape/);
+});
+
+test("policy reading: only the latest request may land", () => {
+  const seq = createLatestRequest();
+  const a = seq.begin(); const b = seq.begin();
+  assert.equal(seq.isCurrent(a), false); // late A never overwrites B
+  assert.equal(seq.isCurrent(b), true);
+  seq.invalidate(); // closed while in flight
+  assert.equal(seq.isCurrent(b), false);
+  const page = readFileSync("apps/web/src/lib/app/domains/settings-families/SettingsFamilies.svelte", "utf8");
+  assert.match(page, /policyError = "";/); // a new open clears the old error
+  // One save at a time means every control is disabled, not silently dropped.
+  for (const m of page.matchAll(/<(select|input) [^>]*>/g)) assert.match(m[0], /disabled=\{!!busy\}/, m[0]);
+  assert.match(page, /role="switch"[\s\S]{0,120}disabled=\{!!busy\}/);
+  assert.match(page, /role="radio"[\s\S]{0,160}disabled=\{!!busy\}/);
+  assert.ok(!page.includes('load("data"')); // export and deletion fail separately
 });

@@ -9,8 +9,8 @@
   import { appErrorMessage, longDate } from "../../api";
   import type { SurfaceProps } from "../contract";
   import {
-    BOOLEAN_PREFERENCES, BUNDLE_STYLES, FREQUENCIES, createFamiliesApi, focusLabel,
-    type Accessibility, type DataState, type Delivery, type FamilyPreferences,
+    BOOLEAN_PREFERENCES, BUNDLE_STYLES, FREQUENCIES, createFamiliesApi, createLatestRequest, focusLabel,
+    type Accessibility, type DeletionState, type Delivery, type ExportState, type FamilyPreferences,
     type Focus, type MessagingPrivacy, type PolicyDoc, type PolicyText,
     type ServiceStatus, type SupportCase,
   } from "./families";
@@ -27,10 +27,13 @@
   let focus = $state<Focus | null>(null);
   let delivery = $state<Delivery | null>(null);
   let access = $state<Accessibility | null>(null);
-  let data = $state<DataState | null>(null);
+  let exportData = $state<ExportState | null>(null);
+  let deletionData = $state<DeletionState | null>(null);
   let policies = $state<PolicyDoc[] | null>(null);
   let policyOpen = $state("");
   let policyText = $state<PolicyText | null>(null);
+  let policyError = $state("");
+  const policyRequest = createLatestRequest();
   let status = $state<ServiceStatus | null>(null);
   let cases = $state<SupportCase[] | null>(null);
   let supportEmail = $state<string | null>(null);
@@ -54,12 +57,16 @@
     load("focus", api.focus, (v) => (focus = v));
     load("delivery", api.delivery, (v) => (delivery = v));
     load("access", api.accessibility, (v) => (access = v));
-    load("data", async () => ({ ...(await api.exportState()), ...(await api.deletionState()) }), (v) => (data = v));
+    // Export and deletion fail on their own: one broken read never hides the other.
+    load("export", api.exportState, (v) => (exportData = v));
+    load("deletion", api.deletionState, (v) => (deletionData = v));
     load("legal", api.policies, (v) => (policies = v));
     load("status", api.status, (v) => (status = v));
     load("support", api.support, (v) => { cases = v.cases; supportEmail = v.email; });
   });
 
+  // One save at a time, and every control below is disabled while one is in
+  // flight — a second change is visibly unavailable, never silently dropped.
   async function run(label: string, action: () => Promise<void>) {
     if (busy) return;
     busy = label; actionError = ""; notice = "";
@@ -70,12 +77,12 @@
   const setPref = (key: (typeof BOOLEAN_PREFERENCES)[number]["key"] | "digests.timeZone" | "units.distance" | "units.temperature", value: boolean | string) =>
     run(key, async () => { prefs = await api.patchPreference(key, value); });
   const setChat = (body: Record<string, unknown>) =>
-    run("chat", async () => { chat = (await api.patchMessagingPrivacy(body, chat?.version ?? null)) ?? chat; });
+    run("chat", async () => { chat = await api.patchMessagingPrivacy(body, chat?.version ?? null); });
   const setDelivery = (body: Record<string, unknown>) =>
     run("delivery", async () => { delivery = await api.patchDelivery(body, delivery?.version ?? null); });
   function setAccess(key: "reduceMotion" | "reduceTransparency" | "increaseContrast", value: boolean) {
     void run(key, async () => {
-      access = (await api.patchAccessibility({ [key]: value }, access?.version ?? null)) ?? access;
+      access = await api.patchAccessibility({ [key]: value }, access?.version ?? null);
       if (!access) return;
       const root = document.documentElement;
       root.toggleAttribute("data-reduce-motion", access.reduceMotion);
@@ -84,10 +91,17 @@
     });
   }
   async function openPolicy(id: string) {
-    if (policyOpen === id) { policyOpen = ""; policyText = null; return; }
-    policyOpen = id; policyText = null;
-    try { policyText = await api.policyText(id); }
-    catch (e) { errors = { ...errors, legal: appErrorMessage(e) }; }
+    if (policyOpen === id) {
+      policyRequest.invalidate(); policyOpen = ""; policyText = null; policyError = ""; return;
+    }
+    const request = policyRequest.begin();
+    policyOpen = id; policyText = null; policyError = "";
+    try {
+      const text = await api.policyText(id);
+      if (policyRequest.isCurrent(request) && policyOpen === id) policyText = text;
+    } catch (e) {
+      if (policyRequest.isCurrent(request) && policyOpen === id) policyError = appErrorMessage(e);
+    }
   }
 </script>
 
@@ -95,7 +109,7 @@
   <div class="settings-row">
     <span>{label}{#if hint}<small>{hint}</small>{/if}</span>
     <button type="button" class="switch" class:on={value} role="switch" aria-checked={value}
-      aria-label={label} disabled={busy === id} onclick={toggle}><span></span></button>
+      aria-label={label} data-setting={id} disabled={!!busy} onclick={toggle}><span></span></button>
   </div>
 {/snippet}
 {#snippet familyError(key: string)}
@@ -117,7 +131,7 @@
     {/each}
     {#if prefs.values["digests.timeZone"]}
       <div class="settings-row"><label for="digest-zone">Digest time zone</label>
-        <select id="digest-zone" value={prefs.values["digests.timeZone"]}
+        <select id="digest-zone" disabled={!!busy} value={prefs.values["digests.timeZone"]}
           onchange={(e) => void setPref("digests.timeZone", e.currentTarget.value)}>
           {#each zones as zone (zone)}<option value={zone}>{zone}</option>{/each}
         </select></div>
@@ -129,7 +143,7 @@
           <span class="choice-row" role="radiogroup" aria-label={unit.label}>
             {#each unit.options as [id, text] (id)}
               <button type="button" role="radio" aria-checked={prefs.values[unit.key] === id}
-                class:on={prefs.values[unit.key] === id}
+                class:on={prefs.values[unit.key] === id} disabled={!!busy}
                 onclick={() => void setPref(unit.key, id)}>{text}</button>
             {/each}
           </span></div>
@@ -143,18 +157,18 @@
   {@render familyError("likes")}{@render familyError("chat")}
   {#if likes !== null}
     {@render switchRow("Public likes", "Other people can see what you have liked", likes, "likes",
-      () => void run("likes", async () => { likes = (await api.patchPublicLikes(!likes)) ?? likes; }))}
+      () => void run("likes", async () => { likes = await api.patchPublicLikes(!likes); }))}
   {/if}
   {#if chat}
     {@render switchRow("Read receipts", "", chat.readReceipts, "chat", () => void setChat({ readReceipts: !chat?.readReceipts }))}
     {@render switchRow("Typing indicators", "", chat.typingIndicators, "chat", () => void setChat({ typingIndicators: !chat?.typingIndicators }))}
     <div class="settings-row"><label for="presence-visibility">Who can see you are around</label>
-      <select id="presence-visibility" value={chat.presenceVisibility}
+      <select id="presence-visibility" disabled={!!busy} value={chat.presenceVisibility}
         onchange={(e) => void setChat({ presenceVisibility: e.currentTarget.value })}>
         <option value="contacts">People you chat with</option><option value="nobody">Nobody</option>
       </select></div>
     <div class="settings-row"><label for="notification-preview">Message previews in notifications</label>
-      <select id="notification-preview" value={chat.notificationPreview}
+      <select id="notification-preview" disabled={!!busy} value={chat.notificationPreview}
         onchange={(e) => void setChat({ notificationPreview: e.currentTarget.value })}>
         <option value="full">Name and message</option><option value="name_only">Name only</option><option value="none">Nothing</option>
       </select></div>
@@ -167,9 +181,9 @@
   {@render familyError("focus")}
   {#if focus}
     {@render switchRow("Invisible", "You appear offline; live typing is withdrawn at once", focus.invisible, "focus",
-      () => void run("focus", async () => { focus = (await api.patchFocus({ invisible: !focus?.invisible })) ?? focus; }))}
+      () => void run("focus", async () => { focus = await api.patchFocus({ invisible: !focus?.invisible }); }))}
     {@render switchRow("Stay Idle", "Idle even while you are around", focus.idlePinned, "focus",
-      () => void run("focus", async () => { focus = (await api.patchFocus({ idlePinned: !focus?.idlePinned })) ?? focus; }))}
+      () => void run("focus", async () => { focus = await api.patchFocus({ idlePinned: !focus?.idlePinned }); }))}
   {:else if !errors.focus}<SectionState kind="loading" rows={1} />{/if}
 </section>
 
@@ -179,13 +193,13 @@
   {#if delivery}
     {#if delivery.frequency}
       <div class="settings-row"><label for="frequency">Frequency</label>
-        <select id="frequency" value={delivery.frequency} onchange={(e) => void setDelivery({ frequency: e.currentTarget.value })}>
+        <select id="frequency" disabled={!!busy} value={delivery.frequency} onchange={(e) => void setDelivery({ frequency: e.currentTarget.value })}>
           {#each FREQUENCIES as f (f)}<option value={f}>{f[0].toUpperCase() + f.slice(1)}</option>{/each}
         </select></div>
     {/if}
     {#if delivery.bundleStyle}
       <div class="settings-row"><label for="bundle">Grouping</label>
-        <select id="bundle" value={delivery.bundleStyle} onchange={(e) => void setDelivery({ bundleStyle: e.currentTarget.value })}>
+        <select id="bundle" disabled={!!busy} value={delivery.bundleStyle} onchange={(e) => void setDelivery({ bundleStyle: e.currentTarget.value })}>
           {#each BUNDLE_STYLES as b (b)}<option value={b}>{b[0].toUpperCase() + b.slice(1)}</option>{/each}
         </select></div>
     {/if}
@@ -194,14 +208,14 @@
       {@render switchRow("Quiet hours", quiet.activeNow ? "Quiet right now" : "", quiet.enabled, "delivery",
         () => void setDelivery({ quietHours: { enabled: !quiet.enabled } }))}
       <div class="settings-row"><span>Quiet from</span><span class="times">
-        <input type="time" aria-label="Quiet hours start" value={quiet.start}
+        <input type="time" disabled={!!busy} aria-label="Quiet hours start" value={quiet.start}
           onchange={(e) => e.currentTarget.value && void setDelivery({ quietHours: { start: e.currentTarget.value } })} />
         <span aria-hidden="true">–</span>
-        <input type="time" aria-label="Quiet hours end" value={quiet.end}
+        <input type="time" disabled={!!busy} aria-label="Quiet hours end" value={quiet.end}
           onchange={(e) => e.currentTarget.value && void setDelivery({ quietHours: { end: e.currentTarget.value } })} />
       </span></div>
       <div class="settings-row"><label for="quiet-zone">Quiet-hours time zone</label>
-        <select id="quiet-zone" value={quiet.timezone} onchange={(e) => void setDelivery({ quietHours: { timezone: e.currentTarget.value } })}>
+        <select id="quiet-zone" disabled={!!busy} value={quiet.timezone} onchange={(e) => void setDelivery({ quietHours: { timezone: e.currentTarget.value } })}>
           {#each zones as zone (zone)}<option value={zone}>{zone}</option>{/each}
         </select></div>
       {@render switchRow("Do Not Disturb now", "Quiet until you turn it off", quiet.manualActive, "delivery",
@@ -222,15 +236,17 @@
 
 <section class="settings-group" id="settings-data-state" aria-label="Export and deletion state">
   <header><h3>Export and deletion</h3><p>What is already in motion. Starting either needs the app — the browser connection cannot send the protection the request requires.</p></header>
-  {@render familyError("data")}
-  {#if data}
-    <p class="settings-note">{data.exportState
-      ? `Export: ${data.exportState.toLowerCase()}${data.exportExpiresAt ? `, available until ${longDate(data.exportExpiresAt)}` : ""}.`
+  {@render familyError("export")}{@render familyError("deletion")}
+  {#if exportData}
+    <p class="settings-note">{exportData.exportState
+      ? `Export: ${exportData.exportState.toLowerCase()}${exportData.exportExpiresAt ? `, available until ${longDate(exportData.exportExpiresAt)}` : ""}.`
       : "No current export."}</p>
-    <p class="settings-note">{data.deletionState
-      ? `Deletion: ${data.deletionState.toLowerCase()}${data.deletionScheduledFor ? `, scheduled for ${longDate(data.deletionScheduledFor)}` : ""}. It can be cancelled in the app.`
-      : `No deletion requested${data.gracePeriodDays ? ` — the grace period is ${data.gracePeriodDays} days` : ""}.`}</p>
-  {:else if !errors.data}<SectionState kind="loading" rows={1} />{/if}
+  {:else if !errors.export}<SectionState kind="loading" rows={1} />{/if}
+  {#if deletionData}
+    <p class="settings-note">{deletionData.deletionState
+      ? `Deletion: ${deletionData.deletionState.toLowerCase()}${deletionData.deletionScheduledFor ? `, scheduled for ${longDate(deletionData.deletionScheduledFor)}` : ""}. It can be cancelled in the app.`
+      : `No deletion requested${deletionData.gracePeriodDays ? ` — the grace period is ${deletionData.gracePeriodDays} days` : ""}.`}</p>
+  {:else if !errors.deletion}<SectionState kind="loading" rows={1} />{/if}
 </section>
 
 <section class="settings-group" id="settings-help" aria-label="Help, legal and status">
@@ -248,8 +264,11 @@
           {policyOpen === doc.documentId ? "Close" : "Read"}</button>
       </div>
       {#if policyOpen === doc.documentId}
-        {#if policyText}
+        {#if policyError}
+          <p class="inline-error" role="alert">{policyError}</p>
+        {:else if policyText}
           <div class="policy">
+            <p class="settings-note">Reading version {policyText.version || "unnumbered"}{policyText.status ? ` (${policyText.status})` : ""}{doc.effectiveVersion && doc.effectiveVersion !== policyText.version ? ` — version ${doc.effectiveVersion} is the one in force` : ""}.</p>
             {#if policyText.summary}<p>{policyText.summary}</p>{/if}
             {#each policyText.sections as s, i (i)}
               {#if s.heading}<h4>{s.heading}</h4>{/if}
