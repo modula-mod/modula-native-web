@@ -128,11 +128,31 @@ export function searchSettings(entries: SettingEntry[], query: string): SettingE
  * effect reruns as each one lands — and only a settled page may fall back
  * to the section. Landing on the section early and never focusing the
  * setting was the bug.
+ *
+ * A section-only link needs its section, not every source: a section already
+ * on the page is honoured at once, and only a section still pending (the
+ * lazy families component has neither mounted nor failed to load) waits.
+ * Marking a cold #settings/delivery handled before that component mounted,
+ * so nothing ever scrolled, was the second bug. Once nothing is pending and
+ * the section is still absent — the import failed — the step is the named
+ * load error, never a wait for ever and never a silent nothing.
  */
 export function deepLinkStep(input: {
-  hasSetting: boolean; settingFound: boolean; sourcesSettled: boolean;
-}): "setting" | "section" | "wait" {
+  hasSetting: boolean;
+  settingFound: boolean;
+  sectionFound: boolean;
+  /** Every source a setting anchor can arrive with has answered or failed,
+   *  the lazy families component included for a family target. */
+  sourcesSettled: boolean;
+  /** The section itself may still arrive: a family section whose lazy
+   *  component has neither mounted nor failed to load. */
+  sectionPending: boolean;
+}): "setting" | "section" | "fallback" | "wait" {
   if (input.settingFound) return "setting";
-  if (!input.hasSetting) return "section";
-  return input.sourcesSettled ? "section" : "wait";
+  if (input.hasSetting) {
+    if (!input.sourcesSettled) return "wait";
+    return input.sectionFound ? "section" : "fallback";
+  }
+  if (input.sectionFound) return "section";
+  return input.sectionPending ? "wait" : "fallback";
 }

@@ -74,8 +74,18 @@
     "feed-digests", "privacy", "focus", "delivery", "accessibility", "data-state", "help",
   ];
   let families = $state<FamilyAvailability | null>(null);
+  // The import itself failed. Without this a family deep link would wait
+  // for ever on a component that is never coming; with it, the link settles
+  // on the named load error below.
+  let familiesFailed = $state(false);
   function setFamilies(next: FamilyAvailability) {
     if (JSON.stringify(families) !== JSON.stringify(next)) families = next;
+  }
+  function loadFamilies() {
+    return import("./domains/settings-families/SettingsFamilies.svelte").catch((e) => {
+      familiesFailed = true;
+      throw e; // the await block still shows the named error
+    });
   }
 
   function setDensity(next: Density) {
@@ -103,25 +113,37 @@
     // An array, not &&: short-circuiting would leave later sources
     // unsubscribed and the effect would never rerun when they land.
     const familyTarget = target !== null && FAMILY_SECTIONS.includes(target);
+    // Only a family section can still be missing from the page, and only
+    // until its lazy component mounts (it reports availability on mount,
+    // before its reads answer) or its import fails. A core section is
+    // already rendered, so its link never waits for the families.
+    const sectionPending = familyTarget && !families && !familiesFailed;
     const sourcesSettled = [
       !!appearance || !!appearanceError, !!prefs || !!prefsError,
       !!notifications || !!notificationsError, !!sessions || !!sessionsError,
       !!totp || !!totpError,
-      // A family deep link also waits for the lazy families component.
-      !familyTarget || !!families,
+      // A family deep link also waits for the lazy families component —
+      // mounted or failed, either settles it.
+      !familyTarget || !!families || familiesFailed,
     ].every(Boolean);
     query = "";
     requestAnimationFrame(() => {
       if (deepLinkHandled === key) return;
       const settingEl = setting ? document.getElementById(`setting-${setting}`) : null;
-      const step = deepLinkStep({ hasSetting: !!setting, settingFound: !!settingEl, sourcesSettled });
+      const sectionEl = target ? document.getElementById(`settings-${target}`) : null;
+      const step = deepLinkStep({
+        hasSetting: !!setting, settingFound: !!settingEl, sectionFound: !!sectionEl,
+        sourcesSettled, sectionPending,
+      });
       if (step === "wait") return; // an async arrival reruns this effect
       deepLinkHandled = key;
       // A deep-linked setting is scrolled to and focused; the section is the
       // honest fallback once the page has settled without it (its read
-      // failed, or the switch no longer exists).
+      // failed, or the switch no longer exists). A family section that
+      // never arrived lands on the named load error, not on nothing.
       const el = step === "setting" ? settingEl
-        : (target ? document.getElementById(`settings-${target}`) : null);
+        : step === "section" ? sectionEl
+        : familyTarget ? document.getElementById("settings-families-error") : null;
       el?.scrollIntoView({ block: "start" });
       if (step === "setting" && el instanceof HTMLElement) el.focus({ preventScroll: true });
     });
@@ -445,15 +467,17 @@
   </section>
   {/if}
 
-  {#await import("./domains/settings-families/SettingsFamilies.svelte") then module}
+  {#await loadFamilies() then module}
     {@const SettingsFamilies = module.default}
     <SettingsFamilies {...surface} sections={visibleFamilySections} onAvailability={setFamilies} />
   {:catch}
-    <SectionState
-      kind="error"
-      title="Some settings did not load"
-      message="Those extra settings could not be fetched. Everything else on this page still works."
-    />
+    <div id="settings-families-error" class="setting-anchor">
+      <SectionState
+        kind="error"
+        title="Some settings did not load"
+        message="Those extra settings could not be fetched. Everything else on this page still works."
+      />
+    </div>
   {/await}
 
   {#if visible("not-yet")}

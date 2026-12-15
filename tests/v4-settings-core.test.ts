@@ -146,16 +146,46 @@ test("recovery codes are registered only when their anchor renders", () => {
 });
 
 test("a cold deep link waits for async anchors, then falls back honestly", () => {
-  assert.equal(deepLinkStep({ hasSetting: true, settingFound: false, sourcesSettled: false }), "wait");
-  assert.equal(deepLinkStep({ hasSetting: true, settingFound: true, sourcesSettled: false }), "setting");
-  assert.equal(deepLinkStep({ hasSetting: true, settingFound: false, sourcesSettled: true }), "section");
-  assert.equal(deepLinkStep({ hasSetting: false, settingFound: false, sourcesSettled: false }), "section");
+  assert.equal(deepLinkStep({ hasSetting: true, settingFound: false, sectionFound: true, sourcesSettled: false, sectionPending: false }), "wait");
+  assert.equal(deepLinkStep({ hasSetting: true, settingFound: true, sectionFound: true, sourcesSettled: false, sectionPending: false }), "setting");
+  assert.equal(deepLinkStep({ hasSetting: true, settingFound: false, sectionFound: true, sourcesSettled: true, sectionPending: false }), "section");
+  // A core section is already on the page, so its link is honoured at once —
+  // it does not wait for the async sources or the lazy families.
+  assert.equal(deepLinkStep({ hasSetting: false, settingFound: false, sectionFound: true, sourcesSettled: false, sectionPending: false }), "section");
   const page = readFileSync("apps/web/src/lib/app/Settings.svelte", "utf8");
   // The effect subscribes to every async source (array, not short-circuit &&)
   // and honours a link once, so a later save never steals focus back.
   for (const source of ["appearance", "prefs", "notifications", "sessions", "totp"])
     assert.match(page, new RegExp(`!!${source} \\|\\| !!${source}Error|!!${source} \\|\\| !!`));
   assert.match(page, /deepLinkHandled === key/);
+});
+
+test("a cold family section link waits for the lazy component, and import failure falls back", () => {
+  // Section-only, families not yet mounted: WAIT, not handled. Returning
+  // "section" here was the bug — the frame found no element, marked the
+  // link handled, and nothing scrolled when the component arrived.
+  assert.equal(deepLinkStep({ hasSetting: false, settingFound: false, sectionFound: false, sourcesSettled: false, sectionPending: true }), "wait");
+  // Mounted: the section is on the page and is honoured even while the core
+  // reads are still in flight.
+  assert.equal(deepLinkStep({ hasSetting: false, settingFound: false, sectionFound: true, sourcesSettled: false, sectionPending: false }), "section");
+  // Import failure, section-only: nothing is pending any more, so the link
+  // settles at once on the named load error instead of waiting for ever.
+  assert.equal(deepLinkStep({ hasSetting: false, settingFound: false, sectionFound: false, sourcesSettled: false, sectionPending: false }), "fallback");
+  // Setting-specific family link: waits while the import is pending, and a
+  // failed import settles the sources, so it falls back rather than hanging.
+  assert.equal(deepLinkStep({ hasSetting: true, settingFound: false, sectionFound: false, sourcesSettled: false, sectionPending: true }), "wait");
+  assert.equal(deepLinkStep({ hasSetting: true, settingFound: false, sectionFound: false, sourcesSettled: true, sectionPending: false }), "fallback");
+  const page = readFileSync("apps/web/src/lib/app/Settings.svelte", "utf8");
+  // The wiring those states depend on: only a family section is ever
+  // pending, a failed import is recorded and settles the wait, the fallback
+  // is a real named element, and a link is marked handled only after the
+  // wait is over — so it is honoured exactly once.
+  assert.ok(page.includes("const sectionPending = familyTarget && !families && !familiesFailed;"));
+  assert.ok(page.includes("!familyTarget || !!families || familiesFailed"));
+  assert.match(page, /\.catch\(\(e\) => \{\s*familiesFailed = true;/);
+  assert.ok(page.includes('id="settings-families-error"'));
+  assert.ok(page.includes('document.getElementById("settings-families-error")'));
+  assert.match(page, /if \(step === "wait"\) return;[^\n]*\n\s*deepLinkHandled = key;/);
 });
 
 test("the not-yet list follows the integrated head, and secrets clear on failure", () => {
