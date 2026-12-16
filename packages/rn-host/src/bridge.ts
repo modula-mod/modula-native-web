@@ -392,7 +392,7 @@ export class BridgeSession {
   private requestTimes: number[] = [];
   private actionTimes: Record<string, number[]> = {};
   private inFlight = 0;
-  private revoked = false;
+  private revokedFlag = false;
   ready = false;
 
   constructor(config: BridgeSessionConfig) {
@@ -444,11 +444,17 @@ export class BridgeSession {
   /** Account change, uninstall, revocation, teardown: nothing is admitted
    *  and no in-flight reply is delivered after this. */
   revoke(): void {
-    this.revoked = true;
+    this.revokedFlag = true;
+  }
+
+  /** Read-only, for the mounter: a dead session must not be handed its
+   *  token context again by a late frame load. */
+  get revoked(): boolean {
+    return this.revokedFlag;
   }
 
   private live(renew: boolean): "ok" | "expired" | "revoked" {
-    if (this.revoked) return "revoked";
+    if (this.revokedFlag) return "revoked";
     try {
       const isAccountCurrent = this.config.handlers.isAccountCurrent;
       // A supplied check confirms the account only with exact true:

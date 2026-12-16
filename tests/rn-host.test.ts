@@ -1919,3 +1919,84 @@ test("mounted surface answers only a message carrying exactly one reply port", a
     }
   }
 });
+
+test("mounted surface never re-sends its token context after revocation", async () => {
+  // The load listener sent the context -- surface token included --
+  // unconditionally. A frame that loaded (or reloaded) after the
+  // session was revoked, after the ready watchdog revoked it, or after
+  // teardown still received the token context, even though teardown
+  // promises no reply is delivered to a dead surface and a revoked
+  // session admits nothing. A reload of a live surface still needs its
+  // context, so only the dead paths close.
+  let onLoad: (() => void) | undefined;
+  const sent: { data: unknown; origin: string }[] = [];
+  const frameWindow = {
+    postMessage: (data: unknown, origin: string) => void sent.push({ data, origin }),
+  };
+  const iframe = {
+    title: "",
+    referrerPolicy: "",
+    src: "",
+    style: { cssText: "" },
+    contentWindow: frameWindow,
+    setAttribute: () => {},
+    addEventListener: (_type: string, fn: () => void) => void (onLoad = fn),
+    remove: () => {},
+  };
+  for (const [name, value] of [
+    ["location", { origin: "https://app.modula.digital" }],
+    ["document", { createElement: () => iframe }],
+    ["window", { addEventListener: () => {}, removeEventListener: () => {} }],
+  ] as const) {
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+  try {
+    const mount = (session: BridgeSession, extra: object = {}) =>
+      mountContribution({ appendChild: () => {} } as unknown as HTMLElement, {
+        url: "https://modules.modula.digital/x",
+        session,
+        title: "Diagnostic",
+        ...extra,
+      });
+    const load = () => {
+      if (!onLoad) throw new Error("host never listened for the frame load");
+      onLoad();
+    };
+
+    const { session } = makeSession();
+    const mounted = mount(session);
+    load();
+    load();
+    assert.equal(sent.length, 2);
+    assert.equal(sent[0]?.origin, "https://modules.modula.digital");
+    assert.equal(
+      (sent[0]?.data as { context: { surfaceToken: string } }).context.surfaceToken,
+      TOKEN,
+    );
+    session.revoke();
+    load();
+    assert.equal(sent.length, 2);
+    mounted.teardown();
+    load();
+    assert.equal(sent.length, 2);
+
+    // The watchdog revoking a surface that never said ready is the same
+    // dead session: a late load gets no context either.
+    let watchdogFired = false;
+    const late = mount(makeSession().session, {
+      readyWatchdogMs: 1,
+      onWatchdog: () => void (watchdogFired = true),
+    });
+    for (let attempt = 0; attempt < 100 && !watchdogFired; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(watchdogFired, true);
+    load();
+    assert.equal(sent.length, 2);
+    late.teardown();
+  } finally {
+    for (const name of ["location", "document", "window"]) {
+      Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});
