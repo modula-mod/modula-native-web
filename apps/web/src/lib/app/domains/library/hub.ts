@@ -177,6 +177,20 @@ export const normalizeGubicLibrary = (v: unknown): GubicLibraryRow[] =>
     game: r.game && typeof r.game === "object" ? normalizeGubicGame(r.game) : null,
   })).filter((x) => x.gameId);
 
+/** The library row's detail door, or "" when there is none. The contract
+ *  (web-gubic-contract-20261216, shared summary DTO) has district, detail
+ *  and library all embedding the exact same summary, whose gameId is a
+ *  string, and detail returns that bare summary — so the embedded
+ *  summary id, like the catalogue row's, is the detail door. The row's
+ *  own gameId is not proven identical for a legacy or alias row, so it
+ *  stays the library identity (key, favourite, hide, remove) and is
+ *  never opened as a listing. The summary normaliser rejects a blank or
+ *  non-string id to "" and returns any other id verbatim, exactly as the
+ *  detail normaliser reads it, so a malformed embedded id offers no
+ *  door instead of falling back to the unproven row id. */
+export const libraryDetailGameId = (r: GubicLibraryRow): string =>
+  r.game?.gameId ?? "";
+
 /** App history in words, only the facts the server sent. */
 export function libraryStats(r: GubicLibraryRow): string {
   const parts: string[] = [];
@@ -340,8 +354,10 @@ export function createGubicApi(session: SessionLike) {
     // the id opened, raw against raw: the path alone is encoded, and the
     // contract str helper rejects blanks but returns the value untrimmed,
     // so a case or whitespace difference is a mismatch, never silently
-    // made equal. Doors only open an id the server itself listed, so an
-    // exact check rejects no legitimately canonicalised listing. A record
+    // made equal. Both doors open a summary DTO id the server itself
+    // listed — the catalogue row's, and the library row's embedded
+    // summary id rather than its unproven row id (libraryDetailGameId) —
+    // and detail returns that same bare summary. A record
     // for another game is unreadable here, so it lands in the isolated
     // detail error with retry rather than rendering as the opened game or
     // as an empty one, and the listing behind it stays intact. The

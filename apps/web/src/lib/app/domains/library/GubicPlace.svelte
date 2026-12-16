@@ -12,7 +12,7 @@
   import { createRequestSequencer } from "../../requests";
   import type { Gubic } from "../../v3";
   import { achievementWhen, gameAchievementLine, gameAvailability, gameRelease,
-    gubicFilterEmpty, libraryStats,
+    gubicFilterEmpty, libraryDetailGameId, libraryStats,
     type GubicAchievements, type GubicApi, type GubicGameAchievements,
     type GubicGameDetail, type GubicLibraryRow } from "./hub";
 
@@ -264,6 +264,7 @@
     {:else}
       <ul class="rows">
         {#each library as r (r.gameId)}
+          {@const detailGameId = libraryDetailGameId(r)}
           <li class="row">
             <span class="art" aria-hidden="true"><Icon name="spark" size={24} /></span>
             <span class="words">
@@ -272,8 +273,10 @@
             </span>
             <span class="actions">
               {#if r.game}
-                <button type="button" class="quiet" aria-label="Details for {r.game.title}"
-                  onclick={() => loadDetail(r.gameId)}>Details</button>
+                {#if detailGameId}
+                  <button type="button" class="quiet" aria-label="Details for {r.game.title}"
+                    onclick={() => loadDetail(detailGameId)}>Details</button>
+                {/if}
                 <button type="button" class="quiet" disabled={!!busy} aria-pressed={r.favourite}
                   aria-label="{r.favourite ? "Remove favourite" : "Favourite"} {r.game.title}"
                   onclick={() => patch(r, { favourite: !r.favourite })}>

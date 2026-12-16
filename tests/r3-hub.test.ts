@@ -6,7 +6,7 @@ import type { Installed, Product } from "../apps/web/src/lib/app/api";
 import {
   achievementWhen, catalogueEmpty, createGubicApi, createHubDetailApi, discoverSections,
   gameAchievementLine, gameAvailability, gameRelease, gubicDoorNote, gubicFilterEmpty,
-  hubRail, isVerified, libraryStats,
+  hubRail, isVerified, libraryDetailGameId, libraryStats,
   normalizeGubicAchievements, normalizeGubicGameAchievements, normalizeGubicGameDetail,
   normalizeGubicLibrary,
   normalizeRelationships,
@@ -458,4 +458,34 @@ test("game detail API: mismatched gameId is an isolated error, never the opened 
   assert.ok(gubic.indexOf("This game did not load")
     < gubic.indexOf('loadingLabel="Loading this game"'));
   assert.match(gubic, /retry=\{\(\) => loadDetail\(detailId\)\}/);
+});
+
+test("library detail door is the embedded summary id, never the row id", () => {
+  const rows = normalizeGubicLibrary({ items: [
+    // A legacy or alias row: the contract does not prove the row id and
+    // the embedded summary id identical, and detail returns the same
+    // bare summary the library embeds, so only the embedded id opens.
+    { gameId: "legacy-alias", game: { gameId: "lantern", title: "Lantern" } },
+    { gameId: "same", game: { gameId: "same", title: "Same" } },
+    { gameId: "unlisted", game: null },
+    // A malformed embedded id offers no door, never a row-id fallback.
+    { gameId: "blank", game: { gameId: "   ", title: "Blank" } },
+    { gameId: "missing", game: { title: "Missing" } },
+    { gameId: "numeric", game: { gameId: 7, title: "Numeric" } },
+    { gameId: "array", game: [] },
+  ] });
+  assert.deepEqual(rows.map(libraryDetailGameId),
+    ["lantern", "same", "", "", "", "", ""]);
+  // The row id remains the library identity, untouched by the door.
+  assert.equal(rows[0].gameId, "legacy-alias");
+  // No DOM harness exists in this repo, so the door wiring is pinned in
+  // source: the button is gated on the helper and opens only its id,
+  // while favourite, hide and remove keep acting on the row.
+  const gubic = readFileSync("apps/web/src/lib/app/domains/library/GubicPlace.svelte", "utf8");
+  assert.match(gubic, /\{@const detailGameId = libraryDetailGameId\(r\)\}/);
+  assert.match(gubic,
+    /\{#if detailGameId\}\s*<button[^>]*aria-label="Details for \{r\.game\.title\}"\s*onclick=\{\(\) => loadDetail\(detailGameId\)\}>Details<\/button>\s*\{\/if\}/);
+  assert.doesNotMatch(gubic, /loadDetail\(r\.gameId\)/);
+  assert.match(gubic, /api\.setLibrary\(row\.gameId, p\)/);
+  assert.match(gubic, /api\.removeFromLibrary\(r\.gameId\)/);
 });
