@@ -5,6 +5,7 @@
   // unhonoured appearance fields). Each family loads and fails on its own:
   // a failed read is an error, never an empty or a default toggle.
   import { onMount } from "svelte";
+  import Icon from "../../Icon.svelte";
   import SectionState from "../../SectionState.svelte";
   import { appErrorMessage, longDate } from "../../api";
   import type { SurfaceProps } from "../contract";
@@ -69,6 +70,9 @@
     // Export and deletion fail on their own: one broken read never hides the other.
     load("export", api.exportState, (v) => (exportData = v));
     load("deletion", api.deletionState, (v) => (deletionData = v));
+    // api.policies itself refuses duplicate documentIds (families.ts), the
+    // same one-row-per-document check as the public legal page: a malformed
+    // list fails this family honestly, never a keyed-list collision.
     load("legal", api.policies, (v) => (policies = v));
     load("status", api.status, (v) => (status = v));
     load("support", api.support, (v) => { cases = v.cases; supportEmail = v.email; });
@@ -142,7 +146,7 @@
 
 {#if show("feed-digests")}
 <section class="settings-group" id="settings-feed-digests" aria-label="Feed, digests and units"><span id="setting-feed-digests" tabindex="-1" class="setting-anchor"></span>
-  <header><h3>Feed, digests and units</h3><p>Saved on your account and shared with the app. Stored values, never assumed defaults.</p></header>
+  <header><h3><span class="tile teal" aria-hidden="true"><Icon name="mail" size={16} /></span>Feed, digests and units</h3><p>Saved on your account and shared with the app. Stored values, never assumed defaults.</p></header>
   {@render familyError("prefs")}
   {#if prefs}
     {#each BOOLEAN_PREFERENCES as item (item.key)}
@@ -177,7 +181,7 @@
 
 {#if show("privacy")}
 <section class="settings-group" id="settings-privacy" aria-label="Privacy"><span id="setting-privacy" tabindex="-1" class="setting-anchor"></span>
-  <header><h3>Privacy</h3><p>Chat choices apply in the app too — they are your account's, not this browser's.</p></header>
+  <header><h3><span class="tile lav" aria-hidden="true"><Icon name="eye" size={16} /></span>Privacy</h3><p>Chat choices apply in the app too — they are your account's, not this browser's.</p></header>
   {@render familyError("likes")}{@render familyError("chat")}
   {#if likes !== null}
     {@render switchRow("Public likes", "Other people can see what you have liked", likes, "likes",
@@ -203,7 +207,7 @@
 
 {#if show("focus")}
 <section class="settings-group" id="settings-focus" aria-label="Focus"><span id="setting-focus" tabindex="-1" class="setting-anchor"></span>
-  <header><h3>Focus</h3><p>{focus ? `Right now: ${focusLabel(focus.effectiveStatus)}.` : "How you appear to other people."} Do Not Disturb is quiet hours, below.</p></header>
+  <header><h3><span class="tile green" aria-hidden="true"><Icon name="target" size={16} /></span>Focus</h3><p>{focus ? `Right now: ${focusLabel(focus.effectiveStatus)}.` : "How you appear to other people."} Do Not Disturb is quiet hours, below.</p></header>
   {@render familyError("focus")}
   {#if focus}
     {@render switchRow("Invisible", "You appear offline; live typing is withdrawn at once", focus.invisible, "focus",
@@ -216,7 +220,7 @@
 
 {#if show("delivery")}
 <section class="settings-group" id="settings-delivery" aria-label="Notification delivery"><span id="setting-delivery" tabindex="-1" class="setting-anchor"></span>
-  <header><h3>Notification delivery</h3><p>How often, how grouped, and when modula stays quiet. Browser push is not offered — this web app makes no push subscription.</p></header>
+  <header><h3><span class="tile red" aria-hidden="true"><Icon name="activity" size={16} /></span>Notification delivery</h3><p>How often, how grouped, and when modula stays quiet. Browser push is not offered — this web app makes no push subscription.</p></header>
   {@render familyError("delivery")}
   {#if delivery}
     {#if delivery.frequency}
@@ -255,7 +259,7 @@
 
 {#if show("accessibility")}
 <section class="settings-group" id="settings-accessibility" aria-label="Accessibility"><span id="setting-accessibility" tabindex="-1" class="setting-anchor"></span>
-  <header><h3>Accessibility</h3><p>The choices this web shell really honours, shared with the app. Text size, bold text, surfaces and accents are app-only until the web honours them.</p></header>
+  <header><h3><span class="tile teal" aria-hidden="true"><Icon name="identity" size={16} /></span>Accessibility</h3><p>The choices this web shell really honours, shared with the app. Text size, bold text, surfaces and accents are app-only until the web honours them.</p></header>
   {@render familyError("access")}
   {#if access}
     {@render switchRow("Reduce motion", "", access.reduceMotion, "reduceMotion", () => setAccess("reduceMotion", !access?.reduceMotion))}
@@ -267,7 +271,7 @@
 
 {#if show("data-state")}
 <section class="settings-group" id="settings-data-state" aria-label="Export and deletion state"><span id="setting-data-state" tabindex="-1" class="setting-anchor"></span>
-  <header><h3>Export and deletion</h3><p>What is already in motion. Starting either needs the app — the browser connection cannot send the protection the request requires.</p></header>
+  <header><h3><span class="tile amber" aria-hidden="true"><Icon name="save" size={16} /></span>Export and deletion</h3><p>What is already in motion. Starting either needs the app — the browser connection cannot send the protection the request requires.</p></header>
   {@render familyError("export")}{@render familyError("deletion")}
   {#if exportData}
     <p class="settings-note">{exportData.exportState
@@ -284,7 +288,7 @@
 
 {#if show("help")}
 <section class="settings-group" id="settings-help" aria-label="Help, legal and status"><span id="setting-help" tabindex="-1" class="setting-anchor"></span>
-  <header><h3>Help, legal and status</h3><p>Measured status, the real policy texts, and your support cases.</p></header>
+  <header><h3><span class="tile lav" aria-hidden="true"><Icon name="flag" size={16} /></span>Help, legal and status</h3><p>Measured status, the real policy texts, and your support cases.</p></header>
   {@render familyError("status")}{@render familyError("legal")}{@render familyError("support")}
   {#if status}
     <p class="settings-note">modula is {status.status}{status.commit ? ` · server ${status.commit}` : ""}{status.checkedAt ? ` · checked ${longDate(status.checkedAt)}` : ""}.</p>
