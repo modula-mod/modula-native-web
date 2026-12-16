@@ -181,6 +181,43 @@ test("parsers refuse a response that is not the contract", () => {
   assert.throws(() => parseApplicationView({ application: detailRow, history: [{ eventId: "x" }] }));
 });
 
+test("parsers refuse duplicate identities the screen keys its lists by", () => {
+  // App.svelte keys the queue by applicationId and the history by eventId,
+  // so a repeated id is not a renderable answer: Svelte errors on the
+  // duplicate key instead of the console showing its honest contract
+  // message, and the reviewer cannot tell which copy is the real one.
+  assert.throws(
+    () => parseQueuePage({ applications: [queueRow, { ...queueRow, handle: "fixture.copy" }], nextCursor: null }),
+    /could not read/,
+  );
+  const event = {
+    eventId: "event-1",
+    type: "application_created",
+    fromState: "unverified",
+    toState: "pending",
+    reason: null,
+    createdAt: "2026-12-15T09:00:00.000Z",
+  };
+  assert.throws(
+    () => parseApplicationView({ application: detailRow, history: [event, { ...event, type: "review_deny" }] }),
+    /could not read/,
+  );
+  // Distinct identities still parse, in the server's order.
+  const page = parseQueuePage({
+    applications: [queueRow, { ...queueRow, applicationId: "application-fixture-2", handle: "fixture.other" }],
+    nextCursor: null,
+  });
+  assert.deepEqual(page.applications.map((item) => item.applicationId), [
+    "application-fixture-1",
+    "application-fixture-2",
+  ]);
+  const view = parseApplicationView({
+    application: detailRow,
+    history: [event, { ...event, eventId: "event-2", type: "review_start_review" }],
+  });
+  assert.deepEqual(view.history.map((item) => item.eventId), ["event-1", "event-2"]);
+});
+
 test("labels stay honest about types, handles and appeal history", () => {
   assert.equal(typeLabel("organization"), "Organisation");
   assert.equal(typeLabel("official_module_developer"), "Official module developer");

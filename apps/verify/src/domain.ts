@@ -396,6 +396,14 @@ function revision(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : null;
 }
 
+/** The screen keys its queue by applicationId and its history by
+ *  eventId, so a repeated id is not a renderable answer — and the
+ *  reviewer could not tell which copy is real. Refuse it here, where
+ *  the honest contract message comes from, not in the renderer. */
+function hasDuplicateIds(ids: string[]): boolean {
+  return new Set(ids).size !== ids.length;
+}
+
 function parseQueueApplication(value: unknown): QueueApplication | null {
   const row = record(value);
   if (!row) return null;
@@ -427,6 +435,9 @@ export function parseQueuePage(value: unknown): QueuePage {
   if (!page || !Array.isArray(page.applications)) throw new ContractError("a queue");
   const applications = page.applications.map(parseQueueApplication);
   if (applications.some((item) => item === null)) throw new ContractError("a queue");
+  if (hasDuplicateIds((applications as QueueApplication[]).map((item) => item.applicationId))) {
+    throw new ContractError("a queue");
+  }
   const nextCursor = nullableText(page.nextCursor);
   if (nextCursor === undefined || (nextCursor !== null && !/^[A-Za-z0-9_-]+$/.test(nextCursor))) {
     throw new ContractError("a queue");
@@ -474,6 +485,9 @@ export function parseApplicationView(value: unknown): ApplicationView {
   if (!view || !Array.isArray(view.history)) throw new ContractError("an application");
   const history = view.history.map(parseHistoryEvent);
   if (history.some((event) => event === null)) throw new ContractError("an application history");
+  if (hasDuplicateIds((history as HistoryEvent[]).map((event) => event.eventId))) {
+    throw new ContractError("an application history");
+  }
   return { application: parseApplicationDetail(view.application), history: history as HistoryEvent[] };
 }
 
