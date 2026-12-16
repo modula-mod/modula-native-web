@@ -2862,3 +2862,77 @@ test("client request params that encode to a non-object reject locally, never a 
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("client request actions that do not encode to a string reject locally, never a deniable wire", async () => {
+  // The encoded params are already held to the bridge shape, but the
+  // action was not: JSON silently drops an undefined, function or symbol
+  // action from untyped code, and keeps a null, number, boolean, array or
+  // object one, so the client posted an envelope with no action or a
+  // non-string action -- not the exact wire this client speaks, and a
+  // wire the host could only answer REQUEST_DENIED instead of the stable
+  // local ENCODING_FAILED every other unencodable request gets. Nothing
+  // is posted to the shell. A string action is unchanged, including one
+  // outside the typed vocabulary, whose answer stays the host's.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: { type: "modula.host.context", context: makeSession().session.context() },
+    });
+    const host = await connecting;
+
+    const unencodable: unknown[] = [
+      undefined,
+      () => "settings.own",
+      Symbol("settings.own"),
+      null,
+      42,
+      true,
+      ["settings.own"],
+      { action: "settings.own" },
+      { toJSON: () => 42 },
+      { toJSON: () => undefined },
+    ];
+    for (const action of unencodable) {
+      await assert.rejects(
+        host.request(action as "settings.own", { operation: "get" }),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    assert.equal(await host.request("settings.own", { operation: "get" }), null);
+    assert.equal(await host.request("finance.pay" as "settings.own"), null);
+    assert.equal(sent.length, 2);
+    assert.equal(JSON.parse(sent[0] as string).action, "settings.own");
+    assert.equal(JSON.parse(sent[1] as string).action, "finance.pay");
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

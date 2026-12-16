@@ -211,9 +211,18 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
             // scalar leaves a params field the host could only deny.
             // The encoded wire itself is checked, so toJSON runs
             // only once, and a dropped or reshaped field fails the
-            // same way an unencodable value already does.
+            // same way an unencodable value already does. The action
+            // is held to the same wire: JSON drops an undefined,
+            // function or symbol action from untyped code and keeps a
+            // null, scalar, array or object one, neither of which is
+            // the string action the bridge speaks. Which strings are
+            // supported or granted stays the host's answer.
             const encoded: unknown = JSON.parse(wire);
-            if (!isPlainObject(encoded) || !isPlainObject(encoded["params"])) {
+            if (
+              !isPlainObject(encoded) ||
+              typeof encoded["action"] !== "string" ||
+              !isPlainObject(encoded["params"])
+            ) {
               throw new Error("The host request could not be encoded");
             }
           } catch {
