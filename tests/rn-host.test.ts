@@ -1013,3 +1013,103 @@ test("client context fails closed unless it is an exact session context", async 
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("BridgeSession config fails closed at construction, contract shapes only", async () => {
+  // Nothing the contract allows is newly refused: a legacy-only
+  // collection name, unsupported and identity grants, empty strings
+  // where no format is stated, a finite text scale outside any bounds
+  // nobody stated, and storage carrying more than the seam.
+  const { session, seen } = makeSession({
+    collections: ["Note_1.2:3"],
+    grantedCapabilities: [...GRANTS, "identity.userID", "haptics.selection"],
+    accountScope: "",
+    signedIn: false,
+    environment: { colorScheme: "light", oled: true, accent: "", reduceMotion: true, textScale: -1 },
+    userID: "",
+    initialPath: "",
+    limits: { maxSharePerWindow: 0, maxLogPerWindow: -1 },
+  });
+  assert.deepEqual(session.context(), {
+    surfaceToken: TOKEN,
+    moduleID: "digital.modula.diagnostic",
+    bridgeVersion: "0.1.0",
+    environment: { colorScheme: "light", oled: true, accent: "", reduceMotion: true, textScale: -1 },
+    userID: "",
+    signedIn: false,
+    initialPath: "",
+  });
+  assert.equal(JSON.parse(await session.handle(wire("backend.records.list", { collection: "Note_1.2:3" }))).ok, true);
+  assert.match(seen[0] ?? "", /records\/Note_1\.2:3\?/);
+  assert.equal(await code(session.handle(wire("haptics.selection"))), "UNSUPPORTED_ACTION");
+  const bare = makeSession({
+    collections: [], grantedCapabilities: [], handlers: {}, surfaceToken: undefined,
+    userID: null, initialPath: null,
+  }).session;
+  assert.match(bare.surfaceToken, /^[0-9a-f]{64}$/);
+  assert.equal(bare.context().userID, null);
+
+  // An off-contract shell config throws here, naming the field and not
+  // its value, instead of building a session whose context the client
+  // refuses until it times out.
+  const environment = { colorScheme: "dark", oled: false, accent: "#2f6fed", reduceMotion: false, textScale: 1 };
+  const { textScale: _dropped, ...shortEnvironment } = environment;
+  const cases: [Record<string, unknown>, string][] = [
+    ...["", "a", "Digital.modula", "1digital", 42, null, undefined].map(
+      (moduleID) => [{ moduleID }, "moduleID"] as [Record<string, unknown>, string],
+    ),
+    ...["note", [42], ["a/b"], [".."], [""], new Array(1), null].map(
+      (collections) => [{ collections }, "collections"] as [Record<string, unknown>, string],
+    ),
+    ...["diagnostics.ready", [42], new Array(1), null].map(
+      (grantedCapabilities) =>
+        [{ grantedCapabilities }, "grantedCapabilities"] as [Record<string, unknown>, string],
+    ),
+    [{ accountScope: 42 }, "accountScope"],
+    [{ accountScope: null }, "accountScope"],
+    [{ signedIn: 1 }, "signedIn"],
+    [{ signedIn: "true" }, "signedIn"],
+    ...[
+      null, [], "dark", shortEnvironment, { ...environment, extra: 1 },
+      { ...environment, colorScheme: "sepia" }, { ...environment, oled: 1 },
+      { ...environment, reduceMotion: null }, { ...environment, accent: 42 },
+      { ...environment, textScale: "1" }, { ...environment, textScale: Number.NaN },
+      { ...environment, textScale: Number.POSITIVE_INFINITY },
+    ].map((value) => [{ environment: value }, "environment"] as [Record<string, unknown>, string]),
+    [{ userID: 42 }, "userID"],
+    [{ userID: {} }, "userID"],
+    [{ initialPath: false }, "initialPath"],
+    [{ initialPath: [] }, "initialPath"],
+    [{ handlers: null }, "handlers"],
+    [{ handlers: [] }, "handlers"],
+    [{ handlers: { onReady: true } }, "handlers.onReady"],
+    [{ handlers: { backend: "fetch" } }, "handlers.backend"],
+    [{ handlers: { isAccountCurrent: null } }, "handlers.isAccountCurrent"],
+    [{ handlers: { settingsStorage: {} } }, "handlers.settingsStorage"],
+    [
+      { handlers: { settingsStorage: { read: () => null, write: () => {} } } },
+      "handlers.settingsStorage",
+    ],
+    [{ surfaceToken: null }, "surfaceToken"],
+    [{ surfaceToken: "A".repeat(64) }, "surfaceToken"],
+    [{ surfaceToken: TOKEN.slice(1) }, "surfaceToken"],
+    [{ now: 42 }, "now"],
+    [{ now: null }, "now"],
+    ...[
+      null, [], { maxRequestByte: 1 }, { maxRequestBytes: Number.NaN },
+      { maxRequestBytes: Number.POSITIVE_INFINITY }, { maxRequestBytes: "3" },
+      { maxRequestBytes: undefined },
+    ].map((limits) => [{ limits }, "limits"] as [Record<string, unknown>, string]),
+  ];
+  for (const [change, field] of cases) {
+    assert.throws(
+      () => makeSession(change as never),
+      { message: `Invalid BridgeSession config: ${field}` },
+      JSON.stringify(change),
+    );
+  }
+  for (const config of [null, [], "config", 42]) {
+    assert.throws(() => new BridgeSession(config as never), {
+      message: "Invalid BridgeSession config: config",
+    });
+  }
+});

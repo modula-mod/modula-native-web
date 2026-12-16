@@ -211,6 +211,99 @@ export function parseRoute(params: Record<string, unknown>): HostRoute | null {
   }
 }
 
+/** Fail at construction, not as a context the client rightly refuses
+ *  until its 20-second wait expires. Only rules already in the contract
+ *  or this session's use are checked: the module and surface-token rules
+ *  the client applies, the environment exactly as context() sends it
+ *  (accent a plain string, textScale finite, no invented format or
+ *  bounds), and the declared types of the rest. A collection outside
+ *  validID can never address records on either record path, but the
+ *  stricter v1 record-type rule is not imposed here because the legacy
+ *  path accepts more. Capabilities are strings only — an unknown or
+ *  unsupported grant must still answer UNSUPPORTED_ACTION, not stop a
+ *  mount — and accountScope, userID and initialPath carry no format
+ *  beyond their types. Limit overrides must name a real limit and be
+ *  finite, since NaN or infinity would silently disable a comparison;
+ *  no bounds are invented for them. Extra config or handler properties
+ *  are structural and never sent, so they are left alone; the
+ *  environment is exact because it is sent verbatim. The error names
+ *  the field, never its value. */
+function validateBridgeSessionConfig(value: unknown): asserts value is BridgeSessionConfig {
+  function invalid(field: string): never {
+    throw new Error(`Invalid BridgeSession config: ${field}`);
+  }
+  if (!isPlainObject(value)) invalid("config");
+  if (!validModuleID(value["moduleID"])) invalid("moduleID");
+  const collections = value["collections"];
+  if (!Array.isArray(collections) || !Array.from(collections).every((item) => validID(item))) {
+    invalid("collections");
+  }
+  const capabilities = value["grantedCapabilities"];
+  if (
+    !Array.isArray(capabilities) ||
+    !Array.from(capabilities).every((item) => typeof item === "string")
+  ) {
+    invalid("grantedCapabilities");
+  }
+  if (typeof value["accountScope"] !== "string") invalid("accountScope");
+  if (typeof value["signedIn"] !== "boolean") invalid("signedIn");
+  const environment = value["environment"];
+  if (
+    !isPlainObject(environment) ||
+    !exactKeys(environment, ["colorScheme", "oled", "accent", "reduceMotion", "textScale"]) ||
+    (environment["colorScheme"] !== "light" && environment["colorScheme"] !== "dark") ||
+    typeof environment["oled"] !== "boolean" ||
+    typeof environment["accent"] !== "string" ||
+    typeof environment["reduceMotion"] !== "boolean" ||
+    typeof environment["textScale"] !== "number" ||
+    !Number.isFinite(environment["textScale"])
+  ) {
+    invalid("environment");
+  }
+  for (const field of ["userID", "initialPath"] as const) {
+    const item = value[field];
+    if (item !== undefined && item !== null && typeof item !== "string") invalid(field);
+  }
+  const handlers = value["handlers"];
+  if (!isPlainObject(handlers)) invalid("handlers");
+  for (const field of [
+    "onReady", "onDataReady", "onFail", "onNavigate", "onClose",
+    "onResizeRequest", "onShare", "onLog", "backend", "isAccountCurrent",
+  ] as const) {
+    if (handlers[field] !== undefined && typeof handlers[field] !== "function") {
+      invalid(`handlers.${field}`);
+    }
+  }
+  const storage = handlers["settingsStorage"];
+  if (
+    storage !== undefined &&
+    (!isPlainObject(storage) ||
+      ["read", "write", "remove"].some((field) => typeof storage[field] !== "function"))
+  ) {
+    invalid("handlers.settingsStorage");
+  }
+  const surfaceToken = value["surfaceToken"];
+  if (
+    surfaceToken !== undefined &&
+    (typeof surfaceToken !== "string" || !/^[0-9a-f]{64}$/.test(surfaceToken))
+  ) {
+    invalid("surfaceToken");
+  }
+  if (value["now"] !== undefined && typeof value["now"] !== "function") invalid("now");
+  const limits = value["limits"];
+  if (limits !== undefined) {
+    if (
+      !isPlainObject(limits) ||
+      Object.entries(limits).some(
+        ([key, limit]) =>
+          !Object.hasOwn(LIMITS, key) || typeof limit !== "number" || !Number.isFinite(limit),
+      )
+    ) {
+      invalid("limits");
+    }
+  }
+}
+
 export class BridgeSession {
   readonly surfaceToken: string;
   private readonly config: BridgeSessionConfig;
@@ -224,6 +317,7 @@ export class BridgeSession {
   ready = false;
 
   constructor(config: BridgeSessionConfig) {
+    validateBridgeSessionConfig(config);
     this.config = config;
     this.limits = { ...LIMITS, ...config.limits };
     this.now = config.now ?? Date.now;
