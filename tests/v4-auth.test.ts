@@ -132,15 +132,21 @@ test("legal drafts read publicly and stay drafts (fixtures, not production)", as
   // Duplicate server titles still get distinct headings and control
   // names (the h2, Read/Close and Try again pins above all read
   // displayTitles[i], never the raw title): titles differing only by
-  // case or surrounding whitespace share one key, a unique title
-  // returns unchanged, duplicates take their deterministic position
-  // among that key in list order, and the taken set (seeded with the
-  // unique keys) stops a generated name colliding, even in another
-  // case or with surrounding whitespace, with a literal one. The
+  // case, whitespace (surrounding or internal runs, folded to one
+  // space) or unicode normalisation form (NFC, reapplied after
+  // lowercasing) share one key, a unique title returns unchanged --
+  // the folding never rewrites a displayed unique title -- duplicates
+  // take their deterministic position among that key in list order,
+  // and the taken set (seeded with the unique keys) stops a generated
+  // name colliding, even under any of those folded differences, with
+  // a literal one. Punctuation and locale-specific casing stay
+  // unfolded (no locale casing, no compatibility normalisation). The
   // disambiguation itself uses no document id. Source pins only, as
-  // above: no rendered or screen-reader proof.
+  // above: they do not execute the algorithm, and there is no rendered
+  // or screen-reader proof here.
   const displayTitles = page.slice(page.indexOf("const displayTitles"), page.indexOf("async function load()"));
-  assert.match(displayTitles, /const titleKey = \(title: string\) => title\.trim\(\)\.toLowerCase\(\);/);
+  assert.match(displayTitles, /const titleKey = \(title: string\) => title\.normalize\("NFC"\)\.trim\(\)\.replace\(\/\\s\+\/g, " "\)\.toLowerCase\(\)\.normalize\("NFC"\);/);
+  assert.doesNotMatch(displayTitles, /toLocaleLowerCase|NFKC|NFKD/);
   assert.match(displayTitles, /counts\.set\(titleKey\(doc\.title\), \(counts\.get\(titleKey\(doc\.title\)\) \?\? 0\) \+ 1\)/);
   assert.match(displayTitles, /new Set\(docs\.filter\(\(doc\) => counts\.get\(titleKey\(doc\.title\)\) === 1\)\.map\(\(doc\) => titleKey\(doc\.title\)\)\)/);
   assert.match(displayTitles, /if \(count === 1\) return doc\.title;/);

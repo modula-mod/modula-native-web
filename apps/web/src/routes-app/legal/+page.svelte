@@ -24,15 +24,17 @@
   // stays neutral instead of asserting a status nobody has stated.
   const draftOnly = $derived(loadState === "ready" && nothingInForce(docs));
   // Headings and control names must tell documents apart even if the
-  // server returns the same title twice. Titles differing only by case
-  // or surrounding whitespace can sound the same, so they count as one
-  // title here. A unique title stays exactly as stated; duplicates get
-  // their position among that title in list order, skipping any name a
-  // unique title (or an earlier duplicate) already uses, compared the
-  // same case- and surrounding-whitespace-insensitive way. The
+  // server returns the same title twice. Titles differing only by case,
+  // whitespace (surrounding or internal runs) or unicode normalisation
+  // form can sound the same, so they count as one title here. That
+  // folding is for the grouping and collision key only: a unique title
+  // stays exactly as stated, and duplicates get their position among
+  // that title in list order, skipping any name a unique title (or an
+  // earlier duplicate) already uses, compared the same folded way.
+  // Punctuation and locale-specific casing are not folded. The
   // disambiguation itself uses no document id.
   const displayTitles = $derived.by(() => {
-    const titleKey = (title: string) => title.trim().toLowerCase();
+    const titleKey = (title: string) => title.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase().normalize("NFC");
     const counts = new Map<string, number>();
     for (const doc of docs) counts.set(titleKey(doc.title), (counts.get(titleKey(doc.title)) ?? 0) + 1);
     const taken = new Set(docs.filter((doc) => counts.get(titleKey(doc.title)) === 1).map((doc) => titleKey(doc.title)));
