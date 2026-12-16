@@ -98,8 +98,12 @@ test("lazy extras on working pages fail contained and honest, never uncaught", (
   // unfetchable chunk would take down the working page around the extra.
   const shell = readFileSync("apps/web/src/lib/app/Shell.svelte", "utf8");
   const settings = readFileSync("apps/web/src/lib/app/Settings.svelte", "utf8");
+  // R3 moved the identity surface into its own lazy page; the extra section
+  // stays a contained lazy import inside it, with the same honest catch.
+  const identity = readFileSync(
+    "apps/web/src/lib/app/domains/identity/IdentityPage.svelte", "utf8");
   for (const [source, marker] of [
-    [shell, "IdentityExtra.svelte"],
+    [identity, "IdentityExtra.svelte"],
     [settings, "SettingsFamilies.svelte"],
     [shell, "./Surfaces.svelte"],
   ] as const) {

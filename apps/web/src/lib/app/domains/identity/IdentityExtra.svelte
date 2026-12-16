@@ -1,5 +1,7 @@
 <script lang="ts">
-  // B11 identity depth, in the slot B1 wired above the identity tabs.
+  // B11 identity depth, inside the identity block above the shelf:
+  // kind and links where they belong, Block/Mute reachable without
+  // scrolling a feed, the owner's doors one disclosure away.
   // Everything reads the deployed fd79f336 contract through identity.ts.
   // Each section owns its state: a failed read says so and offers its own
   // retry, never an empty. Own-account panels load only when opened, so an
@@ -277,6 +279,7 @@
   {:else if depth.value}
     {@const identity = depth.value}
     {@const links = visibleLinks(identity, own)}
+    {#if identity.page || identity.kind !== "person"}
     <p class="kind">
       <span class="chip">{kindLabel(identity.kind, identity.page)}</span>
       {#if identity.page?.verifiedOrganisation}<span class="chip">Verified organisation</span>{/if}
@@ -284,6 +287,7 @@
         <span class="chip">{identity.page.teamCount.toLocaleString("en-GB")} affiliated</span>
       {/if}
     </p>
+    {/if}
     {#if identity.page?.about}<p class="page-about" dir="auto">{identity.page.about}</p>{/if}
     {#if links.length || identity.page?.links.length}
       <ul class="links" aria-label="Links">
@@ -373,6 +377,8 @@
   {/if}
 
   {#if own && depth.value}
+    <details class="owner">
+    <summary>Focus, pages and safety</summary>
     <nav class="panels" aria-label="Your identity">
       {#each [["focus", "Focus"], ["settings", "Identity settings"], ["pages", "Pages and affiliations"], ["safety", "Blocked and muted"], ["verification", "Verification"]] as [id, label]}
         <button class="act" class:on={panel === id} type="button" aria-expanded={panel === id} onclick={() => openPanel(id)}>
@@ -541,6 +547,7 @@
         {/if}
       </div>
     {/if}
+    </details>
   {/if}
 
   {#if notice}<p class="notice" role="status">{notice}</p>{/if}
@@ -548,15 +555,25 @@
 </section>
 
 <style>
-  .extra { display: grid; gap: 0.75rem; padding-block: 0.75rem 1rem; }
+  .extra { display: grid; gap: 0.5rem; padding-block: 0.5rem 0; }
+  .owner { border-block-end: 0.5px solid var(--separator); }
+  .owner > summary { min-block-size: 52px; font-size: 0.9375rem; }
+  .safety { padding-block: 0.25rem; }
   .kind, .links, .safety, .panels, .row-actions {
     display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0;
   }
-  .chip {
-    padding: 0.25rem 0.65rem; border: 1px solid var(--separator);
-    border-radius: 999px; background: var(--elevated); color: var(--text-2);
-    font-size: 0.85rem; font-weight: 600;
+  /* R3: kind is a quiet line, doors are settings rows, nothing here is a
+     bordered card or a pill stack (map-3 delta 6). */
+  .chip { color: var(--text-2); font-size: 0.8125rem; font-weight: 600; }
+  .panels { display: grid; gap: 0; }
+  .panels .act {
+    display: flex; align-items: center; justify-content: space-between;
+    min-block-size: 52px; padding: 0 4px; border: 0; border-radius: 0;
+    border-block-end: 0.5px solid var(--separator); background: none;
+    font-size: 0.9375rem; text-align: start;
   }
+  .panels .act::after { content: "›"; color: var(--text-3); font-size: 1.25rem; }
+  .panels .act.on { background: none; color: var(--accent-strong); }
   .page-about { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
   .links { list-style: none; padding: 0; }
   .links a {
@@ -581,10 +598,8 @@
     outline: 3px solid var(--accent); outline-offset: 2px;
   }
   .text-act { padding: 0; border: 0; background: none; color: var(--accent-strong); }
-  .about, .domain-card {
-    border: 1px solid var(--separator); border-radius: var(--radius-m);
-    background: var(--surface); padding: 0.75rem 1rem;
-  }
+  .about { border-block-end: 0.5px solid var(--separator); }
+  .domain-card { padding-block: 0.75rem 1rem; }
   summary { min-block-size: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
   dl { display: grid; gap: 0.6rem; margin: 0.5rem 0 0; }
   dl div { display: grid; grid-template-columns: minmax(7rem, 10rem) 1fr; gap: 0.75rem; }
