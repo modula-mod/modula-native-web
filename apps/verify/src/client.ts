@@ -453,6 +453,13 @@ export class VerifyClient {
     if (input.state && page.applications.some((application) => application.state !== input.state)) {
       throw new ContractError("a queue");
     }
+    // A next cursor echoing the one sent is not a next page: Next would
+    // reload this same page while the page number climbed, for as long
+    // as the reviewer kept pressing it. Refuse it rather than render a
+    // queue that never advances.
+    if (input.cursor && page.nextCursor === input.cursor) {
+      throw new ContractError("a queue");
+    }
     return page;
   }
 

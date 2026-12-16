@@ -433,6 +433,25 @@ test("a filtered queue answer containing another state is refused", async () => 
   );
 });
 
+test("a queue answer echoing the sent cursor is refused", async () => {
+  let nextCursor: string | null = "Y3Vyc29y";
+  const h = await signedIn(() => envelope({ applications: [queueRow], nextCursor }));
+  // Well formed, but Next would reload this same page while the page
+  // number climbed, for as long as the reviewer kept pressing it.
+  await assert.rejects(
+    () => h.client.listApplications({ cursor: "Y3Vyc29y" }),
+    (error: unknown) => error instanceof ContractError,
+  );
+  // An advancing cursor and the end of the queue are plain successes,
+  // and the same cursor is a real next page when none was sent.
+  nextCursor = "bmV4dA";
+  assert.equal((await h.client.listApplications({ cursor: "Y3Vyc29y" })).nextCursor, "bmV4dA");
+  nextCursor = null;
+  assert.equal((await h.client.listApplications({ cursor: "Y3Vyc29y" })).nextCursor, null);
+  nextCursor = "Y3Vyc29y";
+  assert.equal((await h.client.listApplications()).nextCursor, "Y3Vyc29y");
+});
+
 test("a well-formed answer about a different application is refused", async () => {
   const other = { ...detailRow, applicationId: "application-fixture-2", handle: "fixture.other" };
   const h = await signedIn((call) =>
