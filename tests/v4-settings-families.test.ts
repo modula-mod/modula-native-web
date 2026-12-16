@@ -114,6 +114,31 @@ test("API sends exact paths and bodies, versions only where the handler honours 
   ]);
 });
 
+test("families policies read itself refuses duplicate ids, no caller wrap needed", async () => {
+  // Real exported read over fixtures, not a pin: a direct caller of
+  // createFamiliesApi(...).policies() must get the same honest failure as
+  // the public legal page, never a raw list with a repeated documentId.
+  const paths: string[] = [];
+  const read = (documents: unknown[]) => createFamiliesApi({
+    authedJson: async <T>(p: string) => { paths.push(p); return { documents } as T; },
+    authedFetch: async () => { throw new Error("read only"); },
+  }).policies();
+  const row = (documentId: string, title = documentId, effectiveVersion: string | null = null) =>
+    ({ documentId, effectiveVersion,
+       versions: [{ version: "d1", status: "draft", title }] });
+  assert.deepEqual((await read([row("terms"), row("privacy")])).map((d) => d.documentId),
+    ["terms", "privacy"]);
+  assert.deepEqual(await read([]), []);
+  // Exact ids only: case-different ids are different keys and addresses.
+  assert.equal((await read([row("terms"), row("Terms")])).length, 2);
+  await assert.rejects(() => read([row("terms"), row("terms")]),
+    /policy texts in a shape this web app does not recognise/);
+  // Conflicting duplicates fail too -- no row is chosen over the other.
+  await assert.rejects(() => read([row("terms", "Terms"), row("terms", "Other", "v2"), row("privacy")]),
+    /policy texts in a shape/);
+  assert.ok(paths.length > 0 && paths.every((p) => p === "/v1/legal/policies"));
+});
+
 test("surface has no fake doors, sinks or stored tokens", () => {
   const dir = new URL("../apps/web/src/lib/app/domains/settings-families/", import.meta.url);
   const source = ["families.ts", "SettingsFamilies.svelte"].map((f) => readFileSync(new URL(f, dir), "utf8")).join("\n");

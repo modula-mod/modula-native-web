@@ -225,6 +225,25 @@ export function normalizePolicies(v: unknown): PolicyDoc[] {
       title: str(latest.title) ?? documentId, status: str(latest.status) ?? "", version: str(latest.version) ?? "" }];
   });
 }
+/**
+ * One row per document, or an honest unreadable list. The server builds
+ * this list from a Set of documentIds and the detail route is addressed
+ * by documentId alone (register-legal-policy-routes.ts), so two rows with
+ * the same id can never be two distinct documents a person could open
+ * separately -- the response is malformed. Refuse the whole list rather
+ * than pick a row to keep: the duplicates could disagree on title or on
+ * what is in force, and silently dropping one could hide that, while
+ * rendering both would collide on the keyed list and the title record.
+ * Exact ids only: the normaliser does not trim or fold ids, so ids that
+ * differ at all are different keys and different detail addresses.
+ * It lives beside the normaliser so every policies read applies it --
+ * the families api below and the public legal api, which already imports
+ * from here -- and no caller can take a raw list by using a read directly.
+ */
+export function requireUniquePolicies(docs: PolicyDoc[]): PolicyDoc[] {
+  const unique = new Set(docs.map((d) => d.documentId)).size === docs.length;
+  return requireShape(unique ? docs : null, "the policy texts");
+}
 export interface PolicyText {
   version: string; status: string; summary: string;
   sections: Array<{ heading: string; paragraphs: string[] }>;
@@ -301,7 +320,7 @@ export function createFamiliesApi(session: SessionLike) {
         "expectedVersion", (v) => normalizeAccessibility(v)?.version ?? null)), "your accessibility choices"),
     exportState: async () => normalizeExport(await get("/v1/account/data-exports/current")),
     deletionState: async () => normalizeDeletion(await get("/v1/account/deletion-requests/current")),
-    policies: async () => normalizePolicies(await get("/v1/legal/policies")),
+    policies: async () => requireUniquePolicies(normalizePolicies(await get("/v1/legal/policies"))),
     policyText: async (id: string) =>
       requireShape(normalizePolicyText(await get(`/v1/legal/policies/${enc(id)}`)), "that policy"),
     status: async () => requireShape(normalizeStatus(await get("/v1/status")), "the service status"),

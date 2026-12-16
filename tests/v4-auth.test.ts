@@ -18,8 +18,10 @@ import {
   pendingChallenge, rememberChallenge, resetTokenFromSearch, validCode,
 } from "../apps/web/src/lib/app/domains/auth/auth";
 import {
-  createLegalApi, nothingInForce, policyStatusLabel, requireUniquePolicies,
+  createLegalApi, nothingInForce, policyStatusLabel,
 } from "../apps/web/src/lib/app/domains/auth/legal";
+import { requireUniquePolicies }
+  from "../apps/web/src/lib/app/domains/settings-families/families";
 
 function stub(data: unknown, calls: { url: string; body?: string }[] = []): FetchFn {
   return async (url, init) => {
@@ -197,12 +199,12 @@ test("duplicate policy ids are an unreadable list, never a dropped row", async (
     /policy texts in a shape/);
   await assert.rejects(() => wire([row("Terms"), row("Other", "v2")]),
     /policy texts in a shape/);
-  // Source pin only (no DOM harness): settings runs the same check on its
-  // legal read, so its keyed list gets the same honest failure.
+  // Source pin only (no DOM harness): settings takes the families read
+  // itself, which now carries the check (proved on the real read in
+  // v4-settings-families), with no second wrap to drift from it.
   const settings = src("lib/app/domains/settings-families/SettingsFamilies.svelte");
-  assert.match(settings, /import \{ requireUniquePolicies \} from "\.\.\/auth\/legal";/);
-  assert.match(settings,
-    /load\("legal", async \(\) => requireUniquePolicies\(await api\.policies\(\)\), \(v\) => \(policies = v\)\);/);
+  assert.match(settings, /load\("legal", api\.policies, \(v\) => \(policies = v\)\);/);
+  assert.equal(settings.includes("requireUniquePolicies"), false);
 });
 
 test("verify and resend use challenge shapes, resend decoy included", async () => {

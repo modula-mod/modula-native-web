@@ -16,6 +16,7 @@ import {
   normalizePolicies,
   normalizePolicyText,
   requireShape,
+  requireUniquePolicies,
   type PolicyDoc,
   type PolicyText,
 } from "../settings-families/families";
@@ -33,23 +34,6 @@ export function policyStatusLabel(doc: PolicyDoc): string {
 /** True only when every listed document has nothing in force. */
 export const nothingInForce = (docs: PolicyDoc[]) =>
   docs.length > 0 && docs.every((d) => !d.effectiveVersion);
-
-/**
- * One row per document, or an honest unreadable list. The server builds
- * this list from a Set of documentIds and the detail route is addressed
- * by documentId alone (register-legal-policy-routes.ts), so two rows with
- * the same id can never be two distinct documents a person could open
- * separately -- the response is malformed. Refuse the whole list rather
- * than pick a row to keep: the duplicates could disagree on title or on
- * what is in force, and silently dropping one could hide that, while
- * rendering both would collide on the keyed list and the title record.
- * Exact ids only: the normaliser does not trim or fold ids, so ids that
- * differ at all are different keys and different detail addresses.
- */
-export function requireUniquePolicies(docs: PolicyDoc[]): PolicyDoc[] {
-  const unique = new Set(docs.map((d) => d.documentId)).size === docs.length;
-  return requireShape(unique ? docs : null, "the policy texts");
-}
 
 const platformFetch: FetchFn = (input, init) =>
   fetch(input, init as RequestInit) as unknown as ReturnType<FetchFn>;

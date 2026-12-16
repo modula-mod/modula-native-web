@@ -16,7 +16,6 @@
     type Focus, type MessagingPrivacy, type PolicyDoc, type PolicyText,
     type ServiceStatus, type SupportCase,
   } from "./families";
-  import { requireUniquePolicies } from "../auth/legal";
 
   // B1 integration props: which sections settings search is showing (the
   // component stays mounted and loaded even when none match, so search
@@ -71,10 +70,10 @@
     // Export and deletion fail on their own: one broken read never hides the other.
     load("export", api.exportState, (v) => (exportData = v));
     load("deletion", api.deletionState, (v) => (deletionData = v));
-    // Same one-row-per-document check as the public legal page: duplicate
-    // ids are a malformed list and fail this family honestly, never a
-    // keyed-list collision or a silently dropped row.
-    load("legal", async () => requireUniquePolicies(await api.policies()), (v) => (policies = v));
+    // api.policies itself refuses duplicate documentIds (families.ts), the
+    // same one-row-per-document check as the public legal page: a malformed
+    // list fails this family honestly, never a keyed-list collision.
+    load("legal", api.policies, (v) => (policies = v));
     load("status", api.status, (v) => (status = v));
     load("support", api.support, (v) => { cases = v.cases; supportEmail = v.email; });
   });
