@@ -106,14 +106,19 @@ function recordsQueryOperation(
   let mediaRoles: string[] = [];
   if (params["mediaRoles"] !== undefined) {
     const roles = params["mediaRoles"];
+    const roleKeys = Array.isArray(roles) ? Object.keys(roles) : [];
     if (
       !Array.isArray(roles) ||
       roles.length < 1 ||
       roles.length > 4 ||
       // Dense and exact: every() skips array holes, so a sparse array
       // would otherwise join into an empty role; stray properties are
-      // not part of the declared shape either.
-      Object.keys(roles).length !== roles.length ||
+      // not part of the declared shape either. A count alone is not
+      // enough, because one hole plus one stray enumerable property
+      // compensates exactly: the enumerable keys themselves must be
+      // precisely the canonical indices 0 to length - 1.
+      roleKeys.length !== roles.length ||
+      roleKeys.some((key, index) => key !== String(index)) ||
       !roles.every((role) => typeof role === "string" && MEDIA_ROLE.test(role)) ||
       new Set(roles).size !== roles.length
     ) {

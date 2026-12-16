@@ -581,6 +581,49 @@ test("records.query mediaRoles and continueWatching fail closed at every bound",
   const stray: string[] & { extra?: string } = ["poster"];
   stray.extra = "cover";
   assert.equal(parse({ collection: "note", mediaRoles: stray }), null);
+  // A key count alone can be compensated: one hole plus one stray
+  // enumerable property has exactly length keys. Every prototype-ish
+  // or non-canonical stray key must still refuse the whole query,
+  // with and without continue watching, never emit an empty role.
+  for (const strayKey of [
+    "extra", "__proto__", "constructor", "prototype", "-1", "01",
+    "1.0", " 1", "length2", "toString",
+  ]) {
+    const compensated: unknown[] = [];
+    compensated.length = 2;
+    compensated[1] = "poster";
+    Object.defineProperty(compensated, strayKey, { value: "cover", enumerable: true });
+    assert.equal(Object.keys(compensated).length, compensated.length, strayKey);
+    assert.equal(parse({ collection: "note", mediaRoles: compensated }), null, strayKey);
+    assert.equal(
+      parse({ collection: "note", mediaRoles: compensated, continueWatching: true }),
+      null,
+      strayKey,
+    );
+  }
+  const compensatedFour: unknown[] = [];
+  compensatedFour.length = 4;
+  compensatedFour[1] = "a";
+  compensatedFour[2] = "b";
+  compensatedFour[3] = "c";
+  Object.defineProperty(compensatedFour, "extra", { value: "cover", enumerable: true });
+  assert.equal(parse({ collection: "note", mediaRoles: compensatedFour }), null);
+  assert.equal(
+    parse({ collection: "note", mediaRoles: compensatedFour, continueWatching: true }),
+    null,
+  );
+  const compensatedTwice: unknown[] = [];
+  compensatedTwice.length = 4;
+  compensatedTwice[2] = "poster";
+  compensatedTwice[3] = "cover";
+  Object.defineProperty(compensatedTwice, "extra", { value: "still", enumerable: true });
+  Object.defineProperty(compensatedTwice, "01", { value: "still", enumerable: true });
+  assert.equal(parse({ collection: "note", mediaRoles: compensatedTwice }), null);
+  // Exact canonical indices leave legitimate arrays alone, frozen or not.
+  assert.notEqual(
+    parse({ collection: "note", mediaRoles: Object.freeze(["poster", "cover-2"]) }),
+    null,
+  );
 });
 
 test("records.query replies strip governed media ids and URLs", async () => {
