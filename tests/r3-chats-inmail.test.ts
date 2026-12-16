@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { dayLabel, joins, listTime, unreadLabel } from "../apps/web/src/lib/app/domains/chats/thread";
+import { clock, dayLabel, joins, listTime, unreadLabel } from "../apps/web/src/lib/app/domains/chats/thread";
 import type { ChatMessage } from "../apps/web/src/lib/app/domains/chats/chats";
 
 const msg = (over: Partial<ChatMessage> = {}): ChatMessage => ({
@@ -21,7 +21,10 @@ test("R3 times are concise and unread caps at 99+", () => {
   assert.equal(listTime("2026-12-16T10:05:00Z", now, "UTC"), "10:05");
   assert.match(listTime("2026-12-01T10:05:00Z", now, "UTC"), /1 Dec/);
   assert.equal(dayLabel("2026-12-16T01:00:00Z", now, "UTC"), "Today");
+  assert.equal(dayLabel("2026-12-15T10:00:00Z", now, "UTC"), "Yesterday");
+  assert.match(listTime("2025-12-01T10:05:00Z", now, "UTC"), /1 Dec 2025/);
   assert.equal(listTime("nope", now), "");
+  assert.equal(clock("nope"), "");
   assert.equal(unreadLabel(150), "99+");
 });
 test("R3 keeps the encryption boundary and no HTML sink", () => {
@@ -33,4 +36,21 @@ test("R3 keeps the encryption boundary and no HTML sink", () => {
   assert.ok(chats.includes('if (!isStandard(row)) {'));
   assert.ok(!chats.includes("{@html}") && !mail.includes("{@html}"));
   assert.ok(chats.includes("Standard chat — stored by modula, not encrypted"));
+});
+
+test("R3 unread is read aloud, targets are 44px, mail reply stays in flow", () => {
+  const chats = readFileSync("apps/web/src/lib/app/domains/chats/Chats.svelte", "utf8");
+  const mail = readFileSync("apps/web/src/lib/app/domains/inmail/InMail.svelte", "utf8");
+  // A generic span has no accessible name: unread must be real text.
+  assert.ok(!/class="badge[^"]*" aria-label/.test(chats));
+  assert.ok(chats.includes('<span class="visually-hidden">{c.unreadCount} unread</span>'));
+  assert.ok(chats.includes('<span class="visually-hidden">{c.unreadCount ? "1 unread" : "Marked unread"}</span>'));
+  assert.ok(mail.includes('<span class="dot"><span class="visually-hidden">Unread</span></span>'));
+  for (const rule of [/\.emoji-row button \{[^}]*min-inline-size: 44px/,
+    /\.reactions button \{[^}]*min-inline-size: 44px; min-block-size: 44px/,
+    /\.replying button \{[^}]*min-inline-size: 44px/]) assert.match(chats, rule);
+  assert.match(chats, /\.emoji-row \{[^}]*flex-wrap: wrap/);
+  // The five-row editor is never stuck over the letter being read.
+  assert.ok(!/\.reply \{[^}]*position: (sticky|fixed)/.test(mail));
+  assert.ok(mail.includes("await api.reply(t.id, replyBody, key)"));
 });

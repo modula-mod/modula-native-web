@@ -695,9 +695,9 @@
               {/if}
             </div>
             {#if c.unreadCount > 1}
-              <span class="badge" aria-label="{c.unreadCount} unread">{unreadLabel(c.unreadCount)}</span>
+              <span class="badge"><span aria-hidden="true">{unreadLabel(c.unreadCount)}</span><span class="visually-hidden">{c.unreadCount} unread</span></span>
             {:else if c.unreadCount === 1 || c.markedUnread}
-              <span class="badge dot" aria-label={c.unreadCount ? "1 unread" : "Marked unread"}></span>
+              <span class="badge dot"><span class="visually-hidden">{c.unreadCount ? "1 unread" : "Marked unread"}</span></span>
             {/if}
             {@render options(c)}
           </li>
@@ -758,8 +758,8 @@
   .options-menu { position: absolute; inset-inline-end: 0; z-index: var(--z-menu); display: grid; min-inline-size: 180px; padding: 6px; border-radius: var(--radius-m); background: var(--surface); box-shadow: var(--shadow-high), inset 0 0 0 0.7px color-mix(in srgb, var(--text-1) 9%, transparent); }
   .options-menu button, .actions > button, .replying button, .handle { min-block-size: 44px; border: 0; background: none; padding: 0 12px; font: inherit; font-size: 0.9375rem; color: var(--text-1); text-align: start; border-radius: var(--radius-s); }
   .options-menu button:hover, .actions > button:hover { background: var(--elevated); }
-  .emoji-row { display: flex; }
-  .emoji-row button { padding: 0 7px; }
+  .emoji-row { display: flex; flex-wrap: wrap; max-inline-size: 132px; }
+  .emoji-row button { min-inline-size: 44px; padding: 0; text-align: center; }
   button.danger { color: var(--danger); font-weight: 650; }
   .conv-head { display: flex; gap: 10px; align-items: center; padding-block-end: 10px; border-block-end: 1px solid var(--separator); }
   .conv-who { flex: 1; min-inline-size: 0; }
@@ -786,7 +786,7 @@
   blockquote { margin: 0 0 8px; padding: 6px 10px; border-radius: 12px; background: color-mix(in srgb, currentColor 10%, transparent); font-size: 0.875rem; overflow-wrap: anywhere; }
   .meta { margin: 3px 12px 0; color: var(--text-3); font-size: 0.6875rem; font-variant-numeric: tabular-nums; }
   .reactions { display: flex; gap: 4px; flex-wrap: wrap; margin-block-start: 6px; }
-  .reactions button { min-block-size: 44px; padding: 0 10px; border: 0; border-radius: 999px; background: color-mix(in srgb, currentColor 12%, transparent); color: inherit; font: inherit; font-size: 0.85rem; }
+  .reactions button { min-inline-size: 44px; min-block-size: 44px; padding: 0 10px; border: 0; border-radius: 999px; background: color-mix(in srgb, currentColor 12%, transparent); color: inherit; font: inherit; font-size: 0.85rem; }
   .reactions button.mine { box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 700; }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-block-start: 8px; }
   .msg-menu { align-self: center; }
@@ -796,8 +796,9 @@
   .dock textarea { flex: 1; min-inline-size: 0; min-block-size: 44px; max-block-size: 140px; field-sizing: content; padding: 10px 12px; border: 0; background: none; color: var(--text-1); font: inherit; line-height: 1.4; resize: none; outline: none; }
   .send { inline-size: 44px; block-size: 44px; flex: none; display: grid; place-items: center; border: 0; border-radius: 999px; background: var(--text-1); color: var(--canvas); }
   .dock-note { padding: 0 12px 4px; color: var(--text-3); font-size: 0.6875rem; }
-  .replying { display: flex; align-items: center; gap: 6px; padding: 2px 2px 2px 12px; border-radius: 16px; background: color-mix(in srgb, var(--text-1) 6%, transparent); color: var(--text-2); font-size: 0.875rem; }
+  .replying { min-inline-size: 0; display: flex; align-items: center; gap: 6px; padding: 2px 2px 2px 12px; border-radius: 16px; background: color-mix(in srgb, var(--text-1) 6%, transparent); color: var(--text-2); font-size: 0.875rem; }
   .replying span { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .replying button { min-inline-size: 44px; flex: none; display: grid; place-items: center; padding: 0; }
   @media (min-width: 761px) { .chat-composer { position: sticky; bottom: 12px; z-index: var(--z-chrome); } }
   @media (max-width: 560px) { .stack { max-inline-size: 82%; } .row { align-items: flex-start; } .row-actions { flex-basis: 100%; } }
   @media (prefers-contrast: more) { .bubble { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 40%, transparent); } }

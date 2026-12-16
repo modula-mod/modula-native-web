@@ -55,7 +55,7 @@
   let confirming = $state("");
 
   const label = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-  const when = (s: string) => (s ? `${listTime(s)}${dayKey(s) === dayKey(new Date().toISOString()) ? "" : `, ${clock(s)}`}` : "");
+  const when = (s: string) => { const d = listTime(s); return d ? `${d}${dayKey(s) === dayKey(new Date().toISOString()) ? "" : `, ${clock(s)}`}` : ""; };
   const initials = (n: string) => n.replace(/<.*/, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "?";
   const who = (t: Thread) =>
     t.externalSender
@@ -350,7 +350,7 @@
             {#if t.important || t.hasAttachments || t.broadcast}<span class="meta">{[t.important && "Important", t.hasAttachments && "Attachment", t.broadcast && "Broadcast"].filter(Boolean).join(" · ")}</span>{/if}
             {#if t.sendStatus}<span class="status">Delivery: {t.sendStatus}{t.sendError ? ` — ${t.sendError}` : ""}</span>{/if}
           </span>
-          {#if t.unread}<span class="dot" aria-label="Unread"></span>{/if}
+          {#if t.unread}<span class="dot"><span class="visually-hidden">Unread</span></span>{/if}
         </button>
       {/each}
       {#if nextCursor}<button class="button secondary" type="button" disabled={loading} onclick={() => load(false)}>More letters</button>{/if}
@@ -402,11 +402,11 @@
   .thread.unread .when { color: var(--accent-strong); font-weight: 700; }
   .dot { inline-size: 10px; block-size: 10px; flex: none; margin-block-start: 8px; border-radius: 50%; background: var(--accent); }
   .preview { color: var(--text-2); font-size: 0.9375rem; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  /* The full editor stays in flow after the letters, never stuck over them. */
   .reply { display: grid; gap: 10px; padding: 14px; border-radius: var(--radius-panel); }
   .reply textarea { border: 0; background: color-mix(in srgb, var(--text-1) 5%, transparent); resize: vertical; }
   .reply .button { justify-self: end; }
   form.mail { background: var(--surface); border-radius: var(--radius-panel); box-shadow: inset 0 0 0 0.7px color-mix(in srgb, var(--text-1) 8%, transparent); padding: 18px; }
   .who { border: 0; background: none; color: var(--accent-strong); font: inherit; font-weight: 700; padding: 0; min-height: 44px; }
   summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
-  @media (min-width: 761px) { .reply { position: sticky; bottom: 12px; z-index: var(--z-chrome); } }
 </style>
