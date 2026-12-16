@@ -6,6 +6,8 @@
   // visible surfaces poll, hidden ones do not.
   import { onMount, untrack } from "svelte";
   import SectionState from "../../SectionState.svelte";
+  import Icon from "../../Icon.svelte";
+  import { clock, dayKey, dayLabel, joins, listTime, unreadLabel } from "./thread";
   import { appErrorMessage } from "../../api";
   import { createRequestSequencer, runLatest } from "../../requests";
   import type { SurfaceProps } from "../contract";
@@ -429,17 +431,13 @@
     };
   });
 
-  const time = (iso: string) =>
-    Number.isFinite(Date.parse(iso))
-      ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso))
-      : "";
   const initials = (name: string) =>
     name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "?";
 </script>
 
 {#snippet options(c: Conversation)}
   <details class="options">
-    <summary aria-label="Options for {conversationTitle(c)}">Options</summary>
+    <summary aria-label="Options for {conversationTitle(c)}" title="Options"><Icon name="more" size={20} /></summary>
     <div class="options-menu">
       {#if caps.chatPins}
         <button type="button" disabled={busyRow === c.id} onclick={() => togglePin(c)}>{c.pinned ? "Unpin" : "Pin"}</button>
@@ -457,7 +455,7 @@
   {#if notice}<p class="notice" role="alert">{notice}</p>{/if}
 
   {#if openId}
-    <button class="button secondary small" type="button" onclick={() => go("chats")}>← All chats</button>
+    <button class="chrome-glass back" type="button" onclick={() => go("chats")} aria-label="All chats"><Icon name="back" size={19} /></button>
     {#if convState === "loading"}
       <SectionState kind="loading" rows={4} />
     {:else if convState === "error"}
@@ -471,7 +469,7 @@
     {:else}
       {@const c = conversation}
       <header class="conv-head">
-        <span class="face" aria-hidden="true">{initials(conversationTitle(c))}</span>
+        <span class="face small" aria-hidden="true">{initials(conversationTitle(c))}</span>
         <div class="conv-who">
           <h2>{conversationTitle(c)}</h2>
           <p>
@@ -506,9 +504,19 @@
           <SectionState kind="empty" title="No messages yet" message="Write the first one below." />
         {:else}
           <ol class="messages">
-            {#each messages as m (m.id)}
-              <li class:own={m.isOwn} class="message">
-                {#if c.kind === "group" && !m.isOwn}<p class="sender">{m.sender.displayName}</p>{/if}
+            {#each messages as m, i (m.id)}
+              {@const prev = joins(messages[i - 1], m)}
+              {@const next = joins(m, messages[i + 1])}
+              {#if dayKey(m.sentAt) && dayKey(m.sentAt) !== dayKey(messages[i - 1]?.sentAt ?? "")}
+                <li class="day"><span>{dayLabel(m.sentAt)}</span></li>
+              {/if}
+              <li class="message" class:own={m.isOwn} class:joined={prev}>
+                {#if !m.isOwn}
+                  <span class="face run" class:blank={next} aria-hidden="true">{next ? "" : initials(m.sender.displayName)}</span>
+                {/if}
+                <div class="stack">
+                  {#if c.kind === "group" && !m.isOwn && !prev}<p class="sender">{m.sender.displayName}</p>{/if}
+                  <div class="bubble" class:prev class:next class:gone={m.deleted}>
                 {#if m.deleted}
                   <p class="removed">Message removed</p>
                 {:else}
@@ -548,83 +556,86 @@
                     </div>
                   {/if}
                 {/if}
-                <p class="meta">
-                  {time(m.sentAt)}{#if m.editedAt} · Edited{/if}{#if m.isOwn && !m.deleted} · {m.delivery === "read" ? "Read" : "Sent"}{/if}
-                </p>
+                  </div>
+                  {#if !next || m.editedAt || m.deleted}
+                    <p class="meta">{clock(m.sentAt)}{#if m.editedAt} · Edited{/if}{#if m.isOwn && !m.deleted} · {m.delivery === "read" ? "Read" : "Sent"}{/if}</p>
+                  {/if}
+                </div>
                 {#if !m.deleted && editingId !== m.id}
-                  <div class="actions">
-                    <button type="button" onclick={() => (replyTo = m)}>Reply</button>
-                    <details class="options">
-                      <summary>React</summary>
-                      <div class="options-menu emoji">
+                  <details class="options msg-menu">
+                    <summary aria-label="Message options" title="Message options"><Icon name="more" size={18} /></summary>
+                    <div class="options-menu">
+                      <button type="button" onclick={() => (replyTo = m)}>Reply</button>
+                      <div class="emoji-row" aria-label="React">
                         {#each REACTIONS as emoji (emoji)}
                           <button type="button" disabled={busyMessage === m.id} aria-label="React with {emoji}" onclick={() => void react(m, emoji, true)}>{emoji}</button>
                         {/each}
                       </div>
-                    </details>
-                    {#if canEdit(m)}
-                      <button type="button" onclick={() => { editingId = m.id; editText = m.body; }}>Edit</button>
-                    {/if}
-                    {#if m.isOwn}
-                      {#if confirmUnsendId === m.id}
-                        <button type="button" class="danger" disabled={busyMessage === m.id} onclick={() => void unsend(m)}>Unsend for everyone?</button>
-                        <button type="button" onclick={() => (confirmUnsendId = "")}>Keep</button>
-                      {:else}
-                        <button type="button" onclick={() => (confirmUnsendId = m.id)}>Unsend</button>
+                      {#if canEdit(m)}
+                        <button type="button" onclick={() => { editingId = m.id; editText = m.body; }}>Edit</button>
                       {/if}
-                    {/if}
-                  </div>
+                      {#if m.isOwn}
+                        {#if confirmUnsendId === m.id}
+                          <button type="button" class="danger" disabled={busyMessage === m.id} onclick={() => void unsend(m)}>Unsend for everyone?</button>
+                          <button type="button" onclick={() => (confirmUnsendId = "")}>Keep</button>
+                        {:else}
+                          <button type="button" onclick={() => (confirmUnsendId = m.id)}>Unsend</button>
+                        {/if}
+                      {/if}
+                    </div>
+                  </details>
                 {/if}
               </li>
             {/each}
           </ol>
         {/if}
 
-        <div class="chat-composer">
+        <div class="chat-composer" class:chrome-glass={true}>
           {#if replyTo}
             <p class="replying">
-              Replying to {replyTo.sender.displayName}: {replyTo.deleted ? "Message removed" : replyTo.body || "Attachment"}
-              <button type="button" onclick={() => (replyTo = null)}>Cancel reply</button>
+              <span>Replying to {replyTo.sender.displayName}: {replyTo.deleted ? "Message removed" : replyTo.body || "Attachment"}</span>
+              <button type="button" aria-label="Cancel reply" onclick={() => (replyTo = null)}><Icon name="close" size={16} /></button>
             </p>
           {/if}
-          <label class="field">
-            <span>Message <small>Standard chat — stored by modula, not encrypted</small></span>
+          <div class="dock">
+            <label class="visually-hidden" for="chat-draft">Message</label>
             <textarea
+              id="chat-draft"
               bind:value={draft}
-              rows="3"
+              rows="1"
               maxlength={MESSAGE_MAX}
-              placeholder="Write a message"
+              placeholder="Message"
               onkeydown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void sendMessage(); }}
             ></textarea>
-          </label>
-          <button class="button primary" type="button" disabled={!draft.trim() || sending} onclick={() => void sendMessage()}>
-            {sending ? "Sending…" : "Send"}
-          </button>
+            <button class="send" type="button" aria-label={sending ? "Sending" : "Send message"} title="Send (Ctrl or Cmd + Enter)" disabled={!draft.trim() || sending} onclick={() => void sendMessage()}>
+              <Icon name="send" size={18} />
+            </button>
+          </div>
+          <p class="dock-note">Standard chat — stored by modula, not encrypted</p>
         </div>
       {/if}
     {/if}
   {:else}
     <header class="inbox-head">
       <div>
-        <h2>Chats</h2>
+        <h2 class="large">Chats</h2>
         <p class="quiet">Standard conversations, refreshed about every 45 seconds while visible. Encrypted chats stay on your phone.</p>
       </div>
     </header>
 
-    <form class="new-chat" onsubmit={(e) => { e.preventDefault(); void startChat(); }}>
-      <label class="field">
-        <span>New chat by handle</span>
-        <input bind:value={newHandle} placeholder="handle" autocomplete="off" maxlength="80" />
-      </label>
-      <button class="button primary" type="submit" disabled={!newHandle.trim() || starting}>{starting ? "Opening…" : "Open chat"}</button>
+    <form class="new-chat chrome-glass" onsubmit={(e) => { e.preventDefault(); void startChat(); }}>
+      <span aria-hidden="true">@</span>
+      <label class="visually-hidden" for="chat-handle">New chat by handle</label>
+      <input id="chat-handle" bind:value={newHandle} placeholder="New chat by handle" autocomplete="off" maxlength="80" />
+      <button class="button primary small" type="submit" disabled={!newHandle.trim() || starting}>{starting ? "Opening…" : "Open"}</button>
     </form>
 
-    <div class="tabs" role="tablist" aria-label="Chat lists">
-      <button type="button" role="tab" aria-selected={tab === "chats"} class:active={tab === "chats"} onclick={() => showTab("chats")}>Chats</button>
-      <button type="button" role="tab" aria-selected={tab === "requests"} class:active={tab === "requests"} onclick={() => showTab("requests")}>
+    <div class="tabs chrome-glass" role="group" aria-label="Chat lists">
+      <button type="button" aria-pressed={tab === "chats"} class:active={tab === "chats"} onclick={() => showTab("chats")}>Chats</button>
+      <button type="button" aria-pressed={tab === "requests"} class:active={tab === "requests"} onclick={() => showTab("requests")}>
         Requests{#if requestsLoaded && requests.length} ({requests.length}){/if}
       </button>
-      <button type="button" role="tab" aria-selected={tab === "archived"} class:active={tab === "archived"} onclick={() => showTab("archived")}>Archived</button>
+      <button type="button" aria-pressed={tab === "archived"} class:active={tab === "archived"} onclick={() => showTab("archived")}>Archived</button>
     </div>
 
     {#if tab === "requests"}
@@ -643,7 +654,7 @@
                 <strong>{r.group?.title ?? r.sender.displayName}</strong>
                 {#if r.sender.handle}<span class="quiet">@{r.sender.handle}</span>{/if}
                 <p>{r.preview}</p>
-                <p class="quiet">{time(r.createdAt)}</p>
+                <p class="quiet">{listTime(r.createdAt)}</p>
               </div>
               <div class="row-actions">
                 <button class="button primary small" type="button" disabled={busyRow === r.id} onclick={() => void answerRequest(r, true)}>Accept</button>
@@ -670,21 +681,23 @@
           <li class="row" class:unread={c.unreadCount > 0 || c.markedUnread}>
             <span class="face" aria-hidden="true">{initials(conversationTitle(c))}</span>
             <div class="row-main">
-              {#if isStandard(c)}
-                <button class="row-title" type="button" onclick={() => go("chats", { id: c.id })}>{conversationTitle(c)}</button>
-              {:else}
-                <strong>{conversationTitle(c)}</strong>
+              <div class="row-top">
+                {#if isStandard(c)}
+                  <button class="row-title" type="button" onclick={() => go("chats", { id: c.id })}>{conversationTitle(c)}</button>
+                {:else}
+                  <strong>{conversationTitle(c)}</strong><span class="mark"><Icon name="shield" size={13} /> Phone only</span>
+                {/if}
+                <span class="when">{listTime(c.updatedAt)}</span>
+              </div>
+              <p class="preview">{conversationPreview(c)}</p>
+              {#if c.pinned || c.muted || (c.requestState === "pending" && isStandard(c))}
+                <p class="quiet">{#if c.pinned}Pinned{/if}{#if c.muted}{c.pinned ? " · " : ""}Muted{/if}{#if c.requestState === "pending" && isStandard(c)}{c.pinned || c.muted ? " · " : ""}Request pending{/if}</p>
               {/if}
-              <p>{conversationPreview(c)}</p>
-              <p class="quiet">
-                {time(c.updatedAt)}{#if c.pinned} · Pinned{/if}{#if c.muted} · Muted{/if}
-                {#if c.requestState === "pending" && isStandard(c)} · Request pending{/if}
-              </p>
             </div>
-            {#if c.unreadCount > 0}
-              <span class="badge" aria-label="{c.unreadCount} unread">{c.unreadCount}</span>
-            {:else if c.markedUnread}
-              <span class="badge dot" aria-label="Marked unread"></span>
+            {#if c.unreadCount > 1}
+              <span class="badge" aria-label="{c.unreadCount} unread">{unreadLabel(c.unreadCount)}</span>
+            {:else if c.unreadCount === 1 || c.markedUnread}
+              <span class="badge dot" aria-label={c.unreadCount ? "1 unread" : "Marked unread"}></span>
             {/if}
             {@render options(c)}
           </li>
@@ -700,52 +713,92 @@
 </section>
 
 <style>
-  .chats { display: grid; gap: 16px; min-inline-size: 0; }
-  .chats h2 { margin: 0; font-size: 1.35rem; overflow-wrap: anywhere; }
-  .quiet { color: var(--text-3); font-size: 0.9rem; margin: 4px 0 0; }
-  .notice { margin: 0; padding: 12px 14px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface); color: var(--text-1); }
-  .face { display: grid; place-items: center; inline-size: 44px; block-size: 44px; flex: none; border-radius: 50%; background: var(--tint); color: var(--text-1); font-weight: 700; }
-  .new-chat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
-  .tabs { display: flex; gap: 6px; flex-wrap: wrap; border-block-end: 1px solid var(--separator); }
-  .tabs button { min-block-size: 44px; padding: 0 14px; border: 0; border-block-end: 2px solid transparent; background: none; color: var(--text-2); font: inherit; font-weight: 650; cursor: pointer; }
-  .tabs button.active { color: var(--text-1); border-block-end-color: var(--accent); }
-  .rows, .messages { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-  .row { display: flex; gap: 12px; align-items: center; padding: 12px; border: 1px solid var(--separator); border-radius: var(--radius-l); background: var(--surface); min-inline-size: 0; }
-  .row.unread .row-title, .row.unread strong { font-weight: 800; }
+  /* R3, native map 3 section 5: canvas rows with hairlines (not cards),
+     22/8 bubble runs, glass only on controls (the shared .chrome-glass,
+     so blur, reduce-transparency and no-backdrop fallbacks stay one
+     implementation). Logic above is untouched. */
+  .chats { display: grid; gap: 14px; padding: 20px var(--inset) 32px; min-inline-size: 0; }
+  .chats h2 { font-size: 1.0625rem; font-weight: 600; overflow-wrap: anywhere; }
+  .chats h2.large { font-size: 2.125rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+  .quiet { color: var(--text-3); font-size: 0.8125rem; margin: 2px 0 0; }
+  .notice { padding: 12px 14px; border-radius: var(--radius-m); background: var(--elevated); }
+  .back { justify-self: start; inline-size: 44px; block-size: 44px; display: grid; place-items: center; border-radius: 999px; }
+  .face { display: grid; place-items: center; inline-size: 50px; block-size: 50px; flex: none; border-radius: 50%; background: var(--tint); font-weight: 650; }
+  .face.small { inline-size: 36px; block-size: 36px; font-size: 0.85rem; }
+  .face.run { inline-size: 28px; block-size: 28px; font-size: 0.7rem; align-self: end; }
+  .face.blank { background: none; }
+  .new-chat { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 16px; border-radius: 999px; color: var(--text-3); }
+  .new-chat input { flex: 1; min-inline-size: 0; min-block-size: 44px; border: 0; background: none; color: var(--text-1); outline: none; }
+  .new-chat:focus-within, .chat-composer:focus-within { box-shadow: 0 0 0 3px var(--tint), inset 0 0 0 1px var(--accent); }
+  .tabs { display: inline-flex; justify-self: start; max-inline-size: 100%; overflow-x: auto; gap: 2px; padding: 3px; border-radius: 999px; }
+  .tabs button { min-block-size: 44px; padding: 0 16px; border: 0; border-radius: 999px; background: none; color: var(--text-2); font-weight: 600; font-size: 0.9375rem; white-space: nowrap; }
+  .tabs button.active { background: var(--text-1); color: var(--canvas); }
+  .rows, .messages { list-style: none; margin: 0; padding: 0; display: grid; }
+  .row { position: relative; display: flex; gap: 12px; align-items: center; padding: 10px 2px; border-block-end: 1px solid var(--separator); min-inline-size: 0; }
   .row-main { flex: 1; min-inline-size: 0; }
-  .row-main p { margin: 2px 0 0; color: var(--text-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .row-title { border: 0; background: none; padding: 0; min-block-size: 44px; display: inline-flex; align-items: center; font: inherit; font-weight: 700; color: var(--text-1); cursor: pointer; text-align: start; overflow-wrap: anywhere; }
+  .row-top { display: flex; align-items: baseline; gap: 8px; min-inline-size: 0; }
+  .row-top strong { font-weight: 500; overflow-wrap: anywhere; }
+  .row.unread .row-title, .row.unread strong { font-weight: 700; }
+  .when { margin-inline-start: auto; flex: none; color: var(--text-3); font-size: 0.75rem; }
+  .row.unread .when { color: var(--accent-strong); font-weight: 700; }
+  .mark { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--text-1) 8%, transparent); color: var(--text-2); font-size: 0.6875rem; font-weight: 650; }
+  .preview { margin: 1px 0 0; color: var(--text-2); font-size: 0.9375rem; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .row.unread .preview { color: var(--text-1); }
+  .row-title { border: 0; background: none; padding: 0; font: inherit; font-weight: 500; color: var(--text-1); text-align: start; overflow-wrap: anywhere; }
+  .row-title::after { content: ""; position: absolute; inset: 0; }
+  .row:has(.row-title:hover) { background: color-mix(in srgb, var(--text-1) 3%, transparent); }
+  .row .options, .row .badge { position: relative; z-index: 1; }
   .row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  .badge { min-inline-size: 26px; block-size: 26px; padding: 0 7px; display: grid; place-items: center; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 0.82rem; font-weight: 750; }
-  .badge.dot { min-inline-size: 12px; inline-size: 12px; block-size: 12px; padding: 0; }
-  .options { position: relative; }
-  .options summary { min-block-size: 44px; display: inline-flex; align-items: center; padding: 0 10px; cursor: pointer; color: var(--text-2); font-size: 0.9rem; font-weight: 650; }
-  .options-menu { position: absolute; inset-inline-end: 0; z-index: 3; display: grid; min-inline-size: 150px; padding: 6px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface); box-shadow: var(--shadow-medium); }
-  .options-menu.emoji { display: flex; min-inline-size: 0; }
-  .options-menu button, .actions > button, .replying button, .handle { min-block-size: 44px; border: 0; background: none; padding: 0 10px; font: inherit; font-size: 0.9rem; color: var(--text-1); cursor: pointer; text-align: start; border-radius: var(--radius-s); }
+  .badge { min-inline-size: 20px; block-size: 20px; padding: 0 6px; display: grid; place-items: center; border-radius: 999px; background: var(--accent); color: var(--white); font-size: 0.6875rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .badge.dot { min-inline-size: 10px; inline-size: 10px; block-size: 10px; padding: 0; }
+  .options { position: relative; flex: none; }
+  .options summary { inline-size: 44px; block-size: 44px; display: grid; place-items: center; cursor: pointer; color: var(--text-3); border-radius: 999px; list-style: none; }
+  .options summary::-webkit-details-marker { display: none; }
+  .options summary:hover { background: color-mix(in srgb, var(--text-1) 6%, transparent); color: var(--text-1); }
+  .options-menu { position: absolute; inset-inline-end: 0; z-index: var(--z-menu); display: grid; min-inline-size: 180px; padding: 6px; border-radius: var(--radius-m); background: var(--surface); box-shadow: var(--shadow-high), inset 0 0 0 0.7px color-mix(in srgb, var(--text-1) 9%, transparent); }
+  .options-menu button, .actions > button, .replying button, .handle { min-block-size: 44px; border: 0; background: none; padding: 0 12px; font: inherit; font-size: 0.9375rem; color: var(--text-1); text-align: start; border-radius: var(--radius-s); }
   .options-menu button:hover, .actions > button:hover { background: var(--elevated); }
-  .actions > button.danger { color: var(--danger); font-weight: 700; }
-  .conv-head { display: flex; gap: 12px; align-items: center; }
+  .emoji-row { display: flex; }
+  .emoji-row button { padding: 0 7px; }
+  button.danger { color: var(--danger); font-weight: 650; }
+  .conv-head { display: flex; gap: 10px; align-items: center; padding-block-end: 10px; border-block-end: 1px solid var(--separator); }
   .conv-who { flex: 1; min-inline-size: 0; }
-  .conv-who p { margin: 2px 0 0; color: var(--text-3); font-size: 0.9rem; }
-  .handle { min-block-size: 32px; padding: 0; color: var(--accent-strong); }
-  .message { justify-self: start; max-inline-size: min(78%, 620px); padding: 10px 14px; border: 1px solid var(--separator); border-radius: var(--radius-l); background: var(--surface); min-inline-size: 0; }
-  .message.own { justify-self: end; background: var(--tint); }
-  .sender { margin: 0 0 3px; font-size: 0.85rem; font-weight: 750; }
-  .body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
-  .removed, .media-note { margin: 0; color: var(--text-3); font-style: italic; overflow-wrap: anywhere; }
-  blockquote { margin: 0 0 8px; padding: 6px 10px; border-inline-start: 3px solid var(--accent); color: var(--text-2); overflow-wrap: anywhere; }
-  .meta { margin: 6px 0 0; color: var(--text-3); font-size: 0.8rem; }
-  .reactions { display: flex; gap: 6px; flex-wrap: wrap; margin-block-start: 8px; }
-  .reactions button { min-block-size: 36px; padding: 0 10px; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); color: var(--text-1); font: inherit; cursor: pointer; }
-  .reactions button.mine { border-color: var(--accent); background: var(--tint); font-weight: 750; }
-  .actions { display: flex; gap: 2px; flex-wrap: wrap; align-items: center; }
-  .chat-composer { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--separator); border-radius: var(--radius-l); background: var(--surface); }
-  .replying { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
-  @media (max-width: 560px) {
-    .new-chat { grid-template-columns: 1fr; }
-    .message { max-inline-size: 92%; }
-    .row { align-items: flex-start; flex-wrap: wrap; }
-  }
-  @media (prefers-reduced-motion: reduce) { .chats * { transition: none; } }
+  .conv-who p { color: var(--text-3); font-size: 0.75rem; }
+  .handle { min-block-size: 44px; margin-block: -12px; padding: 0; color: var(--accent-strong); font-size: 0.75rem; }
+  .day { display: flex; align-items: center; gap: 12px; margin-block: 18px 10px; color: var(--text-3); font-size: 0.75rem; font-weight: 650; }
+  .day::before, .day::after { content: ""; flex: 1; block-size: 1px; background: linear-gradient(90deg, transparent, var(--separator)); }
+  .day::after { background: linear-gradient(90deg, var(--separator), transparent); }
+  .message { display: flex; gap: 6px; align-items: end; margin-block-start: 10px; min-inline-size: 0; }
+  .message.joined { margin-block-start: 2px; }
+  .message.own { flex-direction: row-reverse; }
+  .stack { display: grid; justify-items: start; max-inline-size: min(78%, 540px); min-inline-size: 0; }
+  .own .stack { justify-items: end; }
+  .bubble { padding: 10px 14px; border-radius: 22px; background: var(--elevated); box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--text-1) 6%, transparent); min-inline-size: 0; }
+  .own .bubble { background: var(--text-1); color: var(--canvas); box-shadow: none; }
+  .bubble.prev { border-start-start-radius: 8px; }
+  .bubble.next { border-end-start-radius: 8px; }
+  .own .bubble.prev { border-start-start-radius: 22px; border-start-end-radius: 8px; }
+  .own .bubble.next { border-end-start-radius: 22px; border-end-end-radius: 8px; }
+  .bubble.gone { background: none; color: var(--text-3); box-shadow: none; border: 1px dashed color-mix(in srgb, var(--text-1) 25%, transparent); }
+  .sender { margin: 0 0 3px 12px; font-size: 0.75rem; font-weight: 650; color: var(--text-2); }
+  .body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4; }
+  .removed, .media-note { font-style: italic; overflow-wrap: anywhere; opacity: 0.75; }
+  blockquote { margin: 0 0 8px; padding: 6px 10px; border-radius: 12px; background: color-mix(in srgb, currentColor 10%, transparent); font-size: 0.875rem; overflow-wrap: anywhere; }
+  .meta { margin: 3px 12px 0; color: var(--text-3); font-size: 0.6875rem; font-variant-numeric: tabular-nums; }
+  .reactions { display: flex; gap: 4px; flex-wrap: wrap; margin-block-start: 6px; }
+  .reactions button { min-block-size: 44px; padding: 0 10px; border: 0; border-radius: 999px; background: color-mix(in srgb, currentColor 12%, transparent); color: inherit; font: inherit; font-size: 0.85rem; }
+  .reactions button.mine { box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 700; }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-block-start: 8px; }
+  .msg-menu { align-self: center; }
+  .own .msg-menu .options-menu { inset-inline-end: auto; inset-inline-start: 0; }
+  .chat-composer { display: grid; gap: 4px; padding: 6px; border-radius: 26px; }
+  .dock { display: flex; align-items: end; gap: 6px; }
+  .dock textarea { flex: 1; min-inline-size: 0; min-block-size: 44px; max-block-size: 140px; field-sizing: content; padding: 10px 12px; border: 0; background: none; color: var(--text-1); font: inherit; line-height: 1.4; resize: none; outline: none; }
+  .send { inline-size: 44px; block-size: 44px; flex: none; display: grid; place-items: center; border: 0; border-radius: 999px; background: var(--text-1); color: var(--canvas); }
+  .dock-note { padding: 0 12px 4px; color: var(--text-3); font-size: 0.6875rem; }
+  .replying { display: flex; align-items: center; gap: 6px; padding: 2px 2px 2px 12px; border-radius: 16px; background: color-mix(in srgb, var(--text-1) 6%, transparent); color: var(--text-2); font-size: 0.875rem; }
+  .replying span { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (min-width: 761px) { .chat-composer { position: sticky; bottom: 12px; z-index: var(--z-chrome); } }
+  @media (max-width: 560px) { .stack { max-inline-size: 82%; } .row { align-items: flex-start; } .row-actions { flex-basis: 100%; } }
+  @media (prefers-contrast: more) { .bubble { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 40%, transparent); } }
 </style>
