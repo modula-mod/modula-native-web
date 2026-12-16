@@ -253,11 +253,11 @@
   <section class="compose" aria-label="Compose">
     <p class="who">Posting as <strong>@{myHandle}</strong>, your primary identity. The web cannot act as another identity yet.</p>
 
-    <div class="field">
-      <label for="compose-text">{draft ? "Your draft" : "Your post"}</label>
+    <div class="field editor">
+      <label class="visually-hidden" for="compose-text">{draft ? "Your draft" : "Your post"}</label>
       <textarea id="compose-text" rows="7" bind:value={text} disabled={Boolean(publishedId)}
-        placeholder="Say it in your own words…" aria-describedby="compose-count"></textarea>
-      <small id="compose-count">{text.trim().length.toLocaleString("en-GB")} / {TEXT_MAX.toLocaleString("en-GB")}</small>
+        placeholder="What's on your mind?" aria-describedby="compose-count"></textarea>
+      <small class="count" class:over={text.trim().length > TEXT_MAX} id="compose-count">{text.trim().length.toLocaleString("en-GB")} / {TEXT_MAX.toLocaleString("en-GB")}</small>
     </div>
 
     {#if tag && !publishedId}
@@ -388,7 +388,7 @@
         <button class="button secondary" type="button" onclick={() => onPost(publishedId)}>Open your post</button>
       </div>
     {:else}
-      <div class="row">
+      <div class="row publish">
         <button class="button primary" type="button" disabled={Boolean(busy)} onclick={publish}>
           {busy === "post" ? "Posting…" : draft ? "Publish draft" : "Post"}
         </button>
@@ -471,30 +471,63 @@
 {/if}
 
 <style>
-  .compose { display: grid; gap: 18px; padding: 20px 18px 48px; max-width: 720px; margin-inline: auto; }
-  .who, .quiet { color: var(--text-2); font-size: 0.94rem; line-height: 1.45; }
+  /* R3: native borderless composer (map-1: glass panel radius 22, 16
+     padding, no stroke or rim; "I don't want any border"). Separation is
+     by surface luminosity and hairlines, never a card outline; increased
+     contrast is the one exception. No API or copy claim changes here. */
+  .compose { display: grid; gap: 16px; padding: 12px var(--inset) 48px;
+    max-width: var(--readable); margin-inline: auto; box-sizing: border-box; }
+  .who, .quiet { color: var(--text-2); font-size: 0.9375rem; line-height: 1.45; margin: 0; }
   .break { overflow-wrap: anywhere; }
-  .warn { color: var(--warning); font-size: 0.94rem; }
-  .domain-card { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--separator);
-    border-radius: var(--radius-l); background: var(--surface); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
-  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .honest-note { border: 0; border-radius: var(--radius-panel); }
+  .warn { color: var(--warning); font-size: 0.9375rem; }
+  .editor { padding: 16px; border-radius: var(--radius-panel);
+    background: color-mix(in srgb, var(--surface) 84%, transparent);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)); }
+  .editor textarea { border: 0; background: none; padding: 0; min-height: 132px;
+    font-size: var(--type-body); line-height: var(--leading-body); box-shadow: none; }
+  .editor textarea:focus { outline: none; box-shadow: none; }
+  .editor:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  .count { justify-self: end; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+  .count.over { color: var(--danger); font-weight: 600; }
+  .domain-card { display: grid; gap: 12px; padding: 16px 0 0;
+    border-block-start: 1px solid var(--separator); }
+  .field input, .field select { border: 0; border-radius: var(--radius-tile);
+    background: var(--elevated); min-height: var(--target); box-sizing: border-box; }
+  .field input:focus, .field select:focus-visible {
+    outline: 2px solid var(--focus-ring); outline-offset: 1px; box-shadow: none; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .spread { justify-content: space-between; }
-  .grow { flex: 1; min-width: 200px; }
+  .publish .button.primary { min-height: var(--target); padding-inline: 24px; font-weight: 600; }
+  .button.secondary { border-color: transparent; background: var(--elevated); }
+  .grow { flex: 1; min-width: min(200px, 100%); }
   .centred-row { display: flex; justify-content: center; }
-  .check { display: flex; gap: 10px; align-items: center; min-height: 44px; font-weight: 650; }
+  .check { display: flex; gap: 10px; align-items: center; min-height: var(--target); font-weight: 600; }
   .check input { width: 20px; height: 20px; accent-color: var(--accent); }
-  .chip-button { min-height: 44px; padding: 0 14px; border: 1px solid var(--separator);
-    border-radius: 999px; background: var(--surface); color: var(--text-1); font-weight: 650; }
-  .chip-button.on { background: var(--tint); border-color: var(--accent); }
+  .chip-button { min-height: var(--target); padding: 0 14px; border: 0;
+    border-radius: var(--radius-pill); background: var(--elevated); color: var(--text-1); font-weight: 600; }
+  .chip-button.on { background: color-mix(in srgb, var(--text-1) 12%, var(--canvas)); }
   .file { position: relative; cursor: pointer; justify-self: start; }
   .file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-  .file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .file:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
   .preview { max-width: 100%; max-height: 360px; object-fit: contain;
     border-radius: var(--radius-m); justify-self: start; }
-  .scheduled { display: grid; gap: 12px; }
-  .scheduled h3 { margin: 0; }
-  .item { display: grid; gap: 6px; padding: 14px 0; border-block-end: 1px solid var(--separator); }
+  .scheduled { display: grid; gap: 4px; padding-top: 16px;
+    border-block-start: 1px solid var(--separator); }
+  .scheduled h3 { margin: 0; font-size: var(--type-headline); font-weight: 600; }
+  .item { display: grid; gap: 4px; padding: 12px 0; border-block-end: 1px solid var(--separator); }
   .item p, .domain-card p { margin: 0; overflow-wrap: anywhere; }
-  small { color: var(--text-3); }
+  small { color: var(--text-2); }
+  @media (prefers-reduced-transparency: reduce) {
+    .editor { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+  :global(:root[data-reduce-transparency]) .editor {
+    background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .editor { background: var(--surface); } }
+  @media (prefers-contrast: more) {
+    .editor { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 40%, transparent); } }
+  :global(:root[data-increase-contrast]) .editor {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 40%, transparent); }
 </style>
