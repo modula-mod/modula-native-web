@@ -11,9 +11,10 @@
   import { appErrorMessage } from "../../api";
   import { createRequestSequencer } from "../../requests";
   import type { Gubic } from "../../v3";
-  import { achievementWhen, gameAvailability, gameRelease, gubicFilterEmpty, libraryStats,
-    type GubicAchievements, type GubicApi, type GubicGameDetail,
-    type GubicLibraryRow } from "./hub";
+  import { achievementWhen, gameAchievementLine, gameAvailability, gameRelease,
+    gubicFilterEmpty, libraryStats,
+    type GubicAchievements, type GubicApi, type GubicGameAchievements,
+    type GubicGameDetail, type GubicLibraryRow } from "./hub";
 
   let { gubic, api }: { gubic: Gubic; api: GubicApi } = $props();
   let tab = $state<"discover" | "library">("discover");
@@ -35,6 +36,12 @@
   let detail = $state<GubicGameDetail | null>(null);
   let detailError = $state("");
   const detailRequests = createRequestSequencer();
+  // This game's achievements keep their own sequencer and state: a failed
+  // achievements read never blanks the listing above it, and the listing
+  // itself still carries no account state.
+  let detailAchievements = $state<GubicGameAchievements | null>(null);
+  let detailAchievementsError = $state("");
+  const detailAchievementRequests = createRequestSequencer();
   // Titles only from games already loaded here; an unknown gameId is
   // shown as itself, never claimed unlisted and never fetched per row.
   const gameTitles = $derived(new Map([
@@ -74,16 +81,29 @@
   const patch = (row: GubicLibraryRow, p: { favourite?: boolean; hidden?: boolean }) =>
     act(row, () => api.setLibrary(row.gameId, p),
       () => (library = (library ?? []).map((x) => x.gameId === row.gameId ? { ...x, ...p } : x)));
+  async function loadDetailAchievements(gameId: string) {
+    detailAchievements = null; detailAchievementsError = "";
+    const current = detailAchievementRequests.begin();
+    try { const list = await api.gameAchievements(gameId);
+      if (current()) detailAchievements = list; }
+    catch (e) { if (current()) detailAchievementsError = appErrorMessage(e); }
+  }
   async function loadDetail(gameId: string) {
     detailId = gameId; detail = null; detailError = "";
+    detailAchievements = null; detailAchievementsError = "";
+    detailAchievementRequests.begin();
     const current = detailRequests.begin();
-    try { const game = await api.game(gameId); if (current()) detail = game; }
+    try { const game = await api.game(gameId);
+      if (current()) { detail = game; void loadDetailAchievements(game.gameId); } }
     catch (e) { if (current()) detailError = appErrorMessage(e); }
   }
   function closeDetail() {
-    detailRequests.begin(); detailId = ""; detail = null; detailError = "";
+    detailRequests.begin(); detailAchievementRequests.begin();
+    detailId = ""; detail = null; detailError = "";
+    detailAchievements = null; detailAchievementsError = "";
   }
-  onMount(() => () => { requests.begin(); achievementRequests.begin(); detailRequests.begin(); });
+  onMount(() => () => { requests.begin(); achievementRequests.begin();
+    detailRequests.begin(); detailAchievementRequests.begin(); });
 </script>
 
 <section class="gubic" aria-label="Gubic">
@@ -134,6 +154,35 @@
               <small dir="auto">{detail.categories.join(" · ")}</small></span></li>
           {/if}
         </ul>
+        <h4>Achievements</h4>
+        {#if detailAchievementsError}
+          <SectionState kind="error" title="This game's achievements did not load"
+            message={detailAchievementsError}
+            retry={() => loadDetailAchievements(detailId)} />
+        {:else if detailAchievements === null}
+          <SectionState kind="loading" rows={2} loadingLabel="Loading this game's achievements" />
+        {:else if !detailAchievements.items.length}
+          <SectionState kind="empty" title="No current achievements"
+            message="This game has no current achievements to list. Retired achievements, if any, are not in this read." />
+        {:else}
+          <p class="note">{detailAchievements.earnedPoints} of
+            {detailAchievements.totalPoints} achievement
+            {detailAchievements.totalPoints === 1 ? "point" : "points"} earned for your
+            account, across this game's current achievements. Achievement points are not
+            money or a balance, and retired achievements are not listed here.</p>
+          <ul class="rows">
+            {#each detailAchievements.items as a, i (`${a.key}:${i}`)}
+              <li class="row">
+                <span class="art" aria-hidden="true"><Icon name="spark" size={24} /></span>
+                <span class="words">
+                  <strong dir="auto">{a.title}</strong>
+                  {#if a.description}<small dir="auto">{a.description}</small>{/if}
+                  <small>{gameAchievementLine(a)}</small>
+                </span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
         <p class="note">This is the game's listing, read fresh from modula, and it carries
           no account or identity state. Games do not install or run in this browser yet:
           a listing, a library row or an available label never means a game can be

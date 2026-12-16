@@ -273,6 +273,61 @@ export const gameRelease = (d: Pick<GubicGameDetail, "version" | "publishedAt">)
     .filter(Boolean).join(" · ");
 };
 
+// --- One game's achievements (gubic/play-service.ts, fd79f336) --------------
+// GET /v1/gubic/games/:gameId/achievements, no query, no pagination. The
+// route is auth-optional, so the signed-in session is sent or earned state
+// is lost; earned state is account-level, with no acting-identity input.
+// Only a currently published/verified game answers (404 otherwise, and the
+// play routes can be absent altogether), so a failure is its own state,
+// never an empty list or proof the game is gone. Non-retired definitions
+// only, in server order; totalPoints is over those definitions and
+// earnedPoints over unlocks among them, both kept exactly as sent and
+// never recomputed. A hidden unearned row arrives already concealed by
+// the server (synthetic key, "Hidden achievement", no description, real
+// points) and is rendered verbatim; its key is never shown or treated as
+// a real key. Points are achievement points only, never money.
+export interface GubicGameAchievement {
+  key: string; title: string; description: string; points: number;
+  hidden: boolean; unlockedAt: string | null;
+}
+export interface GubicGameAchievements {
+  gameId: string; totalPoints: number; earnedPoints: number;
+  items: GubicGameAchievement[];
+}
+const pointsOf = (v: unknown): number | null =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+/** Strict, explicit fields only: a malformed record is unreadable as a
+ *  whole rather than silently dropping rows the totals still count, and
+ *  no object lookup is keyed by server text, so prototype keys such as
+ *  "toString" or "__proto__" stay ordinary strings or are dropped. */
+export const normalizeGubicGameAchievements = (v: unknown): GubicGameAchievements | null => {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
+  const r = row(v), gameId = str(r.gameId) ?? "";
+  const totalPoints = pointsOf(r.totalPoints), earnedPoints = pointsOf(r.earnedPoints);
+  if (!gameId || totalPoints === null || earnedPoints === null || !Array.isArray(r.items))
+    return null;
+  const items: GubicGameAchievement[] = [];
+  for (const raw of r.items) {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+    const a = row(raw), key = str(a.key) ?? "", title = str(a.title) ?? "";
+    const points = pointsOf(a.points);
+    if (!key || !title || typeof a.description !== "string" || points === null
+      || typeof a.hidden !== "boolean"
+      || !(a.unlockedAt === null || (typeof a.unlockedAt === "string" && a.unlockedAt)))
+      return null;
+    items.push({ key, title, description: a.description, points,
+      hidden: a.hidden, unlockedAt: a.unlockedAt });
+  }
+  return { gameId, totalPoints, earnedPoints, items };
+};
+/** Points and earned state in words; an unparseable unlock date drops
+ *  only the date, never the fact it was unlocked. */
+export const gameAchievementLine = (a: GubicGameAchievement): string => {
+  const when = a.unlockedAt ? achievementWhen(a.unlockedAt) : "";
+  return `${a.points} achievement ${a.points === 1 ? "point" : "points"} · `
+    + (a.unlockedAt ? (when ? `Unlocked ${when}` : "Unlocked") : "Not unlocked yet");
+};
+
 export function createGubicApi(session: SessionLike) {
   const send = (p: string, method: string, body?: unknown) =>
     session.authedFetch(p, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -287,6 +342,14 @@ export function createGubicApi(session: SessionLike) {
         await session.authedJson<unknown>(`/v1/gubic/games/${enc(gameId)}`));
       if (!detail) throw new Error("modula sent a game record this page could not read.");
       return detail;
+    },
+    // Load on open beside a loaded listing, never polled; a record this
+    // page cannot read is an error, never no achievements.
+    gameAchievements: async (gameId: string): Promise<GubicGameAchievements> => {
+      const list = normalizeGubicGameAchievements(
+        await session.authedJson<unknown>(`/v1/gubic/games/${enc(gameId)}/achievements`));
+      if (!list) throw new Error("modula sent an achievements record this page could not read.");
+      return list;
     },
     setLibrary: (gameId: string, patch: { favourite?: boolean; hidden?: boolean }) =>
       send(`/v1/gubic/library/${enc(gameId)}`, "PUT", patch),

@@ -5,9 +5,10 @@ import test from "node:test";
 import type { Installed, Product } from "../apps/web/src/lib/app/api";
 import {
   achievementWhen, catalogueEmpty, createGubicApi, createHubDetailApi, discoverSections,
-  gameAvailability, gameRelease, gubicDoorNote, gubicFilterEmpty, hubRail, isVerified,
-  libraryStats,
-  normalizeGubicAchievements, normalizeGubicGameDetail, normalizeGubicLibrary,
+  gameAchievementLine, gameAvailability, gameRelease, gubicDoorNote, gubicFilterEmpty,
+  hubRail, isVerified, libraryStats,
+  normalizeGubicAchievements, normalizeGubicGameAchievements, normalizeGubicGameDetail,
+  normalizeGubicLibrary,
   normalizeRelationships,
   productInitial, sortProducts,
 } from "../apps/web/src/lib/app/domains/library/hub";
@@ -300,6 +301,73 @@ test("game detail API is one encoded read; surface never promises play", async (
   // Doors only where a listed game already loaded; no play-shaped door.
   assert.match(gubic, /aria-label="Details for \{g\.title\}"/);
   assert.match(gubic, /aria-label="Details for \{r\.game\.title\}"/);
+  assert.doesNotMatch(gubic, />\s*(Play|Continue|Resume|Install|Download|Join|Open game)\s*</);
+  assert.doesNotMatch(gubic, /setInterval|setTimeout/);
+});
+
+test("game achievements: server order, totals and concealment kept exactly", () => {
+  const a = normalizeGubicGameAchievements({
+    gameId: "lantern", totalPoints: 99, earnedPoints: 7, items: [
+      { key: "first", title: "First light", description: "Light it once.",
+        points: 7, hidden: false, unlockedAt: "2026-12-01T12:00:00Z" },
+      { key: "hidden:2", title: "Hidden achievement", description: "",
+        points: 20, hidden: true, unlockedAt: null },
+      // Prototype keys are ordinary server strings, never lookups.
+      { key: "toString", title: "__proto__", description: "",
+        points: 1, hidden: false, unlockedAt: null, constructor: "dropped" },
+    ] });
+  // 99 is not the 28 points listed here: totals are the server's, verbatim.
+  assert.equal(a?.totalPoints, 99);
+  assert.equal(a?.earnedPoints, 7);
+  assert.deepEqual(a?.items.map((x) => x.key), ["first", "hidden:2", "toString"]);
+  assert.deepEqual(a?.items[1], { key: "hidden:2", title: "Hidden achievement",
+    description: "", points: 20, hidden: true, unlockedAt: null });
+  assert.ok(!JSON.stringify(a).includes("dropped"));
+  assert.deepEqual(normalizeGubicGameAchievements(
+    { gameId: "x", totalPoints: 0, earnedPoints: 0, items: [] }),
+    { gameId: "x", totalPoints: 0, earnedPoints: 0, items: [] });
+  assert.match(gameAchievementLine(a!.items[0]), /^7 achievement points · Unlocked /);
+  assert.equal(gameAchievementLine(a!.items[1]),
+    "20 achievement points · Not unlocked yet");
+  assert.equal(gameAchievementLine({ ...a!.items[2], unlockedAt: "not-a-date" }),
+    "1 achievement point · Unlocked");
+});
+
+test("game achievements: malformed is unreadable, never an empty list", () => {
+  const good = { key: "k", title: "K", description: "", points: 1,
+    hidden: false, unlockedAt: null };
+  const base = { gameId: "x", totalPoints: 1, earnedPoints: 0, items: [good] };
+  assert.ok(normalizeGubicGameAchievements(base));
+  for (const bad of [null, [], "x", {}, { ...base, gameId: "" },
+    { ...base, totalPoints: "1" }, { ...base, earnedPoints: -1 },
+    { ...base, totalPoints: Number.NaN }, { ...base, items: {} },
+    { ...base, items: [null] }, { ...base, items: [{ ...good, key: "" }] },
+    { ...base, items: [{ ...good, title: 3 }] },
+    { ...base, items: [{ ...good, description: null }] },
+    { ...base, items: [{ ...good, points: "1" }] },
+    { ...base, items: [{ ...good, hidden: "yes" }] },
+    { ...base, items: [{ ...good, unlockedAt: 0 }] },
+    { ...base, items: [good, { ...good, key: "" }] }])
+    assert.equal(normalizeGubicGameAchievements(bad), null, JSON.stringify(bad));
+});
+
+test("game achievements API is one encoded read; surface stays honest", async () => {
+  const calls: string[] = [];
+  const api = createGubicApi({
+    authedJson: async <T>(path: string) => { calls.push(`GET ${path}`);
+      return { gameId: "a b", totalPoints: 0, earnedPoints: 0, items: [] } as T; },
+    authedFetch: async () => { throw new Error("no write in this slice"); },
+  });
+  assert.deepEqual((await api.gameAchievements("a b")).items, []);
+  assert.deepEqual(calls, ["GET /v1/gubic/games/a%20b/achievements"]);
+  const gubic = readFileSync("apps/web/src/lib/app/domains/library/GubicPlace.svelte", "utf8");
+  assert.match(gubic, /const detailAchievementRequests = createRequestSequencer\(\);/);
+  assert.match(gubic, /This game's achievements did not load/);
+  assert.match(gubic, /No current achievements/);
+  assert.match(gubic, /Achievement points are not\s+money or a balance/);
+  assert.match(gubic, /retired achievements are not listed here/);
+  // The synthetic hidden key is a row key only, never rendered words.
+  assert.doesNotMatch(gubic, />\{a\.key\}</);
   assert.doesNotMatch(gubic, />\s*(Play|Continue|Resume|Install|Download|Join|Open game)\s*</);
   assert.doesNotMatch(gubic, /setInterval|setTimeout/);
 });
