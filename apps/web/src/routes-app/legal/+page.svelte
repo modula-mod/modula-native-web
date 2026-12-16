@@ -84,7 +84,7 @@
       {#each docs as doc (doc.documentId)}
         <article class="legal-doc">
           <header>
-            <span><strong tabindex="-1" bind:this={docTitles[doc.documentId]}>{doc.title}</strong><small>{policyStatusLabel(doc)}</small></span>
+            <div><h2 tabindex="-1" bind:this={docTitles[doc.documentId]}>{doc.title}</h2><small>{policyStatusLabel(doc)}</small></div>
             <button class="button secondary" type="button" aria-expanded={open === doc.documentId} onclick={() => void read(doc.documentId)}>
               {open === doc.documentId ? "Close" : "Read"}
             </button>
@@ -100,7 +100,7 @@
                 </p>
                 {#if text.summary}<p>{text.summary}</p>{/if}
                 {#each text.sections as s, i (i)}
-                  {#if s.heading}<h2>{s.heading}</h2>{/if}
+                  {#if s.heading}<h3>{s.heading}</h3>{/if}
                   {#each s.paragraphs as p, j (j)}<p>{p}</p>{/each}
                 {/each}
               </div>
@@ -127,8 +127,11 @@
   .legal-card h1 { margin-top: 0; font-size: 1.65rem; }
   .legal-doc { border-top: 1px solid var(--separator); padding: 16px 0; }
   .legal-doc header { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+  /* A real h2 under the page h1, at the old strong size: the shared
+     entry-card h2 rule would make it a page title. */
+  .legal-doc h2 { font-size: inherit; letter-spacing: normal; margin: 0; }
   .legal-doc small { display: block; margin-top: 3px; color: var(--text-2); }
   .legal-text { max-width: 42rem; line-height: 1.6; overflow-wrap: anywhere; }
-  .legal-text h2 { font-size: 1.05rem; margin: 22px 0 6px; }
+  .legal-text h3 { font-size: 1.05rem; letter-spacing: -0.025em; margin: 22px 0 6px; }
   .legal-note { color: var(--text-2); font-size: 0.9rem; }
 </style>

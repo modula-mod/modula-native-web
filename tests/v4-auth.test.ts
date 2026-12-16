@@ -107,7 +107,17 @@ test("legal drafts read publicly and stay drafts (fixtures, not production)", as
   // Starting a retry unmounts its button, so focus moves to the
   // persistent document title before the sequenced load begins —
   // in that order, with no timer or polling to chase the DOM.
-  assert.match(page, /<strong tabindex="-1" bind:this=\{docTitles\[doc\.documentId\]\}>/);
+  // The focused title is a real heading, not a strong: one page h1,
+  // each document an h2 under it, and the headings inside a document
+  // text h3 under that — no skipped level, no second h1. Source pins
+  // only; this is not rendered or screen-reader proof.
+  assert.equal((page.match(/<h1[ >]/g) ?? []).length, 1);
+  assert.match(page, /<h2 tabindex="-1" bind:this=\{docTitles\[doc\.documentId\]\}>\{doc\.title\}<\/h2>/);
+  assert.doesNotMatch(page, /<strong tabindex|<span><h2/);
+  assert.match(page, /\{#if s\.heading\}<h3>\{s\.heading\}<\/h3>\{\/if\}/);
+  // Appearance stays the old strong: the shared entry-card h2 size,
+  // tracking and top margin are undone in the page's own style.
+  assert.match(page, /\.legal-doc h2 \{ font-size: inherit; letter-spacing: normal; margin: 0; \}/);
   assert.match(page, /docTitles\[id\]\?\.focus\(\);\s+await loadText\(id\);/);
   assert.doesNotMatch(page, /setTimeout|setInterval/);
   assert.match(page, /draftOnly = \$derived\(loadState === "ready" && nothingInForce\(docs\)\)/);
