@@ -73,8 +73,8 @@ state icon keep a real border instead of becoming blank space. */
 /* #42 auth door re-expressed; .auth-hint stays global (verify route), .auth-check gone with registration (no user in source). */
 .auth-page { padding: 24px 16px calc(24px + env(safe-area-inset-bottom)); }
 .auth-page .auth-card { width: min(440px, 100%); padding: clamp(22px, 5vw, 34px); border-radius: var(--radius-xl); box-shadow: var(--shadow-medium); }
-.auth-page .wordmark { display: inline-flex; align-items: center; min-height: 44px; padding: 0; border: 0; background: none; cursor: pointer; margin-bottom: 18px; }
-.auth-page .auth-card h1 { margin-top: 0; font-size: 1.65rem; }
+.auth-page .wordmark, .legal-page .wordmark { min-height: 44px; padding: 0; cursor: pointer; margin-bottom: 18px; }
+.auth-page .auth-card h1, .legal-page .legal-card h1 { margin-top: 0; font-size: 1.65rem; }
 .auth-page .auth-card .entry-new { display: grid; gap: 6px; justify-items: start; border: 1px solid var(--separator); background: var(--canvas); }
 .auth-page .auth-card .entry-new .button { margin-top: 8px; }
 .auth-hint { color: var(--text-2); font-size: 0.9rem; line-height: 1.4; }
@@ -92,7 +92,6 @@ state icon keep a real border instead of becoming blank space. */
 .rail .skip:focus-visible { transform: none; }
 /* 44px floor the old 36/40px rail rows missed (map-4 defect 5). */
 .rail .rail-section summary, .rail .thing-section summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
-.rail .rail-link { min-height: 44px; }
 .rail .thing-section { margin-inline-start: 8px; }
 .rail .thing-section summary { padding: 0 10px; color: var(--text-3); font-size: 0.8125rem; font-weight: 600; }
 .rail .thing bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -102,7 +101,7 @@ state icon keep a real border instead of becoming blank space. */
 }
 
 /* Product Hub extras (Hub.svelte, plus the HubReviews select) */
-.hub-search-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.hub-search-form, .detail .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .hub-search-form select, .hub-review-select {
   min-height: 44px; border: 1px solid var(--separator);
   border-radius: 12px; background: var(--surface); color: var(--text-1); padding: 8px 12px;
@@ -119,24 +118,24 @@ state icon keep a real border instead of becoming blank space. */
 .settings > *, .settings .settings-search, .settings .settings-search nav, .settings .settings-group > *, .settings select, .settings input { min-width: 0; max-width: 100%; }
 .settings .identity-hero { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 18px; border: 1px solid var(--separator); border-radius: var(--radius-xl); background: linear-gradient(120deg, var(--tint), var(--lavender-stage) 70%), var(--surface); }
 .settings .hero-copy { flex: 1 1 180px; min-width: 0; }
-.settings .hero-copy h3 { margin: 0; font-size: 1.25rem; letter-spacing: -0.015em; overflow-wrap: anywhere; }
+.settings .hero-copy h3 { font-size: 1.25rem; letter-spacing: -0.015em; overflow-wrap: anywhere; }
 .settings .hero-copy p { margin: 3px 0 0; color: var(--text-2); font-size: 0.9rem; overflow-wrap: anywhere; }
-.settings .hero-door { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding-inline: 16px; border: 1px solid var(--separator); border-radius: 999px; cursor: pointer; background: var(--surface); color: var(--text-1); font: inherit; font-weight: 650; }
+.settings .hero-door { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding-inline: 16px; border: 1px solid var(--separator); border-radius: 999px; cursor: pointer; background: var(--surface); color: var(--text-1); font-weight: 650; }
 .settings .settings-search { gap: 10px; }
 .settings .settings-search .search-field { min-height: 48px; padding-inline: 14px 6px; border-color: transparent; background: color-mix(in srgb, var(--surface) 86%, transparent); -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)); backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), var(--shadow-low); }
 .settings .settings-search input::-webkit-search-cancel-button { display: none; }
 .settings .settings-search input:focus-visible { outline: none; }
-.settings .clear { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border: 0; border-radius: 999px; background: none; color: var(--text-2); cursor: pointer; }
+.settings .clear, .search-panel .clear { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border: 0; border-radius: 999px; background: none; color: var(--text-2); cursor: pointer; }
 .settings .settings-search nav { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
 .settings .settings-search nav a { display: inline-flex; align-items: center; min-height: 44px; flex: none; padding: 0 14px; border-color: transparent; background: var(--elevated); }
 .settings .result-count { margin: -14px 2px 0; color: var(--text-3); font-size: 0.88rem; }
 .settings .setting-results { display: grid; margin: 0; padding: 4px 14px; list-style: none; border: 1px solid var(--separator); border-radius: var(--radius-l); background: var(--surface); }
 .settings .setting-results li + li { border-top: 1px solid var(--separator); }
-.settings .setting-results button { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; justify-content: space-between; width: 100%; min-height: 52px; padding: 8px 2px; text-align: start; font: inherit; border: 0; background: none; color: var(--text-1); font-weight: 600; cursor: pointer; }
+.settings .setting-results button { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; justify-content: space-between; width: 100%; min-height: 52px; padding: 8px 2px; text-align: start; border: 0; background: none; color: var(--text-1); font-weight: 600; cursor: pointer; }
 .settings .setting-results small { color: var(--text-3); font-weight: 500; }
 .settings .settings-group { gap: 6px; padding: 16px 14px 10px; border-radius: var(--radius-l); }
 .settings .settings-group header { padding: 0 2px 8px; }
-.settings .settings-group header h3 { display: flex; align-items: center; gap: 11px; margin: 0; font-size: 1.06rem; }
+.settings .settings-group header h3 { display: flex; align-items: center; gap: 11px; font-size: 1.06rem; }
 .settings .settings-group header p { margin: 6px 2px 0 41px; font-size: 0.9rem; line-height: 1.4; }
 .settings .tile { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 8px; color: var(--white); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35); }
 .settings .tile.teal { background: linear-gradient(145deg, var(--accent), var(--accent-strong)); }
@@ -153,24 +152,21 @@ state icon keep a real border instead of becoming blank space. */
 .settings .theme-choice.on { box-shadow: inset 0 0 0 1px var(--accent); }
 .settings .segmented { margin: 4px 2px 8px; }
 .settings .not-yet li { min-height: 44px; display: flex; align-items: center; padding-inline: 2px; }
-.settings kbd { padding: 4px 10px; border: 1px solid var(--separator); border-bottom-width: 2px; border-radius: 8px; background: var(--canvas); color: var(--text-2); font: inherit; font-size: 0.85rem; }
+.settings kbd { padding: 4px 10px; border-radius: 8px; background: var(--canvas); color: var(--text-2); font: inherit; font-size: 0.85rem; }
 .setting-anchor { scroll-margin-top: 96px; }
-.setting-anchor:focus-visible, .settings .setting-anchor:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-m); }
+.setting-anchor:focus-visible, .settings .setting-anchor:focus-visible, .security .block:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-m); }
 @media (max-width: 480px) {
 .settings .settings-group header p { margin-inline-start: 2px; }
 .settings .hero-door { width: 100%; justify-content: center; }
 }
-@media (prefers-reduced-transparency: reduce) {
-.settings .settings-search .search-field { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
-}
-:root[data-reduce-transparency] .settings-search .search-field { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-reduce-transparency] :is(.settings-search, .search-form) .search-field { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
 
 /* Chats (domains/chats/Chats.svelte) */
 .chats { display: grid; gap: 16px; min-inline-size: 0; }
-.chats h2 { margin: 0; font-size: 1.35rem; overflow-wrap: anywhere; }
+.chats h2 { font-size: 1.35rem; overflow-wrap: anywhere; }
 .chats .quiet { color: var(--text-3); font-size: 0.9rem; margin: 4px 0 0; }
 .chats .notice {
-  margin: 0; padding: 12px 14px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface); color: var(--text-1);
+  padding: 12px 14px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface); color: var(--text-1);
 }
 .chats .face {
   display: grid; place-items: center; inline-size: 44px; block-size: 44px; flex: none; border-radius: 50%; background: var(--tint); color: var(--text-1); font-weight: 700;
@@ -178,7 +174,7 @@ state icon keep a real border instead of becoming blank space. */
 .chats .new-chat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
 .chats .tabs { display: flex; gap: 6px; flex-wrap: wrap; border-block-end: 1px solid var(--separator); }
 .chats .tabs button {
-  min-block-size: 44px; padding: 0 14px; border: 0; border-block-end: 2px solid transparent; background: none; color: var(--text-2); font: inherit; font-weight: 650; cursor: pointer;
+  min-block-size: 44px; padding: 0 14px; border: 0; border-block-end: 2px solid transparent; background: none; color: var(--text-2); font-weight: 650; cursor: pointer;
 }
 .chats .tabs button.active { color: var(--text-1); border-block-end-color: var(--accent); }
 .chats .rows, .chats .messages { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
@@ -191,7 +187,7 @@ state icon keep a real border instead of becoming blank space. */
   margin: 2px 0 0; color: var(--text-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .chats .row-title {
-  border: 0; background: none; padding: 0; min-block-size: 44px; display: inline-flex; align-items: center; font: inherit; font-weight: 700; color: var(--text-1); cursor: pointer; text-align: start; overflow-wrap: anywhere;
+  border: 0; background: none; padding: 0; min-block-size: 44px; display: inline-flex; align-items: center; font-weight: 700; color: var(--text-1); cursor: pointer; text-align: start; overflow-wrap: anywhere;
 }
 .chats .row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .chats .badge {
@@ -207,7 +203,7 @@ state icon keep a real border instead of becoming blank space. */
 }
 .chats .options-menu.emoji { display: flex; min-inline-size: 0; }
 .chats .options-menu button, .chats .actions > button, .chats .replying button, .chats .handle {
-  min-block-size: 44px; border: 0; background: none; padding: 0 10px; font: inherit; font-size: 0.9rem; color: var(--text-1); cursor: pointer; text-align: start; border-radius: var(--radius-s);
+  min-block-size: 44px; border: 0; background: none; padding: 0 10px; font-size: 0.9rem; color: var(--text-1); cursor: pointer; text-align: start; border-radius: var(--radius-s);
 }
 .chats .options-menu button:hover, .chats .actions > button:hover { background: var(--elevated); }
 .chats .actions > button.danger { color: var(--danger); font-weight: 700; }
@@ -219,22 +215,22 @@ state icon keep a real border instead of becoming blank space. */
 }
 .chats .message.own { justify-self: end; background: var(--tint); }
 .chats .sender { margin: 0 0 3px; font-size: 0.85rem; font-weight: 750; }
-.chats .body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
-.chats .removed, .chats .media-note { margin: 0; color: var(--text-3); font-style: italic; overflow-wrap: anywhere; }
+.chats .body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.chats .removed, .chats .media-note { color: var(--text-3); font-style: italic; overflow-wrap: anywhere; }
 .chats blockquote {
   margin: 0 0 8px; padding: 6px 10px; border-inline-start: 3px solid var(--accent); color: var(--text-2); overflow-wrap: anywhere;
 }
 .chats .meta { margin: 6px 0 0; color: var(--text-3); font-size: 0.8rem; }
 .chats .reactions { display: flex; gap: 6px; flex-wrap: wrap; margin-block-start: 8px; }
 .chats .reactions button {
-  min-block-size: 36px; padding: 0 10px; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); color: var(--text-1); font: inherit; cursor: pointer;
+  min-block-size: 36px; padding: 0 10px; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); color: var(--text-1); cursor: pointer;
 }
 .chats .reactions button.mine { border-color: var(--accent); background: var(--tint); font-weight: 750; }
 .chats .actions { display: flex; gap: 2px; flex-wrap: wrap; align-items: center; }
 .chats .chat-composer {
   display: grid; gap: 10px; padding: 14px; border: 1px solid var(--separator); border-radius: var(--radius-l); background: var(--surface);
 }
-.chats .replying { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.chats .replying { color: var(--text-2); overflow-wrap: anywhere; }
 @media (max-width: 560px) {
   .chats .new-chat { grid-template-columns: 1fr; }
   .chats .message { max-inline-size: 92%; }
@@ -254,7 +250,7 @@ state icon keep a real border instead of becoming blank space. */
   border-radius: var(--radius-l); background: var(--surface);
 }
 .compose .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
-.compose .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.compose .row, .moliboo-shelf .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .compose .spread { justify-content: space-between; }
 .compose .grow { flex: 1; min-width: 200px; }
 /* Unscoped on purpose: Compose renders this in the already-published
@@ -268,15 +264,14 @@ state icon keep a real border instead of becoming blank space. */
   min-height: 44px; padding: 0 14px; border: 1px solid var(--separator);
   border-radius: 999px; background: var(--surface); color: var(--text-1); font-weight: 650;
 }
-.compose .chip-button.on { background: var(--tint); border-color: var(--accent); }
+.compose .chip-button.on, .extra .act.on { background: var(--tint); border-color: var(--accent); }
 .compose .file { position: relative; cursor: pointer; justify-self: start; }
 .compose .file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .compose .file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .compose .preview { max-width: 100%; max-height: 360px; object-fit: contain; border-radius: var(--radius-m); justify-self: start; }
 .compose .scheduled { display: grid; gap: 12px; }
-.compose .scheduled h3 { margin: 0; }
 .compose .item { display: grid; gap: 6px; padding: 14px 0; border-block-end: 1px solid var(--separator); }
-.compose .item p, .compose .domain-card p { margin: 0; overflow-wrap: anywhere; }
+.compose .item p, .compose .domain-card p { overflow-wrap: anywhere; }
 .compose small { color: var(--text-3); }
 
 /* Identity extra (domains/identity/IdentityExtra.svelte) */
@@ -284,10 +279,10 @@ state icon keep a real border instead of becoming blank space. */
 .extra .kind, .extra .links, .extra .safety, .extra .panels, .extra .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0; }
 .extra .chip {
   padding: 0.25rem 0.65rem; border: 1px solid var(--separator);
-  border-radius: 999px; background: var(--elevated); color: var(--text-2);
+  background: var(--elevated); color: var(--text-2);
   font-size: 0.85rem; font-weight: 600;
 }
-.extra .page-about { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.extra .page-about { color: var(--text-2); overflow-wrap: anywhere; }
 .extra .links { list-style: none; padding: 0; }
 .extra .links a {
   display: inline-flex; align-items: center; min-block-size: 44px;
@@ -296,13 +291,12 @@ state icon keep a real border instead of becoming blank space. */
 }
 .extra .act, .extra .text-act {
   min-block-size: 44px; min-inline-size: 44px; cursor: pointer;
-  font: inherit; font-weight: 600; color: var(--text-1);
+  font-weight: 600; color: var(--text-1);
 }
 .extra .act { padding: 0.5rem 0.9rem; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); }
-.extra .act.on { background: var(--tint); border-color: var(--accent); }
 .extra .act.primary { background: var(--action-fill); color: var(--on-accent); border-color: transparent; }
 .extra .act.danger { color: var(--danger); border-color: var(--danger); }
-.extra .act:disabled { opacity: 0.55; cursor: default; }
+.extra .act:disabled { cursor: default; }
 /* The scoped 3px focus rule is NOT covered by base.css for these fields:
    shell .field input:focus and .field textarea:focus set outline:none at
    0,2,1, which beats base :focus-visible at 0,1,0. This 0,3,1 rule
@@ -323,22 +317,21 @@ state icon keep a real border instead of becoming blank space. */
 .extra dd { margin: 0; overflow-wrap: anywhere; }
 .extra dd small, .extra li small { display: block; color: var(--text-3); }
 .extra .domain-card { display: grid; gap: 0.75rem; }
-.extra .domain-card h3, .extra .domain-card p { margin: 0; }
-.extra .note { color: var(--text-2); margin: 0; }
-.extra .notice { color: var(--success); margin: 0; font-weight: 600; }
-.extra .error { color: var(--danger); margin: 0; font-weight: 600; }
+.extra .note { color: var(--text-2); }
+.extra .notice { color: var(--success); font-weight: 600; }
+.extra .error { color: var(--danger); font-weight: 600; }
 .extra .rows { list-style: none; display: grid; gap: 0.5rem; margin: 0; padding: 0; }
 .extra .rows li {
   display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center;
   justify-content: space-between; padding-block: 0.4rem;
   border-block-end: 1px solid var(--separator); overflow-wrap: anywhere;
 }
-.extra .field { display: grid; gap: 0.35rem; }
+.extra .field { gap: 0.35rem; }
 .extra .field label { font-weight: 600; }
 .extra input, .extra select, .extra textarea {
-  font: inherit; color: var(--text-1); background: var(--canvas);
+  color: var(--text-1); background: var(--canvas);
   border: 1px solid var(--separator); border-radius: var(--radius-s);
-  min-block-size: 44px; padding: 0.55rem 0.7rem; box-sizing: border-box; max-inline-size: 100%;
+  min-block-size: 44px; padding: 0.55rem 0.7rem; max-inline-size: 100%;
 }
 .extra .check { display: flex; gap: 0.6rem; align-items: center; min-block-size: 44px; }
 .extra .check input { min-block-size: 24px; inline-size: 24px; }
@@ -353,23 +346,23 @@ state icon keep a real border instead of becoming blank space. */
   background: var(--surface); border: 1px solid var(--separator); border-radius: var(--radius-m); padding: 14px; margin-top: 10px; overflow-wrap: anywhere;
 }
 .in-mail .msg header { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
-.in-mail .body { white-space: pre-wrap; margin: 0; color: var(--text-1); }
+.in-mail .body { white-space: pre-wrap; color: var(--text-1); }
 .in-mail .clamp { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.in-mail .meta, .in-mail .note { color: var(--text-2); font-size: .9rem; margin: 0; }
+.in-mail .meta, .in-mail .note { color: var(--text-2); font-size: .9rem; }
 .in-mail .err { color: var(--danger); }
 .in-mail .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-block: 10px; }
 .in-mail .grow { flex: 1 1 200px; }
-.in-mail .field { display: grid; gap: 6px; font-weight: 600; }
+.in-mail .field { gap: 6px; font-weight: 600; }
 .in-mail input, .in-mail textarea, .in-mail select {
-  min-height: 44px; padding: 10px 12px; border: 1px solid var(--separator); border-radius: var(--radius-s); background: var(--surface); color: var(--text-1); font: inherit; box-sizing: border-box; max-width: 100%;
+  min-height: 44px; padding: 10px 12px; border: 1px solid var(--separator); border-radius: var(--radius-s); background: var(--surface); color: var(--text-1); max-width: 100%;
 }
 .in-mail .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 10px; }
 .in-mail .tabs button {
-  min-height: 44px; padding: 0 14px; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); color: var(--text-1); font: inherit; cursor: pointer;
+  min-height: 44px; padding: 0 14px; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); color: var(--text-1); cursor: pointer;
 }
-.in-mail .tabs button.on { background: var(--tint); border-color: var(--accent); font-weight: 700; }
+.in-mail .tabs button.on, .search-panel .toggle.on { background: var(--tint); border-color: var(--accent); font-weight: 700; }
 .in-mail .thread {
-  display: grid; gap: 4px; width: 100%; text-align: start; min-height: 44px; padding: 14px; margin-top: 8px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface); color: var(--text-1); font: inherit; cursor: pointer; box-sizing: border-box; overflow-wrap: anywhere;
+  display: grid; gap: 4px; width: 100%; text-align: start; min-height: 44px; padding: 14px; margin-top: 8px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface); color: var(--text-1); cursor: pointer; overflow-wrap: anywhere;
 }
 .in-mail .thread:hover { background: var(--elevated); }
 .in-mail .thread .unread { font-weight: 800; }
@@ -377,7 +370,7 @@ state icon keep a real border instead of becoming blank space. */
   color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .in-mail .who {
-  border: 0; background: none; color: var(--accent-strong); font: inherit; font-weight: 700; padding: 0; cursor: pointer; min-height: 44px;
+  border: 0; background: none; color: var(--accent-strong); font-weight: 700; padding: 0; cursor: pointer; min-height: 44px;
 }
 .in-mail summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
 
@@ -408,7 +401,7 @@ state icon keep a real border instead of becoming blank space. */
 .care .action.done { background: var(--lavender-stage); border-color: transparent; cursor: default; }
 .care .action:disabled { opacity: 1; }
 .care .note, .moliboo-shelf .meta { margin: 0; color: var(--text-3); font-size: 0.88rem; }
-.care .notice { margin: 0; color: var(--success); font-weight: 600; }
+.care .notice { color: var(--success); font-weight: 600; }
 .care .history { list-style: none; margin: 0; padding: 0; display: grid; }
 .care .history li {
   display: flex; justify-content: space-between; gap: 16px;
@@ -417,14 +410,13 @@ state icon keep a real border instead of becoming blank space. */
 .care .history time { color: var(--text-3); font-size: 0.9rem; }
 
 /* Moliboo shelf (domains/moliboo/MolibooShelf.svelte; its .visually-hidden copy is dropped for base.css) */
-.moliboo-shelf .note { margin: 0; color: var(--text-3); font-size: 0.9rem; }
+.moliboo-shelf .note { color: var(--text-3); font-size: 0.9rem; }
 .moliboo-shelf .quests, .moliboo-shelf .shelf, .moliboo-shelf .outfits { list-style: none; margin: 0; padding: 0; }
 .moliboo-shelf .quests, .moliboo-shelf .outfits { display: grid; }
 .moliboo-shelf .quests li { display: grid; gap: 6px; padding-block: 13px; border-block-end: 1px solid var(--separator); }
 .moliboo-shelf .quest-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .moliboo-shelf .bar { height: 8px; border-radius: 999px; background: var(--elevated); overflow: hidden; }
 .moliboo-shelf .bar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
-.moliboo-shelf .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .moliboo-shelf .filters { display: flex; flex-wrap: wrap; gap: 6px; }
 .moliboo-shelf .filter {
   min-height: 44px; padding: 0 15px; border: 1px solid var(--separator);
@@ -449,15 +441,14 @@ state icon keep a real border instead of becoming blank space. */
 /* Post detail (domains/post/PostDetail.svelte) */
 .detail { padding: 14px 18px 40px; display: grid; gap: 16px; }
 .detail .meta { color: var(--text-3); font-size: 0.9rem; }
-.detail .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .detail .box {
   display: grid; gap: 10px; padding: 16px; border: 1px solid var(--separator);
   border-radius: var(--radius-m); background: var(--surface);
 }
 .detail .poll-option {
-  display: flex; justify-content: space-between; gap: 12px; min-height: 44px;
-  padding: 10px 14px; border: 1px solid var(--separator); border-radius: var(--radius-s);
-  background: var(--canvas); color: var(--text-1); text-align: start; cursor: pointer;
+  gap: 12px; min-height: 44px;
+  padding: 10px 14px; border-radius: var(--radius-s);
+  background: var(--canvas); text-align: start; cursor: pointer;
 }
 .detail .poll-option[aria-pressed="true"] { border-color: var(--accent); background: var(--tint); }
 .detail .article { display: grid; gap: 12px; line-height: 1.6; }
@@ -467,8 +458,7 @@ state icon keep a real border instead of becoming blank space. */
 .detail .old { color: var(--text-3); text-decoration: line-through; }
 .detail .grow { flex: 1; min-width: 0; }
 .detail .indent { margin-inline-start: 43px; }
-.detail textarea, .detail select { width: 100%; box-sizing: border-box; }
-.detail button.text-link { min-height: 44px; }
+.detail textarea, .detail select { width: 100%; }
 
 /* Search panel (domains/search/SearchPanel.svelte) */
 /* #42 search re-expressed. Focus: the capsule focus-within ring replaces the old 3px input ring; the input outline-none is root-scoped and the general 2px focus rule is scoped to the panel. */
@@ -480,40 +470,37 @@ state icon keep a real border instead of becoming blank space. */
 .search-panel .search-form .search-field input:focus-visible { outline: none; }
 .search-panel .search-form .search-field { flex: 1 1 auto; min-width: 0; min-height: 52px; padding-inline: 16px 6px; font-size: 1.02rem; border-color: transparent; background: color-mix(in srgb, var(--surface) 86%, transparent); -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)); backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), var(--shadow-low); }
 .search-panel .search-form .search-field:focus-within { box-shadow: 0 0 0 2px var(--accent); }
-.search-panel .clear { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border: 0; border-radius: 999px; background: none; color: var(--text-2); cursor: pointer; }
-.search-panel .hint { margin: 0; color: var(--text-3); font-size: 0.88rem; line-height: 1.45; }
-.search-panel .error { margin: 0; color: var(--danger); }
+.search-panel .hint { color: var(--text-3); font-size: 0.88rem; line-height: 1.45; }
+.search-panel .error { color: var(--danger); }
 .search-panel .controls { display: flex; flex-wrap: wrap; gap: 2px 18px; align-items: center; border-bottom: 1px solid var(--separator); }
-.search-panel .scope { position: relative; min-height: 48px; padding: 0 1px; border: 0; background: none; color: var(--text-2); font: inherit; font-weight: 550; cursor: pointer; }
+.search-panel .scope { position: relative; min-height: 48px; padding: 0 1px; border: 0; background: none; color: var(--text-2); font-weight: 550; cursor: pointer; }
 .search-panel .scope.on { color: var(--text-1); font-weight: 750; }
 .search-panel .scope.on::after { content: ""; position: absolute; inset-inline: 0; bottom: -1px; height: 3.5px; border-radius: 999px; background: var(--accent); }
-.search-panel .toggle { min-height: 44px; padding: 0 14px; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); color: var(--text-1); font: inherit; cursor: pointer; margin-block: 4px; }
-.search-panel .toggle.on { background: var(--tint); border-color: var(--accent); font-weight: 700; }
+.search-panel .toggle { min-height: 44px; padding: 0 14px; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); color: var(--text-1); cursor: pointer; margin-block: 4px; }
 .search-panel .sort { margin-inline-start: auto; }
-.search-panel .sort select { min-height: 44px; max-width: 100%; border: 0; border-radius: 999px; background: var(--elevated); color: var(--text-1); font: inherit; font-size: 0.92rem; padding-inline: 12px; }
+.search-panel .sort select { min-height: 44px; max-width: 100%; border: 0; border-radius: 999px; background: var(--elevated); color: var(--text-1); font-size: 0.92rem; padding-inline: 12px; }
 .search-panel .section-label { margin: 14px 2px 0; color: var(--text-3); font-size: 0.8rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
 .search-panel .rows { display: grid; }
-.search-panel .rows > button, .search-panel .stored { border-bottom: 1px solid var(--separator); }
-.search-panel .rows > button, .search-panel .stored > button:first-child { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 56px; padding: 8px 6px; text-align: start; font: inherit; border: 0; border-radius: 0; background: none; color: var(--text-1); cursor: pointer; }
+.search-panel .rows > button, .search-panel .stored > button:first-child { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 56px; padding: 8px 6px; text-align: start; border: 0; border-radius: 0; background: none; color: var(--text-1); cursor: pointer; }
 .search-panel .rows > button { border-bottom: 1px solid var(--separator); }
 .search-panel .rows > button:hover, .search-panel .stored > button:first-child:hover { background: var(--elevated); }
 .search-panel .rows span { display: grid; gap: 1px; min-width: 0; }
 .search-panel .rows small, .search-panel .meta, .search-panel .card small, .search-panel .preview small { color: var(--text-3); }
-.search-panel .stored { display: flex; align-items: center; gap: 8px; }
+.search-panel .stored { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--separator); }
 .search-panel .stored > button:first-child { flex: 1; min-width: 0; }
 .search-panel .list-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .search-panel .list-head h3, .search-panel .count { margin: 0; }
 .search-panel .count { color: var(--text-2); }
 .search-panel .save-form { display: flex; gap: 10px; flex-wrap: wrap; }
 .search-panel .save-form label { flex: 1 1 200px; }
-.search-panel .save-form input { width: 100%; min-height: 48px; box-sizing: border-box; padding-inline: 16px; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); color: var(--text-1); font: inherit; }
+.search-panel .save-form input { width: 100%; min-height: 48px; padding-inline: 16px; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); color: var(--text-1); }
 .search-panel .results.split { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
 .search-panel .cards { display: grid; }
 .search-panel .card { display: grid; gap: 5px; justify-items: start; padding: 16px 6px; border-bottom: 1px solid var(--separator); color: var(--text-1); }
 .search-panel .card.selected { box-shadow: inset 3px 0 0 var(--accent); padding-inline-start: 14px; }
 .search-panel .card h3 { font-size: 1.08rem; letter-spacing: -0.01em; }
 .search-panel .preview { display: grid; gap: 6px; justify-items: start; padding: 18px; border: 1px solid var(--separator); border-radius: var(--radius-l); background: var(--surface); color: var(--text-1); position: sticky; top: 12px; }
-.search-panel .card h3, .search-panel .card p, .search-panel .preview h3, .search-panel .preview p { margin: 0; overflow-wrap: anywhere; }
+.search-panel .card h3, .search-panel .card p, .search-panel .preview h3, .search-panel .preview p { overflow-wrap: anywhere; }
 .search-panel .preview .list-head { justify-self: stretch; }
 .search-panel .actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 4px; }
 .search-panel mark { background: var(--tint); color: inherit; border-radius: 3px; }
@@ -526,13 +513,11 @@ state icon keep a real border instead of becoming blank space. */
 .search-panel .sort { margin-inline-start: 0; }
 }
 @media (prefers-reduced-transparency: reduce) {
-.search-panel .search-form .search-field { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.settings .settings-search .search-field, .search-panel .search-form .search-field { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
-:root[data-reduce-transparency] .search-form .search-field { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
 
 /* Security (domains/settings-core/Security.svelte) */
 .security .block { display: grid; gap: 10px; scroll-margin-top: 96px; }
-.security .block:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-m); }
 .security .domain-card {
   display: grid; gap: 12px; padding: 16px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--canvas);
 }
@@ -553,11 +538,11 @@ state icon keep a real border instead of becoming blank space. */
 .settings-families select, .settings-families input[type="time"] {
   min-height: 44px; max-width: 100%; padding-inline: 10px;
   color: var(--text-1); background: var(--surface);
-  border: 1px solid var(--separator); border-radius: 12px; font: inherit;
+  border: 1px solid var(--separator); border-radius: 12px;
 }
 .settings-families .times { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .settings-families .read {
-  min-height: 44px; min-width: 44px; padding-inline: 14px; font: inherit;
+  min-height: 44px; min-width: 44px; padding-inline: 14px;
   color: var(--text-1); background: var(--surface);
   border: 1px solid var(--separator); border-radius: 999px; cursor: pointer;
 }
@@ -570,17 +555,15 @@ state icon keep a real border instead of becoming blank space. */
 .auth-form { gap: 14px; }
 .auth-form .field input { min-height: 54px; padding-inline: 16px; border-radius: var(--radius-m); font-size: 1rem; }
 .auth-form .field label { color: var(--text-2); font-size: 0.88rem; }
-.auth-form .inline-error { margin: 0; padding: 12px 14px; border-radius: var(--radius-m); background: color-mix(in srgb, var(--danger) 10%, transparent); }
-.auth-form .auth-links { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px 6px; margin: 0; }
-.auth-form .auth-note { display: flex; gap: 9px; align-items: flex-start; text-align: start; margin: 0; padding: 12px 14px; border-radius: var(--radius-m); background: var(--elevated); color: var(--text-2); }
-.auth-form .auth-note .icon { flex: none; margin-top: 2px; color: var(--accent-strong); }
+.auth-form .inline-error { padding: 12px 14px; border-radius: var(--radius-m); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.auth-form .auth-links { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px 6px; }
+.auth-form .auth-note { display: flex; gap: 9px; align-items: flex-start; text-align: start; padding: 12px 14px; border-radius: var(--radius-m); background: var(--elevated); color: var(--text-2); }
+.auth-form .auth-note .icon { margin-top: 2px; color: var(--accent-strong); }
 
 /* Legal drafts (routes-app/legal/+page.svelte) */
 /* #42 legal route block moved here so the app keeps one CSS file; draft, not in effect. */
 .legal-page { min-height: 100dvh; display: grid; place-items: start center; padding: 24px 16px calc(24px + env(safe-area-inset-bottom)); }
 .legal-page .legal-card { width: min(720px, 100%); border-radius: var(--radius-xl); box-shadow: var(--shadow-medium); }
-.legal-page .wordmark { display: inline-flex; min-height: 44px; padding: 0; border: 0; background: none; cursor: pointer; margin-bottom: 18px; }
-.legal-page .legal-card h1 { margin-top: 0; font-size: 1.65rem; }
 .legal-page .legal-doc { border-top: 1px solid var(--separator); padding: 16px 0; }
 .legal-page .legal-doc header { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 .legal-page .legal-doc h2 { font-size: inherit; letter-spacing: normal; margin: 0; }
