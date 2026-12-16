@@ -18,7 +18,7 @@ import {
   pendingChallenge, rememberChallenge, resetTokenFromSearch, validCode,
 } from "../apps/web/src/lib/app/domains/auth/auth";
 import {
-  createLegalApi, nothingInForce, policyStatusLabel,
+  createLegalApi, nothingInForce, policyStatusLabel, requireUniquePolicies,
 } from "../apps/web/src/lib/app/domains/auth/legal";
 
 function stub(data: unknown, calls: { url: string; body?: string }[] = []): FetchFn {
@@ -168,6 +168,41 @@ test("legal drafts read publicly and stay drafts (fixtures, not production)", as
   ] }), "https://api.example").policies();
   assert.deepEqual(untitled.map((d) => d.title), ["terms", "privacy"]);
   await assert.rejects(() => createLegalApi(stub({ versions: [] })).policyText("terms"));
+});
+
+test("duplicate policy ids are an unreadable list, never a dropped row", async () => {
+  // Real helper and real legal API over fixtures, not pins. The server
+  // builds the list from a Set of documentIds and the detail route is
+  // addressed by id alone, so a repeated id cannot be a second distinct
+  // document; the whole list must fail honestly instead of colliding on
+  // the keyed each / title record or silently keeping one row.
+  const doc = (documentId: string, title = documentId, effectiveVersion: string | null = null) =>
+    ({ documentId, effectiveVersion, title, status: "draft", version: "d1" });
+  const unique = [doc("terms"), doc("privacy")];
+  assert.equal(requireUniquePolicies(unique), unique);
+  assert.deepEqual(requireUniquePolicies([]), []);
+  // Exact ids only: ids differing in case are different keys and addresses.
+  assert.equal(requireUniquePolicies([doc("terms"), doc("Terms")]).length, 2);
+  assert.throws(() => requireUniquePolicies([doc("terms"), doc("terms")]),
+    /policy texts in a shape this web app does not recognise/);
+  // Conflicting duplicates fail too -- no row is chosen over the other.
+  assert.throws(() => requireUniquePolicies(
+    [doc("terms", "Terms"), doc("terms", "Other terms", "v2"), doc("privacy")]));
+  const wire = (documents: unknown[]) =>
+    createLegalApi(stub({ documents }), "https://api.example").policies();
+  const row = (title: string, effectiveVersion: string | null = null) =>
+    ({ documentId: "terms", effectiveVersion,
+       versions: [{ version: "d1", status: "draft", title }] });
+  await assert.rejects(() => wire([row("Terms"), row("Terms")]),
+    /policy texts in a shape/);
+  await assert.rejects(() => wire([row("Terms"), row("Other", "v2")]),
+    /policy texts in a shape/);
+  // Source pin only (no DOM harness): settings runs the same check on its
+  // legal read, so its keyed list gets the same honest failure.
+  const settings = src("lib/app/domains/settings-families/SettingsFamilies.svelte");
+  assert.match(settings, /import \{ requireUniquePolicies \} from "\.\.\/auth\/legal";/);
+  assert.match(settings,
+    /load\("legal", async \(\) => requireUniquePolicies\(await api\.policies\(\)\), \(v\) => \(policies = v\)\);/);
 });
 
 test("verify and resend use challenge shapes, resend decoy included", async () => {
