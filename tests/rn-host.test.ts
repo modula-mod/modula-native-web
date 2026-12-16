@@ -1597,3 +1597,51 @@ test("BridgeSession non-boolean isAccountCurrent fails closed with the existing 
   assert.equal(JSON.parse(reply).error.code, "SESSION_REVOKED");
   assert.ok(!reply.includes("stale data"));
 });
+
+test("shell backend API origin fails closed before the bearer token can leave", async () => {
+  // The origin was caller text with one trailing slash removed, so a
+  // plain-http origin carried the shell bearer token in clear, and
+  // credentials, a path, a query or a fragment changed the fixed
+  // shell-built request. It must be one canonical trustworthy origin,
+  // exactly as the contribution and CSP origins already require.
+  const urls: string[] = [];
+  const fetchFn: FetchFn = async (url) => {
+    urls.push(url);
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  };
+  for (const bad of [
+    "http://api.example",
+    "https://u:p@api.example",
+    "https://api.example/base",
+    "https://api.example/?next=elsewhere",
+    "https://api.example/#elsewhere",
+    "https://*.example",
+    "ws://api.example",
+    "//api.example",
+    "",
+    42 as unknown as string,
+  ]) {
+    assert.throws(
+      () => createShellBackend({ fetchFn, getAccessToken: () => "t", apiOrigin: bad }),
+      /API origin/,
+      String(bad),
+    );
+  }
+  assert.deepEqual(urls, []);
+
+  // Canonicalisation keeps legitimate forms: a trailing slash and a
+  // default port collapse to the origin, punycode survives, and http
+  // stays available only on loopback for development.
+  const operation = { method: "GET", path: "/v1/modules/digital.modula.diagnostic/records/note", body: null };
+  for (const [apiOrigin, expected] of [
+    ["https://api.example:443/", "https://api.example"],
+    ["https://bücher.example", "https://xn--bcher-kva.example"],
+    ["http://localhost:8080", "http://localhost:8080"],
+    ["http://127.0.0.1:8080", "http://127.0.0.1:8080"],
+    ["http://[::1]:8080", "http://[::1]:8080"],
+  ] as const) {
+    const backend = createShellBackend({ fetchFn, getAccessToken: () => "t", apiOrigin });
+    assert.deepEqual(await backend(operation), { items: [] });
+    assert.equal(urls.at(-1), expected + operation.path);
+  }
+});

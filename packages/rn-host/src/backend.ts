@@ -37,8 +37,43 @@ export interface ShellBackendOptions {
   apiOrigin?: string;
 }
 
+/** The bearer token leaves only for one canonical trustworthy origin:
+ *  https, or http only on loopback for development, exactly as
+ *  validateContributionUrl requires of a contribution. Caller text with
+ *  one trailing slash removed let a plain-http origin carry the token
+ *  in clear, and credentials, a path, a query or a fragment change the
+ *  fixed shell-built request; a wildcard hostname is not one host
+ *  either. The canonical URL origin is what is used, so a default port
+ *  or trailing slash cannot spell the same origin two ways. The error
+ *  never repeats the value, credentials included. */
+function validatedApiOrigin(value: unknown): string {
+  let url: URL;
+  try {
+    if (typeof value !== "string") throw new Error();
+    url = new URL(value);
+  } catch {
+    throw new Error("API origin must be one valid origin");
+  }
+  const hostnameOk =
+    /^[a-z0-9-]+(\.[a-z0-9-]+)*$/i.test(url.hostname) || /^\[[0-9a-f:.]+\]$/i.test(url.hostname);
+  const loopback =
+    url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  if (
+    !hostnameOk ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash ||
+    (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))
+  ) {
+    throw new Error("API origin must be one https origin (http only on loopback, for development)");
+  }
+  return url.origin;
+}
+
 export function createShellBackend(options: ShellBackendOptions) {
-  const origin = (options.apiOrigin ?? GREENFIELD_API_ORIGIN).replace(/\/$/, "");
+  const origin = validatedApiOrigin(options.apiOrigin ?? GREENFIELD_API_ORIGIN);
   return async (operation: BackendOperation): Promise<unknown> => {
     const token = await options.getAccessToken();
     if (!token) throw new BackendFailure("BACKEND_UNAUTHENTICATED");
