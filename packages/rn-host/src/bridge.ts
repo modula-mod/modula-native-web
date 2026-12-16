@@ -411,9 +411,17 @@ export class BridgeSession {
    *  reading did the same to the idle check, and a NaN quota timestamp
    *  cleared the window it was filtered against. Any finite number is
    *  still a clock -- no bounds are invented -- and anything else is no
-   *  reading at all, which every caller treats as fail-closed. */
+   *  reading at all, which every caller treats as fail-closed. A clock
+   *  that throws is no reading either: handle() reads it before the
+   *  dispatch try/catch, so letting the throw escape would answer a
+   *  request with a rejection and shell error text instead of one wire. */
   private clock(): number | null {
-    const value: unknown = this.now();
+    let value: unknown;
+    try {
+      value = this.now();
+    } catch {
+      return null;
+    }
     return typeof value === "number" && Number.isFinite(value) ? value : null;
   }
 

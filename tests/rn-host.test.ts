@@ -1420,3 +1420,72 @@ test("BridgeSession clock readings fail closed: expiry and quotas cannot be disa
   assert.equal(JSON.parse(reply).error.code, "SESSION_REVOKED");
   assert.ok(!reply.includes("stale data"));
 });
+
+test("BridgeSession clock that throws fails closed with the existing wire", async () => {
+  // clock() validated the value a clock returned but not the call itself:
+  // handle() reads the clock in live(true) before the dispatch try/catch,
+  // so a throwing clock escaped handle() as a rejection instead of the
+  // one reply wire every other refusal answers with, shell error text
+  // included. A throw is no reading at all, exactly like NaN.
+  assert.throws(
+    () => makeSession({ now: () => { throw new Error("clock exploded: shell detail"); } }),
+    { message: "Invalid BridgeSession config: now" },
+  );
+
+  // A clock that starts throwing after construction admits nothing: the
+  // existing SESSION_EXPIRED wire, no handler run, no shell text across.
+  // The refused reading neither clears nor joins the quota window either:
+  // back on a working clock inside the same window, one more request is
+  // admitted and the next is capped.
+  let broken = false;
+  let ready = 0;
+  const { session } = makeSession({
+    now: () => {
+      if (broken) throw new Error("clock exploded: shell detail");
+      return 1_000;
+    },
+    limits: { maxRequestsPerWindow: 2 },
+    handlers: { onReady: () => { ready += 1; } },
+  });
+  assert.equal(JSON.parse(await session.handle(wire("diagnostics.ready"))).ok, true);
+  broken = true;
+  const refused = await session.handle(wire("diagnostics.ready"));
+  assert.equal(JSON.parse(refused).error.code, "SESSION_EXPIRED");
+  assert.ok(!refused.includes("clock exploded"));
+  assert.equal(ready, 1);
+  broken = false;
+  assert.equal(JSON.parse(await session.handle(wire("diagnostics.ready"))).ok, true);
+  assert.equal(await code(session.handle(wire("diagnostics.ready"))), "HOST_RATE_LIMITED");
+  assert.equal(ready, 2);
+
+  // And a clock that starts throwing while a backend reply is in flight
+  // discards that reply, exactly like a clock that stops returning a
+  // finite number.
+  let backendBroken = false;
+  const { session: inFlight } = makeSession({
+    now: () => {
+      if (backendBroken) throw new Error("clock exploded: shell detail");
+      return 1_000;
+    },
+    handlers: {
+      backend: async () => ((backendBroken = true), { items: ["stale data"] }),
+    },
+  });
+  const reply = await inFlight.handle(wire("backend.records.list", { collection: "note" }));
+  assert.equal(JSON.parse(reply).error.code, "SESSION_REVOKED");
+  assert.ok(!reply.includes("stale data"));
+  assert.ok(!reply.includes("clock exploded"));
+
+  // A legitimate clock is unchanged: any finite number is still a clock,
+  // negative and fractional included, it renews the session as it
+  // advances, and the idle limit still expires it. The default clock
+  // keeps working too.
+  let time = -1.5;
+  const { session: legit } = makeSession({ now: () => time });
+  assert.deepEqual(JSON.parse(await legit.handle(wire("diagnostics.ready"))), { ok: true, data: null });
+  time = 999.5;
+  assert.equal(JSON.parse(await legit.handle(wire("diagnostics.ready"))).ok, true);
+  time = 999.5 + 15 * 60_000;
+  assert.equal(await code(legit.handle(wire("diagnostics.ready"))), "SESSION_EXPIRED");
+  assert.equal(JSON.parse(await makeSession().session.handle(wire("diagnostics.ready"))).ok, true);
+});
