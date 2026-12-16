@@ -2596,3 +2596,68 @@ test("a mount the container refuses leaves no listener or watchdog behind", asyn
     }
   }
 });
+
+test("mounted surface refuses a ready watchdog no timer can honour", () => {
+  // setTimeout does not honour every number the type allows: NaN, a
+  // negative or infinite duration, and anything past the 32-bit timer
+  // maximum all fire almost immediately instead of after the duration
+  // the shell asked for, so a misconfigured watchdog revoked a live
+  // surface before it could say ready and reported it unready. Refuse
+  // before any element, listener or watchdog exists; an omitted
+  // watchdog still takes the contract default, and a real duration,
+  // the timer maximum included, mounts unchanged.
+  let created = 0;
+  let listened = 0;
+  let appended = 0;
+  const iframe = {
+    title: "",
+    referrerPolicy: "",
+    src: "",
+    style: { cssText: "" },
+    contentWindow: { postMessage: () => {} },
+    setAttribute: () => {},
+    addEventListener: () => {},
+    remove: () => {},
+  };
+  for (const [name, value] of [
+    ["location", { origin: "https://app.modula.digital" }],
+    ["document", { createElement: () => (created += 1, iframe) }],
+    ["window", {
+      addEventListener: () => void (listened += 1),
+      removeEventListener: () => {},
+    }],
+  ] as const) {
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+  try {
+    const { session } = makeSession();
+    const container = { appendChild: () => void (appended += 1) } as unknown as HTMLElement;
+    for (const readyWatchdogMs of [-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 2_147_483_648, null, "1", true]) {
+      assert.throws(
+        () => mountContribution(container, {
+          url: "https://modules.modula.digital/x",
+          session,
+          title: "Diagnostic",
+          readyWatchdogMs: readyWatchdogMs as unknown as number,
+        }),
+        /Contribution ready watchdog must be a timer duration/,
+        String(readyWatchdogMs),
+      );
+    }
+    assert.deepEqual([created, listened, appended], [0, 0, 0]);
+    assert.equal(session.isLive(), true);
+
+    const mounted = mountContribution(container, {
+      url: "https://modules.modula.digital/x",
+      session,
+      title: "Diagnostic",
+      readyWatchdogMs: 2_147_483_647,
+    });
+    assert.deepEqual([created, listened, appended], [1, 1, 1]);
+    mounted.teardown();
+  } finally {
+    for (const name of ["location", "document", "window"]) {
+      Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});

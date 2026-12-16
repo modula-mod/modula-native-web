@@ -154,6 +154,27 @@ export function mountContribution(container: HTMLElement, options: MountOptions)
   if (typeof title !== "string" || title.trim() === "") {
     throw new Error("Contribution surface title must name the surface");
   }
+  // setTimeout does not honour every number the type allows: NaN, a
+  // negative or infinite duration, and anything past the 32-bit timer
+  // maximum all fire almost immediately instead of after the duration
+  // the shell asked for, revoking a live surface before it could say
+  // ready. Refuse those, and a non-number from untyped shell code,
+  // before any element, listener or watchdog exists. An omitted
+  // watchdog still takes the contract default; no shorter bound is
+  // invented for a real duration.
+  const readyWatchdogMs: unknown = options.readyWatchdogMs;
+  let watchdogMs: number = LIMITS.readyWatchdogMs;
+  if (readyWatchdogMs !== undefined) {
+    if (
+      typeof readyWatchdogMs !== "number" ||
+      !Number.isFinite(readyWatchdogMs) ||
+      readyWatchdogMs < 0 ||
+      readyWatchdogMs > 2_147_483_647
+    ) {
+      throw new Error("Contribution ready watchdog must be a timer duration");
+    }
+    watchdogMs = readyWatchdogMs;
+  }
   // Captured at mount, never re-read from the caller's object: the URL
   // and title are consumed here, but the message, load, watchdog and
   // teardown paths run later, so mutating options afterwards must not
@@ -228,7 +249,7 @@ export function mountContribution(container: HTMLElement, options: MountOptions)
       session.revoke();
       onWatchdog?.();
     }
-  }, options.readyWatchdogMs ?? LIMITS.readyWatchdogMs);
+  }, watchdogMs);
 
   try {
     iframe.src = url.href;
