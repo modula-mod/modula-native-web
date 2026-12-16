@@ -2425,3 +2425,39 @@ test("client request fails closed when the reply cannot be deserialised", async 
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("backend reply JSON cannot carry answers one stable error, never a dataless wire", async () => {
+  // The reply wire is exactly {ok:true,data} or one error wire, and the
+  // client refuses anything else. JSON.stringify throws for a BigInt or
+  // a cycle, which the session already answers as a backend failure,
+  // but it silently drops a function, a symbol, or a value whose
+  // toJSON returns one of those -- so a backend handler returning such
+  // a value emitted {"ok":true}, a success wire carrying no data at
+  // all, instead of the stable failure every other unencodable reply
+  // gets. Ordinary data, null included, still crosses exactly.
+  for (const bad of [() => null, Symbol("x"), { toJSON: () => undefined }]) {
+    const { session } = makeSession({ handlers: { backend: async () => bad } });
+    assert.equal(
+      await session.handle(wire("backend.records.list", { collection: "note" })),
+      errorWire("BACKEND_REQUEST_FAILED"),
+    );
+  }
+
+  // The bridge-v1 backend path shares the one reply wire.
+  const v1 = makeSession({
+    grantedCapabilities: [...GRANTS, "records.query"],
+    handlers: { backend: async () => () => null },
+  }).session;
+  assert.equal(
+    await v1.handle(wire("records.query", { collection: "note" })),
+    errorWire("BACKEND_REQUEST_FAILED"),
+  );
+
+  for (const data of [null, false, 0, "", { items: [] }]) {
+    const { session } = makeSession({ handlers: { backend: async () => data } });
+    assert.equal(
+      await session.handle(wire("backend.records.list", { collection: "note" })),
+      replyWire(data),
+    );
+  }
+});

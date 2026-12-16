@@ -246,7 +246,16 @@ export function isPropertyName(value: string): boolean {
 }
 
 export function replyWire(data: unknown = null): string {
-  return JSON.stringify({ ok: true, data });
+  const wire = JSON.stringify({ ok: true, data });
+  // JSON.stringify throws for a BigInt or a cycle, but it silently
+  // drops a function, a symbol, or a value whose toJSON returns one
+  // of those, which would emit a success wire carrying no data at
+  // all -- not the exact {ok:true,data} this host speaks. A dropped
+  // data field is exactly this string and nothing else can produce
+  // it, so refuse it the same way an unencodable value already
+  // fails: the session answers one stable error wire.
+  if (wire === '{"ok":true}') throw new Error("The host reply could not be encoded");
+  return wire;
 }
 
 export function errorWire(code: HostErrorCode): string {
