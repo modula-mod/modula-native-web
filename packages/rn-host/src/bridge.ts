@@ -80,8 +80,9 @@ export interface BridgeHandlers {
   /** Shell-authenticated fetch (see backend.ts). Absent = records refuse. */
   backend?: (operation: BackendOperation) => Promise<unknown>;
   settingsStorage?: SettingsStorage;
-  /** False once the shell account changed; checked before dispatch and
-   *  again before any asynchronous reply is delivered. */
+  /** Exact true only while the shell account is still current; checked
+   *  before dispatch and again before any asynchronous reply is
+   *  delivered. Absent means no account check was supplied. */
   isAccountCurrent?: () => boolean;
 }
 
@@ -449,7 +450,12 @@ export class BridgeSession {
   private live(renew: boolean): "ok" | "expired" | "revoked" {
     if (this.revoked) return "revoked";
     try {
-      if (this.config.handlers.isAccountCurrent?.() === false) return "revoked";
+      const isAccountCurrent = this.config.handlers.isAccountCurrent;
+      // A supplied check confirms the account only with exact true:
+      // a runtime undefined, null, number or string from untyped shell
+      // code is no confirmation, not a current account. Absent alone
+      // still means no check was supplied.
+      if (isAccountCurrent && isAccountCurrent() !== true) return "revoked";
     } catch {
       // An account the shell cannot confirm is not current. handle()
       // checks this before the dispatch try/catch, so letting a throw

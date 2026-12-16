@@ -1558,3 +1558,42 @@ test("BridgeSession isAccountCurrent that throws fails closed with the existing 
   assert.ok(!reply.includes("stale data"));
   assert.ok(!reply.includes("account check exploded"));
 });
+
+test("BridgeSession non-boolean isAccountCurrent fails closed with the existing wire", async () => {
+  // Only exact false used to refuse, so untyped shell code returning
+  // any of these admitted requests for an unconfirmed account -- and a
+  // handler returning undefined was indistinguishable from no handler.
+  for (const answer of [undefined, null, 0, "", Number.NaN, 1, "false"]) {
+    let ready = 0;
+    const { session } = makeSession({
+      handlers: {
+        isAccountCurrent: () => answer as unknown as boolean,
+        onReady: () => { ready += 1; },
+      },
+    });
+    assert.equal(
+      await code(session.handle(wire("diagnostics.ready"))),
+      "SESSION_REVOKED",
+      String(answer),
+    );
+    assert.equal(ready, 0, String(answer));
+  }
+  // Exact true and an absent handler keep working.
+  const { session: current } = makeSession({ handlers: { isAccountCurrent: () => true } });
+  assert.equal(JSON.parse(await current.handle(wire("diagnostics.ready"))).ok, true);
+  assert.equal(JSON.parse(await makeSession().session.handle(wire("diagnostics.ready"))).ok, true);
+
+  // A check that stops confirming with exact true while a backend reply
+  // is in flight discards that reply, exactly like an account change.
+  let answer: unknown = true;
+  const { session: inFlight } = makeSession({
+    now: () => 1_000,
+    handlers: {
+      isAccountCurrent: () => answer as boolean,
+      backend: async () => ((answer = "false"), { items: ["stale data"] }),
+    },
+  });
+  const reply = await inFlight.handle(wire("backend.records.list", { collection: "note" }));
+  assert.equal(JSON.parse(reply).error.code, "SESSION_REVOKED");
+  assert.ok(!reply.includes("stale data"));
+});
