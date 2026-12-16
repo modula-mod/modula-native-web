@@ -1645,3 +1645,39 @@ test("shell backend API origin fails closed before the bearer token can leave", 
     assert.equal(urls.at(-1), expected + operation.path);
   }
 });
+
+test("settings get refuses stored objects the set path could never have written", async () => {
+  // A get checked only that storage held a plain object within the byte
+  // cap, so a corrupt or foreign-written value under this session's key
+  // crossed to contribution JavaScript with more keys than the cap, or
+  // with names set refuses outright. Storage the host cannot vouch for
+  // reads as no settings, exactly like unparseable storage already did.
+  const storage = memoryStorage();
+  const { session } = makeSession({ handlers: { settingsStorage: storage } });
+  await session.handle(wire("settings.own", { operation: "set", values: { count: 2 } }));
+  const [key] = [...storage.map.keys()];
+  const keys = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => ["k" + i, i]));
+  for (const stored of [
+    keys(65),
+    { constructor: 1 },
+    { prototype: 1 },
+    { "a.b": 1 },
+    { "9x": 1 },
+    JSON.parse('{"__proto__":1}'),
+    { count: 2, "a.b": 1 },
+  ]) {
+    storage.map.set(key, JSON.stringify(stored));
+    assert.deepEqual(
+      JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data,
+      {},
+      JSON.stringify(stored),
+    );
+  }
+  // Anything set can write still reads back whole: the full key cap, and
+  // nested values, whose inner keys the top-level rule never governed.
+  storage.map.set(key, JSON.stringify(keys(64)));
+  assert.deepEqual(JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data, keys(64));
+  const nested = { prefs: { "a.b": [1, null, true] }, count: 2 };
+  storage.map.set(key, JSON.stringify(nested));
+  assert.deepEqual(JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data, nested);
+});

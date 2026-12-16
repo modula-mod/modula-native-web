@@ -668,6 +668,15 @@ export class BridgeSession {
     const key =
       `modula.rn-host.settings.v1:${encodeURIComponent(this.config.accountScope)}:` +
       encodeURIComponent(this.config.moduleID);
+    // One shape rule for both directions: a stored object set could
+    // never have written -- more keys than the cap, or a name that is
+    // not a property name -- is corrupt or foreign-written storage,
+    // and reads as no settings rather than crossing to JS.
+    const validSettings = (values: unknown): values is Record<string, unknown> => {
+      if (!isPlainObject(values)) return false;
+      const keys = Object.keys(values);
+      return keys.length <= this.limits.maxSettingsKeys && keys.every(isPropertyName);
+    };
     if (request.operation === "get") {
       const raw = storage.read(key);
       let values: unknown = null;
@@ -676,12 +685,11 @@ export class BridgeSession {
       } catch {
         values = null;
       }
-      return replyWire(isPlainObject(values) ? values : {});
+      return replyWire(validSettings(values) ? values : {});
     }
     if (request.operation === "set") {
       const values = request.values;
-      const keys = Object.keys(values);
-      if (keys.length > this.limits.maxSettingsKeys || !keys.every(isPropertyName)) {
+      if (!validSettings(values)) {
         return errorWire("INVALID_PAYLOAD");
       }
       const encoded = JSON.stringify(values);
