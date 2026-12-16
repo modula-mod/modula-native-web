@@ -84,6 +84,21 @@
   }
 
   async function load() {
+    // A reload and a care POST never overlap (review 6364820169):
+    // reads that began before the POST committed could land after it
+    // and overwrite the bonding and history it just confirmed. The
+    // guard is here, not only on the buttons, and before the sequencer
+    // moves, so a refused reload cannot stale a page already in
+    // flight either. The care path refuses the mirror case below, and
+    // both flags are set synchronously before any await, so neither
+    // can slip past the other. Nothing is queued or retried on its
+    // own -- the busy flag clears in a finally whenever the POST
+    // settles, and the same door is then there to use by hand. An
+    // earlier-care page may still land beside a POST: it appends
+    // against the history as it stands on arrival and touches neither
+    // bonding nor the confirmed mark, so nothing the POST
+    // confirmed is overwritten.
+    if (busy) return;
     const isCurrent = sequencer.begin();
     loadState = "loading";
     error = "";
@@ -152,16 +167,18 @@
   }
 
   async function care(action: WebCareAction) {
-    if (busy) return;
+    // The mirror of the reload guard above: no POST while a load is
+    // in flight or has not landed ready, whatever is on screen.
+    if (busy || loadState !== "ready") return;
     // A background tab's midnight timer can be delayed, so re-read the
     // day before judging anything; if the rollover shows this action
     // already done on the new day, there is no POST to make.
     refreshToday();
     if (done.has(action)) return;
     busy = action;
-    notice = "";
-    careError = "";
     try {
+      notice = "";
+      careError = "";
       const result = await api.recordCare(instanceId, action);
       bonding = result.bonding;
       // One canonical POST date for confirmed, the duplicate check and
@@ -273,7 +290,7 @@
     {#if careError}<p class="inline-error" role="alert">{careError}</p>{/if}
 
     {#if historyError && history.length === 0 && !hasMore && !historyStalled}
-      <SectionState kind="error" title="Care history did not load" message={historyError} retry={() => void load()} />
+      <SectionState kind="error" title="Care history did not load" message={historyError} retry={busy ? undefined : () => void load()} />
     {:else if history.length || hasMore || historyStalled}
       <h4>Recent care</h4>
       {#if history.length}
@@ -296,7 +313,7 @@
           {loadingMore ? "Loading…" : "Earlier care"}
         </button>
       {:else if historyStalled}
-        <button class="button secondary small" type="button" onclick={() => void load()}>Load care history again</button>
+        <button class="button secondary small" type="button" disabled={!!busy} onclick={() => void load()}>Load care history again</button>
       {/if}
     {/if}
   {/if}

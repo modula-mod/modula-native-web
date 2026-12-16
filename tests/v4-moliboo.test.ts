@@ -879,6 +879,10 @@ test("empty first care page: earlier care stays reachable, never loops", () => {
   // cannot stall the new one.
   const loadFn = care.slice(care.indexOf("async function load("), care.indexOf("async function more("));
   assert.ok(loadFn.indexOf("appendCarePage([], care.value.actions)") < loadFn.indexOf("careHistoryCursor(requestedCursors, care.value)"));
+  // Presence before order (review 6364820169): the order pin alone
+  // would pass at index -1 if the reset line were removed.
+  assert.match(loadFn, /requestedCursors = \[\];/);
+  assert.match(loadFn, /careHistoryCursor\(requestedCursors, care\.value\)/);
   assert.ok(loadFn.indexOf("requestedCursors = [];") < loadFn.indexOf("careHistoryCursor(requestedCursors, care.value)"));
   assert.match(loadFn, /historyStalled = cursor\.stalled;/);
   assert.ok(moreFn.indexOf("appendCarePage(history, page.actions)") < moreFn.indexOf("careHistoryCursor(requestedCursors, page)"));
@@ -887,4 +891,68 @@ test("empty first care page: earlier care stays reachable, never loops", () => {
   // the same cursor stays there to retry by hand.
   const catchFn = moreFn.slice(moreFn.indexOf("} catch (e) {"));
   assert.doesNotMatch(catchFn, /requestedCursors|nextCursor =|hasMore =|historyStalled =/);
+});
+
+test("care reload and POST never overlap: no older read over a confirmed action", () => {
+  // Review 6364820169 residual: the reload doors stayed clickable
+  // while a care POST was busy and the POST was not sequenced, so a
+  // load whose reads began before that POST committed could land
+  // after it and overwrite bonding and history with the older read.
+  // The fix is mutual exclusion in the functions themselves, with
+  // the doors honest about it. Component wiring is source-pinned
+  // only; still no rendered proof. Presence is pinned before every
+  // order pin, so no order pin can pass at index -1.
+  const care = readFileSync("apps/web/src/lib/app/domains/moliboo/MolibooCare.svelte", "utf8");
+  const loadFn = care.slice(care.indexOf("async function load("), care.indexOf("async function more("));
+  const moreFn = care.slice(care.indexOf("async function more("), care.indexOf("async function care("));
+  const careFn = care.slice(care.indexOf("async function care("), care.indexOf("onMount(() => {"));
+
+  // A load refuses while a POST is busy, before the sequencer moves
+  // -- so a refused reload cannot stale an earlier-care page already
+  // in flight -- and before either read is sent. Its own flag is set
+  // synchronously before the reads, which is what the mirror guard
+  // below sees.
+  assert.match(loadFn, /if \(busy\) return;/);
+  assert.match(loadFn, /const isCurrent = sequencer\.begin\(\);/);
+  assert.match(loadFn, /loadState = "loading";/);
+  assert.match(loadFn, /api\.bonding\(instanceId\)/);
+  assert.ok(loadFn.indexOf("if (busy) return;") < loadFn.indexOf("sequencer.begin()"));
+  assert.ok(loadFn.indexOf("if (busy) return;") < loadFn.indexOf("api.bonding"));
+  assert.ok(loadFn.indexOf('loadState = "loading";') < loadFn.indexOf("api.bonding"));
+  assert.doesNotMatch(loadFn, /recordCare/);
+
+  // The mirror: no POST while a load is in flight or has not landed
+  // ready, whatever the template is showing. The busy flag is set
+  // synchronously before the POST is sent and cleared in a finally,
+  // so every settled outcome -- confirmed, refused or failed --
+  // gives the reload doors back instead of trapping the person.
+  // Nothing here queues a reload or retries on its own.
+  assert.match(careFn, /if \(busy \|\| loadState !== "ready"\) return;/);
+  assert.match(careFn, /busy = action;/);
+  assert.match(careFn, /api\.recordCare\(instanceId, action\)/);
+  assert.ok(careFn.indexOf('if (busy || loadState !== "ready") return;') < careFn.indexOf("busy = action;"));
+  assert.ok(careFn.indexOf("busy = action;") < careFn.indexOf("api.recordCare"));
+  assert.match(careFn, /\} finally \{\s+busy = null;\s+\}/);
+  assert.doesNotMatch(careFn, /load\(\)|setTimeout/);
+
+  // Both reload doors reachable beside the care buttons say the same
+  // thing the guard does, rather than staying clickable and doing
+  // nothing: the stall reload disables, and the history error --
+  // whose shared state component has no disabled retry -- offers no
+  // retry until the POST settles, then offers the same one again.
+  // The bonding error retry needs neither: a POST requires ready and
+  // a load cannot start while one is busy, so busy and that error
+  // cannot stand together.
+  assert.match(care, /\{:else if historyStalled\}\s+<button[^>]*disabled=\{!!busy\} onclick=\{\(\) => void load\(\)\}>Load care history again<\/button>/);
+  assert.match(care, /title="Care history did not load"[^>]*retry=\{busy \? undefined : \(\) => void load\(\)\}/);
+  assert.match(care, /disabled=\{done\.has\(action\) \|\| !!busy\}/);
+
+  // Earlier care is deliberately not locked out: a page landing
+  // beside a POST appends against the history as it stands on
+  // arrival and touches neither bonding nor the confirmed mark, so
+  // the confirmed row, the done mark and the totals all survive it,
+  // and its own cursor, stall and manual retry are unchanged.
+  assert.match(moreFn, /history = appendCarePage\(history, page\.actions\);/);
+  assert.doesNotMatch(moreFn, /bonding =|confirmed =|recordCare/);
+  assert.match(care, /\{#if hasMore\}\s+<button[^>]*disabled=\{loadingMore\} onclick=\{\(\) => void more\(\)\}>/);
 });
