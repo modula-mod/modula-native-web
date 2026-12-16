@@ -161,6 +161,28 @@ test("normalizePolicies itself refuses duplicates, no guarded read needed", () =
     /policy texts in a shape/);
 });
 
+test("a malformed policies top level is a shape error, never an empty list", async () => {
+  // Real exported normaliser: the handler answers {documents:[...]} only,
+  // so anything else is a malformed 200, not "no policies". A valid empty
+  // array is the one empty that passes.
+  const row = { documentId: "terms", effectiveVersion: null,
+    versions: [{ version: "d1", status: "draft", title: "Terms" }] };
+  for (const bad of [null, undefined, "terms", 42, true, [], [row], {},
+    { documents: null }, { documents: undefined }, { documents: "terms" },
+    { documents: 42 }, { documents: { terms: row } }, { items: [row] }])
+    assert.throws(() => normalizePolicies(bad),
+      /policy texts in a shape this web app does not recognise/, JSON.stringify(bad));
+  assert.deepEqual(normalizePolicies({ documents: [] }), []);
+  assert.deepEqual(normalizePolicies({ documents: [row] }).map((d) => d.documentId),
+    ["terms"]);
+  // And through a real read, so no caller can turn it back into an empty.
+  const api = createFamiliesApi({
+    authedJson: async <T>() => ({ documents: "terms" }) as T,
+    authedFetch: async () => { throw new Error("read only"); },
+  });
+  await assert.rejects(() => api.policies(), /policy texts in a shape/);
+});
+
 test("surface has no fake doors, sinks or stored tokens", () => {
   const dir = new URL("../apps/web/src/lib/app/domains/settings-families/", import.meta.url);
   const source = ["families.ts", "SettingsFamilies.svelte"].map((f) => readFileSync(new URL(f, dir), "utf8")).join("\n");
