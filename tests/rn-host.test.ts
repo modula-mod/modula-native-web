@@ -2293,3 +2293,65 @@ test("client request encoding failures reject instead of throwing synchronously"
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("mounted surface refuses a title that names nothing", () => {
+  // The iframe title is the surface's accessible name: it is what a
+  // screen reader announces for the frame. MountOptions requires a
+  // title, but an empty or whitespace-only string satisfied the type
+  // and mounted an unnamed frame, and a missing title from untyped
+  // shell code would be coerced by the DOM into the literal text
+  // "undefined". Refuse before any element, listener or watchdog
+  // exists; a real title is used exactly as supplied.
+  let created = 0;
+  let listened = 0;
+  let appended = 0;
+  const iframe = {
+    title: "",
+    referrerPolicy: "",
+    src: "",
+    style: { cssText: "" },
+    contentWindow: { postMessage: () => {} },
+    setAttribute: () => {},
+    addEventListener: () => {},
+    remove: () => {},
+  };
+  for (const [name, value] of [
+    ["location", { origin: "https://app.modula.digital" }],
+    ["document", { createElement: () => (created += 1, iframe) }],
+    ["window", {
+      addEventListener: () => void (listened += 1),
+      removeEventListener: () => {},
+    }],
+  ] as const) {
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+  try {
+    const { session } = makeSession();
+    const container = { appendChild: () => void (appended += 1) } as unknown as HTMLElement;
+    for (const title of ["", "  \t\n ", undefined, null, 42]) {
+      assert.throws(
+        () => mountContribution(container, {
+          url: "https://modules.modula.digital/x",
+          session,
+          title: title as unknown as string,
+          readyWatchdogMs: 1,
+        }),
+        /Contribution surface title must name the surface/,
+      );
+    }
+    assert.deepEqual([created, listened, appended], [0, 0, 0]);
+
+    const mounted = mountContribution(container, {
+      url: "https://modules.modula.digital/x",
+      session,
+      title: "  Diagnostic  ",
+    });
+    assert.equal(iframe.title, "  Diagnostic  ");
+    assert.deepEqual([created, listened, appended], [1, 1, 1]);
+    mounted.teardown();
+  } finally {
+    for (const name of ["location", "document", "window"]) {
+      Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});

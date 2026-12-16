@@ -144,6 +144,16 @@ export interface MountedSurface {
 
 export function mountContribution(container: HTMLElement, options: MountOptions): MountedSurface {
   const url = validateContributionUrl(options.url, location.origin);
+  // The title is the frame's accessible name, read once here: an empty
+  // or whitespace-only string would mount an unnamed surface, and a
+  // missing title from untyped shell code would be coerced by the DOM
+  // into literal text no person chose. Refuse before any element,
+  // listener or watchdog exists. A real title is used as supplied --
+  // no format or length is invented for it.
+  const title: unknown = options.title;
+  if (typeof title !== "string" || title.trim() === "") {
+    throw new Error("Contribution surface title must name the surface");
+  }
   // Captured at mount, never re-read from the caller's object: the URL
   // and title are consumed here, but the message, load, watchdog and
   // teardown paths run later, so mutating options afterwards must not
@@ -159,7 +169,7 @@ export function mountContribution(container: HTMLElement, options: MountOptions)
     ? (Function.prototype.bind.call(watchdogHandler, options) as () => void)
     : undefined;
   const iframe = document.createElement("iframe");
-  iframe.title = options.title;
+  iframe.title = title;
   iframe.setAttribute("sandbox", SANDBOX);
   iframe.setAttribute("allow", "");
   iframe.referrerPolicy = "no-referrer";
