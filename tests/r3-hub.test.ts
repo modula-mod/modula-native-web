@@ -489,3 +489,34 @@ test("library detail door is the embedded summary id, never the row id", () => {
   assert.match(gubic, /api\.setLibrary\(row\.gameId, p\)/);
   assert.match(gubic, /api\.removeFromLibrary\(r\.gameId\)/);
 });
+
+test("library row identity pins: each key and hide stay on the row id, padded embedded id verbatim", () => {
+  // The padded, differently cased embedded id drives the real
+  // normaliser: it comes back exactly as sent, never trimmed or
+  // case-folded, so the detail cross-check compares raw against raw
+  // and a mismatch stays an isolated error rather than a silent match.
+  const rows = normalizeGubicLibrary({ items: [
+    { gameId: "padded-row", game: { gameId: "  LaNtErN ", title: "Lantern" } },
+  ] });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].game?.gameId, "  LaNtErN ");
+  assert.equal(libraryDetailGameId(rows[0]), "  LaNtErN ");
+  assert.equal(rows[0].gameId, "padded-row");
+  // No DOM harness exists in this repo, so the two wiring halves are
+  // exact source pins, not mounted proof. The library list is keyed
+  // once, by the row id alone — never the embedded summary id, so two
+  // rows embedding one summary keep distinct keys.
+  const gubic = readFileSync("apps/web/src/lib/app/domains/library/GubicPlace.svelte", "utf8");
+  assert.equal(gubic.split("{#each library as r").length - 1, 1);
+  assert.ok(gubic.includes("{#each library as r (r.gameId)}"));
+  // Hide (and unhide) patches the whole row, and patch sends that
+  // row's own gameId to the library endpoint and updates only the
+  // row with that gameId — the embedded detail id plays no part.
+  assert.ok(gubic.includes(
+    'onclick={() => patch(r, { hidden: !r.hidden })}>{r.hidden ? "Unhide" : "Hide"}</button>'));
+  assert.ok(gubic.includes("act(row, () => api.setLibrary(row.gameId, p),"));
+  assert.ok(gubic.includes(
+    "(library ?? []).map((x) => x.gameId === row.gameId ? { ...x, ...p } : x)"));
+  assert.doesNotMatch(gubic, /patch\([^)]*detailGameId/);
+  assert.doesNotMatch(gubic, /setLibrary\(detailGameId/);
+});
