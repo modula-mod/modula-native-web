@@ -6,6 +6,7 @@
   // requires an idempotency header CORS does not allow — and this page says so
   // instead of showing buttons that would fail.
   import { onMount } from "svelte";
+  import Brand from "./Brand.svelte";
   import Icon from "./Icon.svelte";
   import SectionState from "./SectionState.svelte";
   import {
@@ -278,11 +279,26 @@
   {#if error}<p class="inline-error" role="alert">{error}</p>{/if}
   {#if notice}<p class="inline-notice" role="status">{notice}</p>{/if}
 
+    {#if !query.trim()}
+  <section class="identity-hero" aria-label="Your identity">
+    <Brand flower={56} wordmark={false} />
+    <div class="hero-copy">
+      <h3><bdi>@{handle}</bdi></h3>
+      <p>{email ? email : "Your modula identity"} · this web session lives in this tab only</p>
+    </div>
+    <button type="button" class="hero-door" onclick={() => surface.onIdentity(handle)}>
+      Your identity <Icon name="arrow-right" size={16} />
+    </button>
+  </section>
+  {/if}
+
   <div class="settings-search">
     <label class="search-field">
       <Icon name="search" size={18} />
       <span class="visually-hidden">Search settings</span>
-      <input type="search" placeholder="Search settings — theme, export, density…" bind:value={query} />
+            <input type="search" placeholder="Search settings — theme, export, density…" bind:value={query}
+        onkeydown={(e) => { if (e.key === "Enter" && results[0]) { e.preventDefault(); openSetting(results[0]); } }} />
+      {#if query}<button type="button" class="clear" aria-label="Clear settings search" onclick={() => (query = "")}><Icon name="close" size={15} /></button>{/if}
     </label>
     <nav aria-label="Settings sections">
       {#each SETTINGS_SECTIONS as section (section.id)}
@@ -290,6 +306,7 @@
       {/each}
     </nav>
   </div>
+    {#if query.trim()}<p class="result-count" aria-live="polite">{results.length} {results.length === 1 ? "setting" : "settings"} match{results.length ? " — Enter opens the first" : ""}</p>{/if}
   {#if query.trim() && results.length}
     <ul class="setting-results" aria-label="Matching settings">
       {#each results as entry (entry.id)}
@@ -308,7 +325,7 @@
   {#if visible("appearance")}
   <section class="settings-group" id="settings-appearance" aria-label="Appearance">
     <header>
-      <h3>Appearance</h3>
+      <h3><span class="tile teal" aria-hidden="true"><Icon name="spark" size={16} /></span>Appearance</h3>
       <p>Your modula theme, shared with the app.</p>
     </header>
     {#if appearance}
@@ -344,7 +361,7 @@
 
   {#if visible("browser")}
   <section class="settings-group" id="settings-browser" aria-label="This browser">
-    <header><h3>This browser</h3><p>Layout only, kept in this browser. Never your session, never account data.</p></header>
+    <header><h3><span class="tile lav" aria-hidden="true"><Icon name="discover" size={16} /></span>This browser</h3><p>Layout only, kept in this browser. Never your session, never account data.</p></header>
     <div id="setting-density" tabindex="-1" class="settings-row setting-anchor"><span>Density<small>This browser only</small></span>
       <span class="choice-row" role="radiogroup" aria-label="Density">
         {#each [["compact","Compact"],["standard","Standard"],["comfortable","Comfortable"]] as [id,label] (id)}
@@ -366,7 +383,7 @@
   {#if visible("home")}
   <section class="settings-group" id="settings-home" aria-label="Home feed">
     <header>
-      <h3>Home</h3>
+      <h3><span class="tile teal" aria-hidden="true"><Icon name="home" size={16} /></span>Home</h3>
       <p>Which feed Home opens on.</p>
     </header>
     {#if prefsError}
@@ -396,7 +413,7 @@
   {#if visible("notifications")}
   <section class="settings-group" id="settings-notifications" aria-label="Notifications">
     <header>
-      <h3>Notifications</h3>
+      <h3><span class="tile red" aria-hidden="true"><Icon name="activity" size={16} /></span>Notifications</h3>
       <p>What may reach you, and how.</p>
     </header>
     {#if notificationsError}
@@ -432,7 +449,7 @@
 
   {#if visible("shortcuts")}
   <section class="settings-group" id="settings-shortcuts" aria-label="Keyboard shortcuts"><span id="setting-shortcuts" tabindex="-1" class="setting-anchor"></span>
-    <header><h3>Keyboard shortcuts</h3><p>Single keys never fire while you are typing.</p></header>
+    <header><h3><span class="tile lav" aria-hidden="true"><Icon name="search" size={16} /></span>Keyboard shortcuts</h3><p>Single keys never fire while you are typing.</p></header>
     {#each SHORTCUTS as shortcut (shortcut.keys)}
       <div class="settings-row"><span>{shortcut.label}</span><kbd>{shortcut.keys}</kbd></div>
     {/each}
@@ -442,7 +459,7 @@
   {#if visible("sessions")}
   <section class="settings-group" id="settings-sessions" aria-label="Account and security">
     <header>
-      <h3>Account and security</h3>
+      <h3><span class="tile lav" aria-hidden="true"><Icon name="shield" size={16} /></span>Account and security</h3>
       <p>
         Where @{handle} is signed in{#if email} · {email}{/if}. This web session lives in this
         tab's memory only, so reloading signs you out.
@@ -482,7 +499,7 @@
   {#if visible("data")}
   <section class="settings-group" id="settings-data" aria-label="Your data"><span id="setting-your-data" tabindex="-1" class="setting-anchor"></span>
     <header>
-      <h3>Your data</h3>
+      <h3><span class="tile green" aria-hidden="true"><Icon name="save" size={16} /></span>Your data</h3>
       <p>We own the infrastructure. You own the data.</p>
     </header>
     <p class="settings-note">
@@ -510,7 +527,7 @@
   {#if visible("not-yet")}
   <section class="settings-group" id="settings-not-yet" aria-label="Not on the web yet"><span id="setting-not-yet" tabindex="-1" class="setting-anchor"></span>
     <header>
-      <h3>Not on the web yet</h3>
+      <h3><span class="tile amber" aria-hidden="true"><Icon name="clock" size={16} /></span>Not on the web yet</h3>
       <p>Plainly, so nothing here pretends.</p>
     </header>
     <ul class="not-yet">
@@ -534,15 +551,101 @@
 </div>
 
 <style>
-  .setting-results { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-  .setting-results button {
-    display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: space-between;
-    width: 100%; min-height: 48px; padding: 10px 16px; text-align: start;
-    border: 1px solid var(--separator); border-radius: var(--radius-m);
-    background: var(--surface); color: var(--text-1); font-weight: 620;
+  /* R3 native list system (map 3 §4): opaque 24px groups on canvas, never
+     glass cards; 30px coloured tiles, 52px rows, quiet hairlines. One
+     system for core, families and security rows mounted inside .settings,
+     so no family invents its own dialect. Shell.css stays chrome-owned. */
+  .settings { gap: 26px; max-width: var(--readable); margin-inline: auto; }
+  .settings > :global(*), .settings-search, .settings-search nav,
+  .settings :global(.settings-group > *), .settings :global(select),
+  .settings :global(input) { min-width: 0; max-width: 100%; }
+  .identity-hero {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 18px; border: 1px solid var(--separator); border-radius: var(--radius-xl);
+    background: linear-gradient(120deg, var(--tint), var(--lavender-stage) 70%), var(--surface);
   }
-  .setting-results button:hover { border-color: var(--accent); }
+  .hero-copy { flex: 1 1 180px; min-width: 0; }
+  .hero-copy h3 { margin: 0; font-size: 1.25rem; letter-spacing: -0.015em; overflow-wrap: anywhere; }
+  .hero-copy p { margin: 3px 0 0; color: var(--text-2); font-size: 0.9rem; overflow-wrap: anywhere; }
+  .hero-door {
+    display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding-inline: 16px;
+    border: 1px solid var(--separator); border-radius: 999px; cursor: pointer;
+    background: var(--surface); color: var(--text-1); font: inherit; font-weight: 650;
+  }
+  .settings-search { gap: 10px; }
+  .settings-search .search-field {
+    min-height: 48px; padding-inline: 14px 6px; border-color: transparent;
+    background: color-mix(in srgb, var(--surface) 86%, transparent);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), var(--shadow-low);
+  }
+  .settings-search input::-webkit-search-cancel-button { display: none; }
+  .settings-search input:focus-visible { outline: none; }
+  .clear {
+    display: grid; place-items: center; width: 44px; height: 44px; flex: none;
+    border: 0; border-radius: 999px; background: none; color: var(--text-2); cursor: pointer;
+  }
+  /* One scrolling word row, not a wall of small chips; 44px targets. */
+  .settings-search nav { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .settings-search nav a {
+    display: inline-flex; align-items: center; min-height: 44px; flex: none;
+    padding: 0 14px; border-color: transparent; background: var(--elevated);
+  }
+  .result-count { margin: -14px 2px 0; color: var(--text-3); font-size: 0.88rem; }
+  .setting-results { display: grid; margin: 0; padding: 4px 14px; list-style: none;
+    border: 1px solid var(--separator); border-radius: var(--radius-l); background: var(--surface); }
+  .setting-results li + li { border-top: 1px solid var(--separator); }
+  .setting-results button {
+    display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; justify-content: space-between;
+    width: 100%; min-height: 52px; padding: 8px 2px; text-align: start; font: inherit;
+    border: 0; background: none; color: var(--text-1); font-weight: 600; cursor: pointer;
+  }
   .setting-results small { color: var(--text-3); font-weight: 500; }
+  .settings :global(.settings-group) {
+    gap: 6px; padding: 16px 14px 10px; border-radius: var(--radius-l);
+  }
+  .settings :global(.settings-group header) { padding: 0 2px 8px; }
+  .settings :global(.settings-group header h3) {
+    display: flex; align-items: center; gap: 11px; margin: 0; font-size: 1.06rem;
+  }
+  .settings :global(.settings-group header p) { margin: 6px 2px 0 41px; font-size: 0.9rem; line-height: 1.4; }
+  .settings :global(.tile) {
+    display: grid; place-items: center; width: 30px; height: 30px; flex: none;
+    border-radius: 8px; color: var(--white);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35);
+  }
+  .settings :global(.tile.teal) { background: linear-gradient(145deg, var(--accent), var(--accent-strong)); }
+  .settings :global(.tile.lav) { background: linear-gradient(145deg, var(--lavender-deep), color-mix(in srgb, var(--lavender-deep) 65%, var(--black))); }
+  .settings :global(.tile.red) { background: linear-gradient(145deg, color-mix(in srgb, var(--danger) 78%, var(--white)), var(--danger)); }
+  .settings :global(.tile.green) { background: linear-gradient(145deg, color-mix(in srgb, var(--success) 80%, var(--white)), var(--success)); }
+  .settings :global(.tile.amber) { background: linear-gradient(145deg, color-mix(in srgb, var(--warning) 78%, var(--white)), var(--warning)); }
+  .settings :global(.settings-row) { flex-wrap: wrap; gap: 6px 14px; padding: 6px 2px; }
+  .settings :global(.settings-row > span:first-child), .settings :global(.settings-row > label) { min-width: 0; overflow-wrap: anywhere; }
+  .settings :global(.settings-note) { padding: 6px 2px 8px; line-height: 1.45; }
+  /* The switch keeps its native 32px track; the target is 44px. */
+  .settings :global(.switch) { position: relative; }
+  .settings :global(.switch)::after { content: ""; position: absolute; inset: -6px 0; }
+  .settings :global(.theme-grid) { padding: 4px 2px 8px; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); }
+  .settings :global(.theme-choice.on) { box-shadow: inset 0 0 0 1px var(--accent); }
+  .settings :global(.segmented) { margin: 4px 2px 8px; }
+  .settings :global(.not-yet li) { min-height: 44px; display: flex; align-items: center; padding-inline: 2px; }
+  .settings :global(kbd) {
+    padding: 4px 10px; border: 1px solid var(--separator); border-bottom-width: 2px;
+    border-radius: 8px; background: var(--canvas); color: var(--text-2); font: inherit; font-size: 0.85rem;
+  }
   .setting-anchor { scroll-margin-top: 96px; }
-  .setting-anchor:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-m); }
+  .setting-anchor:focus-visible, .settings :global(.setting-anchor:focus-visible) {
+    outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-m);
+  }
+  @media (max-width: 480px) {
+    .settings :global(.settings-group header p) { margin-inline-start: 2px; }
+    .hero-door { width: 100%; justify-content: center; }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .settings-search .search-field { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+  :global(:root[data-reduce-transparency]) .settings-search .search-field {
+    background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
 </style>

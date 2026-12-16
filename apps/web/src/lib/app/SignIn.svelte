@@ -103,7 +103,30 @@
     <button type="button" class="text-link" onclick={() => goto("/verify")}>Verify your email</button>
   </p>
   <p class="auth-note">
-    Sessions on the web live in this tab's memory only, so reloading signs you out. Your
-    password and tokens are never stored in the browser.
+    <Icon name="shield" size={16} />
+    <span>This session lives in this tab's memory only, so reloading signs you out.
+    Your password and tokens are never stored in the browser.</span>
   </p>
 </form>
+
+<style>
+  /* R3 auth: native field geometry, one clear door, the honest session
+     limit as a quiet note rather than fine print. No persistence is faked. */
+  .auth-form { gap: 14px; }
+  .auth-form :global(.field input) {
+    min-height: 54px; padding-inline: 16px; border-radius: var(--radius-m);
+    font-size: 1rem; /* 16px floor: no iOS focus zoom */
+  }
+  .auth-form :global(.field label) { color: var(--text-2); font-size: 0.88rem; }
+  .auth-form :global(.inline-error) {
+    margin: 0; padding: 12px 14px; border-radius: var(--radius-m);
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+  }
+  .auth-links { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px 6px; margin: 0; }
+  .auth-note {
+    display: flex; gap: 9px; align-items: flex-start; text-align: start; margin: 0;
+    padding: 12px 14px; border-radius: var(--radius-m); background: var(--elevated);
+    color: var(--text-2);
+  }
+  .auth-note :global(.icon) { flex: none; margin-top: 2px; color: var(--accent-strong); }
+</style>

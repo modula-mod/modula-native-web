@@ -277,13 +277,17 @@
       <input
         id="global-search"
         type="search"
-        placeholder="A command, person, post or module…"
+        placeholder="Search identities, posts, modules…"
         autocomplete="off"
         bind:value={query}
         bind:this={input}
       />
+      {#if query}
+        <button type="button" class="clear" aria-label="Clear search"
+          onclick={() => { query = ""; input?.focus(); }}><Icon name="close" size={15} /></button>
+      {/if}
     </div>
-    <button class="button primary" type="submit" disabled={!query.trim()}>Search modula</button>
+    <button class="button primary" type="submit" disabled={!query.trim()}>Search</button>
   </form>
   <p class="hint">
     Enter searches modula. Arrow keys move through commands and results.
@@ -294,7 +298,7 @@
     {#each SCOPES as option (option.id)}
       <button
         type="button"
-        class="toggle"
+        class="scope"
         class:on={!carried && scope === option.id}
         aria-pressed={!carried && scope === option.id}
         onclick={() => { scope = option.id; controlChanged(); }}
@@ -324,6 +328,7 @@
   {/if}
 
   {#if commands.length}
+    <h3 class="section-label">{query.trim() ? "Commands" : "Go to"}</h3>
     <nav class="rows" aria-label="Commands">
       {#each commands as command (command.id)}
         <button type="button" data-search-nav onclick={() => onCommand(command.id)}>
@@ -335,6 +340,7 @@
   {/if}
 
   {#if suggestions.length && query.trim().length >= 2}
+    <h3 class="section-label">Suggestions</h3>
     <div class="rows" aria-label="Suggestions">
       {#each suggestions as suggestion (suggestion.source + suggestion.query)}
         <button type="button" data-search-nav onclick={() => { query = suggestion.query; void run(suggestion.query, carried ?? controlFilters()); }}>
@@ -493,57 +499,98 @@
 </div>
 
 <style>
-  .search-panel { display: grid; gap: 14px; align-content: start; }
-  .search-form { display: flex; gap: 10px; flex-wrap: wrap; }
-  .search-form .search-field { flex: 1 1 260px; }
-  .hint { margin: 0; color: var(--text-3); font-size: 0.9rem; }
+  /* R3: native Search body (map 3 §3) inside Shell's full-body panel —
+     one glass capsule field, word scopes with a 3.5px accent underline,
+     list rows on the panel, never bordered result cards. Panel travel and
+     frost stay chrome-owned; this lazy body must not restyle the shell. */
+  .search-panel { display: grid; gap: 12px; align-content: start; max-width: var(--readable); margin-inline: auto; width: 100%; }
+  .search-panel > * { min-width: 0; }
+  .search-form { display: flex; gap: 10px; flex-wrap: nowrap; margin: 0; }
+  .search-form > .button { flex: none; padding-inline: 18px; }
+  .search-form input::-webkit-search-cancel-button { display: none; }
+  .search-form .search-field input:focus-visible { outline: none; }
+  .search-form .search-field {
+    flex: 1 1 auto; min-width: 0; min-height: 52px; padding-inline: 16px 6px; font-size: 1.02rem;
+    border-color: transparent;
+    background: color-mix(in srgb, var(--surface) 86%, transparent);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), var(--shadow-low);
+  }
+  .search-form .search-field:focus-within { box-shadow: 0 0 0 2px var(--accent); }
+  .clear { display: grid; place-items: center; width: 44px; height: 44px; flex: none;
+    border: 0; border-radius: 999px; background: none; color: var(--text-2); cursor: pointer; }
+  .hint { margin: 0; color: var(--text-3); font-size: 0.88rem; line-height: 1.45; }
   .error { margin: 0; color: var(--danger); }
-  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 2px 18px; align-items: center;
+    border-bottom: 1px solid var(--separator);
+  }
+  .scope {
+    position: relative; min-height: 48px; padding: 0 1px; border: 0; background: none;
+    color: var(--text-2); font: inherit; font-weight: 550; cursor: pointer;
+  }
+  .scope.on { color: var(--text-1); font-weight: 750; }
+  .scope.on::after {
+    content: ""; position: absolute; inset-inline: 0; bottom: -1px; height: 3.5px;
+    border-radius: 999px; background: var(--accent);
+  }
   .toggle {
-    min-height: 44px; padding: 0 16px; border: 1px solid var(--separator);
+    min-height: 44px; padding: 0 14px; border: 1px solid var(--separator);
     border-radius: 999px; background: var(--surface); color: var(--text-1);
-    font: inherit; cursor: pointer;
+    font: inherit; cursor: pointer; margin-block: 4px;
   }
-  .toggle.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .toggle.on { background: var(--tint); border-color: var(--accent); font-weight: 700; }
+  .sort { margin-inline-start: auto; }
   .sort select {
-    min-height: 44px; border: 1px solid var(--separator); border-radius: 999px;
-    background: var(--surface); color: var(--text-1); font: inherit; padding-inline: 12px;
+    min-height: 44px; max-width: 100%; border: 0; border-radius: 999px;
+    background: var(--elevated); color: var(--text-1); font: inherit; font-size: 0.92rem; padding-inline: 12px;
   }
-  .rows { display: grid; gap: 4px; }
+  .section-label {
+    margin: 14px 2px 0; color: var(--text-3); font-size: 0.8rem;
+    font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  }
+  .rows { display: grid; }
+  .rows > button, .stored { border-bottom: 1px solid var(--separator); }
   .rows > button, .stored > button:first-child {
     display: flex; justify-content: space-between; align-items: center; gap: 12px;
-    min-height: 52px; padding: 8px 14px; text-align: start; font: inherit;
-    border: 0; border-radius: var(--radius-m); background: none; color: var(--text-1); cursor: pointer;
+    min-height: 56px; padding: 8px 6px; text-align: start; font: inherit;
+    border: 0; border-radius: 0; background: none; color: var(--text-1); cursor: pointer;
   }
+  .rows > button { border-bottom: 1px solid var(--separator); }
   .rows > button:hover, .stored > button:first-child:hover { background: var(--elevated); }
   .rows span { display: grid; gap: 1px; min-width: 0; }
   .rows small, .meta, .card small, .preview small { color: var(--text-3); }
   .stored { display: flex; align-items: center; gap: 8px; }
   .stored > button:first-child { flex: 1; min-width: 0; }
-  .list-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .list-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
   .list-head h3, .count { margin: 0; }
   .count { color: var(--text-2); }
   .save-form { display: flex; gap: 10px; flex-wrap: wrap; }
   .save-form label { flex: 1 1 200px; }
   .save-form input {
-    width: 100%; min-height: 44px; box-sizing: border-box; padding-inline: 14px;
-    border: 1px solid var(--separator); border-radius: var(--radius-m);
+    width: 100%; min-height: 48px; box-sizing: border-box; padding-inline: 16px;
+    border: 1px solid var(--separator); border-radius: 999px;
     background: var(--surface); color: var(--text-1); font: inherit;
   }
-  .results.split { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
-  .cards { display: grid; gap: 10px; }
-  .card, .preview {
-    display: grid; gap: 6px; justify-items: start; padding: 16px;
-    border: 1px solid var(--separator); border-radius: var(--radius-l);
-    background: var(--surface); color: var(--text-1);
+  .results.split { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+  .cards { display: grid; }
+  .card {
+    display: grid; gap: 5px; justify-items: start; padding: 16px 6px;
+    border-bottom: 1px solid var(--separator); color: var(--text-1);
   }
-  .card.selected { border-color: var(--accent); }
+  .card.selected { box-shadow: inset 3px 0 0 var(--accent); padding-inline-start: 14px; }
+  .card h3 { font-size: 1.08rem; letter-spacing: -0.01em; }
+  .preview {
+    display: grid; gap: 6px; justify-items: start; padding: 18px;
+    border: 1px solid var(--separator); border-radius: var(--radius-l);
+    background: var(--surface); color: var(--text-1); position: sticky; top: 12px;
+  }
   .card h3, .card p, .preview h3, .preview p { margin: 0; overflow-wrap: anywhere; }
-  .preview { position: sticky; top: 12px; }
   .preview .list-head { justify-self: stretch; }
-  .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 4px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 4px; }
   mark { background: var(--tint); color: inherit; border-radius: 3px; }
-  .intro { display: grid; gap: 8px; justify-items: center; text-align: center; padding: 32px 16px; color: var(--text-2); }
+  .intro { display: grid; gap: 8px; justify-items: center; text-align: center; padding: 36px 16px; color: var(--text-2); }
   .intro h2, .intro p { margin: 0; }
   button:focus-visible, select:focus-visible, input:focus-visible {
     outline: 2px solid var(--accent); outline-offset: 2px;
@@ -551,5 +598,12 @@
   @media (max-width: 760px) {
     .results.split { grid-template-columns: minmax(0, 1fr); }
     .preview { position: static; order: -1; }
+    .sort { margin-inline-start: 0; }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .search-form .search-field { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+  :global(:root[data-reduce-transparency]) .search-form .search-field {
+    background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
   }
 </style>
