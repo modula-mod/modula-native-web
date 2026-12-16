@@ -120,9 +120,13 @@
     font-size: 0.95rem; line-height: 1.4; font-weight: 560;
     overflow-wrap: anywhere;
   }
+  /* text-1, not text-2: the server tile colour is any six-digit hex, so
+     at the gradient start (26% of it in surface) text-2 falls to 3.51:1
+     (dim, white colour). text-1 passes every theme and extreme, worst
+     5.18:1 in that same case. */
   .tile-note {
     display: block; padding: 10px 12px 0;
-    font-size: 0.78rem; line-height: 1.25; font-weight: 650; color: var(--text-2);
+    font-size: 0.78rem; line-height: 1.25; font-weight: 650; color: var(--text-1);
   }
   /* Two lines only, no bottom padding (it reveals the clamped line):
      the note plus a square tile must clear the byline. */
@@ -152,10 +156,15 @@
   }
   .tile-by bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* Over imagery the byline sits on its own scrim, in every theme — white
-     text is never left to whatever the photo happens to be. */
+     text is never left to whatever the photo happens to be. The fade is
+     finished at 28px and the text band starts at 32px, so a 0.62 plateau
+     sits behind the whole band, glyphs and likes alike: over a white
+     still that is 6.20:1 for the byline and 5.03:1 for the 0.85-opacity
+     likes. A scrim reaching 0.62 only at the bottom edge left the text
+     itself on roughly 0.26-0.50. */
   .tile-by.on-media {
-    color: var(--white);
-    background: linear-gradient(transparent, rgb(0 0 0 / 0.62));
+    color: var(--white); padding-top: 32px;
+    background: linear-gradient(transparent, rgb(0 0 0 / 0.62) 28px);
   }
   .tile-likes { flex: none; font-weight: 550; opacity: 0.85; font-variant-numeric: tabular-nums; }
   @media (max-width: 560px) { .tile.square .tile-likes, .tile.tall .tile-likes { display: none; } }

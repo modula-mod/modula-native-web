@@ -249,3 +249,31 @@ test("surface source: busy token, per-shelf drops, honest empty, glass, focus", 
   assert.match(svelte, /el\.focus\(\{ preventScroll: true \}\)/);
   assert.equal((svelte.match(/tabindex="-1"/g) ?? []).length, 4);
 });
+
+test("tile contrast: failed note is text-1, scrim plateau behind the whole byline", () => {
+  const tile = readFileSync(
+    "apps/web/src/lib/app/domains/discover/DiscoverTile.svelte", "utf8");
+  // The server tile colour is any six-digit hex: text-2 on 26% of it in
+  // surface falls to 3.51:1 (dim, white), text-1 worst case is 5.18:1.
+  const note = tile.match(/\.tile-note \{([^}]+)\}/)?.[1] ?? "";
+  assert.match(note, /color: var\(--text-1\);/);
+  assert.ok(!note.includes("--text-2"));
+  // The fade must finish above the text band, never inside it: the plateau
+  // stop sits before the top padding that starts the line box.
+  const onMedia = tile.match(/\.tile-by\.on-media \{([^}]+)\}/)?.[1] ?? "";
+  const padTop = Number(onMedia.match(/padding-top: (\d+)px/)?.[1]);
+  const stop = onMedia.match(
+    /linear-gradient\(transparent, rgb\(0 0 0 \/ (0\.\d+)\) (\d+)px\)/);
+  assert.ok(stop, "scrim keeps an explicit plateau stop");
+  const alpha = Number(stop[1]);
+  assert.ok(alpha >= 0.62, `plateau alpha ${alpha}`);
+  assert.ok(Number(stop[2]) < padTop, "plateau starts above the text band");
+  // Over a white still the plateau still clears 4.5:1 for the white byline
+  // and for the likes at 0.85 opacity composited over that same plateau.
+  const lin = (c: number) =>
+    c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  const bg = 1 - alpha;
+  const ratio = (fg: number) => (lin(fg) + 0.05) / (lin(bg) + 0.05);
+  assert.ok(ratio(1) >= 4.5, `byline ${ratio(1)}`);
+  assert.ok(ratio(0.85 + 0.15 * bg) >= 4.5, `likes ${ratio(0.85 + 0.15 * bg)}`);
+});
