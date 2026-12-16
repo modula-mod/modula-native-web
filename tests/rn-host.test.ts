@@ -1489,3 +1489,72 @@ test("BridgeSession clock that throws fails closed with the existing wire", asyn
   assert.equal(await code(legit.handle(wire("diagnostics.ready"))), "SESSION_EXPIRED");
   assert.equal(JSON.parse(await makeSession().session.handle(wire("diagnostics.ready"))).ok, true);
 });
+
+test("BridgeSession isAccountCurrent that throws fails closed with the existing wire", async () => {
+  // handle() checks the account in live(true) before the dispatch
+  // try/catch, so a throwing shell handler escaped handle() as a
+  // rejection instead of one reply wire, shell error text included.
+  // An account the shell cannot confirm is not current.
+  let account: "current" | "changed" | "broken" = "current";
+  let ready = 0;
+  const { session } = makeSession({
+    now: () => 1_000,
+    limits: { maxRequestsPerWindow: 2 },
+    handlers: {
+      isAccountCurrent: () => {
+        if (account === "broken") throw new Error("account check exploded: shell detail");
+        return account === "current";
+      },
+      onReady: () => { ready += 1; },
+    },
+  });
+  assert.equal(JSON.parse(await session.handle(wire("diagnostics.ready"))).ok, true);
+  account = "broken";
+  const refused = await session.handle(wire("diagnostics.ready"));
+  assert.equal(JSON.parse(refused).error.code, "SESSION_REVOKED");
+  assert.ok(!refused.includes("account check exploded"));
+  assert.equal(ready, 1);
+  // A legitimate not-current answer is unchanged, and neither refusal
+  // joins the quota window: back on the current account inside the same
+  // window, one more request is admitted and the next is capped.
+  account = "changed";
+  assert.equal(await code(session.handle(wire("diagnostics.ready"))), "SESSION_REVOKED");
+  assert.equal(ready, 1);
+  account = "current";
+  assert.equal(JSON.parse(await session.handle(wire("diagnostics.ready"))).ok, true);
+  assert.equal(await code(session.handle(wire("diagnostics.ready"))), "HOST_RATE_LIMITED");
+  assert.equal(ready, 2);
+  // An absent handler still means no account check was supplied.
+  assert.equal(JSON.parse(await makeSession().session.handle(wire("diagnostics.ready"))).ok, true);
+
+  // An explicitly revoked session does not consult the handler at all,
+  // exactly as the short-circuit behaved before.
+  let checks = 0;
+  const { session: revoked } = makeSession({
+    handlers: {
+      isAccountCurrent: () => { checks += 1; throw new Error("account check exploded: shell detail"); },
+    },
+  });
+  revoked.revoke();
+  assert.equal(await code(revoked.handle(wire("diagnostics.ready"))), "SESSION_REVOKED");
+  assert.equal(checks, 0);
+
+  // And a check that starts throwing while a backend reply is in flight
+  // discards that reply with the revoked wire, whatever was thrown,
+  // exactly like an account change.
+  let broken = false;
+  const { session: inFlight } = makeSession({
+    now: () => 1_000,
+    handlers: {
+      isAccountCurrent: () => {
+        if (broken) throw "account check exploded: shell detail";
+        return true;
+      },
+      backend: async () => ((broken = true), { items: ["stale data"] }),
+    },
+  });
+  const reply = await inFlight.handle(wire("backend.records.list", { collection: "note" }));
+  assert.equal(JSON.parse(reply).error.code, "SESSION_REVOKED");
+  assert.ok(!reply.includes("stale data"));
+  assert.ok(!reply.includes("account check exploded"));
+});

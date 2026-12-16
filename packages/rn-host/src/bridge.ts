@@ -447,7 +447,17 @@ export class BridgeSession {
   }
 
   private live(renew: boolean): "ok" | "expired" | "revoked" {
-    if (this.revoked || this.config.handlers.isAccountCurrent?.() === false) return "revoked";
+    if (this.revoked) return "revoked";
+    try {
+      if (this.config.handlers.isAccountCurrent?.() === false) return "revoked";
+    } catch {
+      // An account the shell cannot confirm is not current. handle()
+      // checks this before the dispatch try/catch, so letting a throw
+      // escape would answer a request with a rejection and shell error
+      // text instead of the existing revoked wire; an in-flight reply
+      // is discarded the same way, exactly like an account change.
+      return "revoked";
+    }
     const now = this.clock();
     if (now === null || now - this.lastActiveAt >= this.limits.sessionIdleMs) return "expired";
     if (renew) this.lastActiveAt = now;
