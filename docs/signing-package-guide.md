@@ -22,11 +22,23 @@ Start at [sign.modula.digital](https://sign.modula.digital/). The [interactive g
 
 ## 2. Load a project
 
-1. In **My publishing** choose **Fill from modula.product.json**. Select the root manifest from your local project. Import only fills a form or selects an existing product.
-2. Check the publisher, product ID, display name, kind and visibility. Leave visibility private while testing. Pick the kind declared by the manifest. For a new product choose **Create draft product** once.
+1. In **My publishing**, choose **Fill from modula.product.json or a product list**. Select one manifest or a JSON list of up to 20. The page checks the entire list before filling a form. No files are uploaded. An existing product opens under its original publisher.
+2. Check the ID, publisher, display name, kind and visibility. Select **Public** explicitly for a public listing. Keep **Private** for internal testing. Choose **Create draft product** once per new product. For multiple products use **Release list** to change the selection. Save before switching. Each new draft starts private and reloading clears the list.
 3. Under **Selected product**, select the correct ID. Enter the GitHub repository as `owner/repository` and the default branch. Choose **Connect source**.
-4. Choose **Show proof** if needed. Commit the exact JSON shown to `.well-known/modula-signing-source.json` on that branch. Keep the product ID and source connection ID. Share these identifiers with the authorized operator.
+4. Choose **Show proof** if needed and **Download proof file**. Commit the exact JSON to `.well-known/modula-signing-source.json` on that branch. Keep the product ID and source connection ID. Share these identifiers with the authorized operator.
 5. Under **Product request**, choose **Activate**, enter a reason and select **Submit owner request**. Wait for source verification and independent activation. **Suspend** requests a pause. **Transfer ownership** requires the recipient to accept the request ID, a separate operator decision, fresh repository proof and reactivation.
+
+### Create a list from manifests
+
+For example, from a directory with two product folders, run the following command and choose the resulting file in **My publishing**. The combined file must fit within 512 KB. Each ID must occur once. Only identity, publisher, version and GitHub repository hints are read. The list cannot approve a release or change permissions.
+
+```sh
+jq -s '{schema:"modula.product-list.1",products:.}' notes/modula.product.json board/modula.product.json > products.json
+```
+
+### Merge the source
+
+Review the package PR, repository rules and checks, including any required independent review. Merge the reviewed head into the intended branch using the ordinary GitHub controls. Rebuild and validate against the exact final commit after merging or adding the source proof. A change to the commit can change the archive and provenance even when the version label stays the same. Never move a released tag or reuse an existing release version for changed bytes.
 
 ## 3. Check both release files
 

@@ -56,3 +56,21 @@ export function readProductManifest(json: string) {
     repository: repositoryName(text(data.source.repository, 300)),
   };
 }
+
+// A list is an in-tab work queue. Read only the same hints as a single manifest.
+// Validate the whole selection before changing the current product or its audience.
+export function readProductList(json: string) {
+  if (json.length > 512 * 1024) throw new Error("Choose a JSON file up to 512 KB.");
+  let data;
+  try { data = JSON.parse(json); }
+  catch { throw new Error("Choose a product manifest or product list in JSON format."); }
+  if (data?.schema !== "modula.product-list.1") return [readProductManifest(json)];
+  if (!Array.isArray(data.products) || !data.products.length || data.products.length > 20) {
+    throw new Error("Choose a list of 1 to 20 product manifests.");
+  }
+  const items = (data.products as unknown[]).map(row => readProductManifest(JSON.stringify(row)));
+  if (new Set(items.map(item => item.id)).size !== items.length) {
+    throw new Error("Each product ID must appear just once. Select a single version per product.");
+  }
+  return items;
+}

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { kinds, readProductManifest, repositoryName, type SourceRelease } from "./package-intake";
+  import { kinds, readProductList, type readProductManifest, repositoryName, type SourceRelease } from "./package-intake";
   import { session } from "./session.svelte";
   import { link } from "./studio.svelte";
 
@@ -10,7 +10,24 @@
   type Source = { source_connection_id: string; product_id: string; repository: string; state: string; default_branch: string; signing_verified_at: string | null; signing_challenge?: string | null };
   type ProductDetail = { product: Product; sources: Source[] };
   type OwnPublisher = { publisherId: string; status: string; verificationStatus: string; trustLevel: string; displayName: string; namespaces: { namespace: string; verified: boolean }[] };
-  type Job = { jobId: string; moduleId: string; state: string; releaseTag: string; sourceRepository: string; sourceCommit: string | null; artifactSha256: string | null; validation: { passed: boolean }; signature: { state: string }; signing: { approval: { sha256: string } | null; receipt: { provider: string; identityId: string; statementSha256: string; verifiedAt: string } | null }; permissionDelta: { reviewRequired?: boolean } | null; actions: { canValidate: boolean; canRequestSigning: boolean; canPublish: boolean; canCancel: boolean; canResume: boolean }; error: { code: string; message: string } | null; logSummary: { message: string; at: string; level: string }[] };
+  type Hint = ReturnType<typeof readProductManifest>;
+  type Job = {
+    jobId: string; publisherId: string; moduleId: string; state: string; revision: number;
+    version: string | null; channel: string | null;
+    releaseTag: string; sourceRepository: string; sourceCommit: string | null; artifactSha256: string | null;
+    preview: { permissions: { permission: string; reason: string | null; risk: string }[] };
+    validation: { passed: boolean };
+    signature: { state: string };
+    signing: {
+      requestId: string | null;
+      approval: { sha256: string } | null;
+      receipt: { approvalSha256: string; provider: string; identityId: string; statementSha256: string; verifiedAt: string } | null;
+    };
+    permissionDelta: { reviewRequired?: boolean } | null;
+    actions: { canValidate: boolean; canRequestSigning: boolean; canPublish: boolean; canCancel: boolean; canResume: boolean };
+    error: { code: string; message: string } | null;
+    logSummary: { message: string; at: string; level: string }[];
+  };
 
   let busy = $state(false);
   let error = $state("");
@@ -22,7 +39,11 @@
   let productId = $state("");
   let listingName = $state("");
   let description = $state("");
-  let imported = $state<ReturnType<typeof readProductManifest> | null>(null);
+  let queue = $state<Hint[]>([]);
+  let imported = $state<Hint | null>(null);
+  const queuedProducts = $derived(queue.map(hint => ({
+    ...hint, status: board?.products.find(product => product.productId === hint.id)?.state ?? "Not saved",
+  })));
   let releases = $state<SourceRelease[] | null>(null);
   let newProductId = $state("");
   let newProductName = $state("");
@@ -42,6 +63,40 @@
   let job = $state<Job | null>(null);
   let jobs = $state<Job[]>([]);
   let acknowledged = $state(false);
+
+  // Pure guidance. Neither an imported manifest nor a suggested step changes authority.
+  const next = $derived.by((): [string, string, string, string] | null => {
+    if (!board) return null;
+    if (board.profile?.status !== "ACTIVE" || board.programme?.state !== "ACTIVE")
+      return ["Join the Builder Programme", "Create your profile, enrol and check membership activation.", link("programme"), "Check membership"];
+    if (!ownPublishers.length)
+      return ["Link your publisher", "Register a publisher or ask its owner to confirm your access.", link("programme"), "View publishers"];
+    if (!detail)
+      return ["Review the draft", "Choose Public for a public listing. Saving a draft does not publish it.", "#new-product", "Review draft"];
+    const target = imported?.id === detail.product.productId ? imported.repository.toLowerCase() : "";
+    const sources = detail.sources.filter(s => s.state === "ACTIVE" && (!target || target === s.repository.toLowerCase()));
+    if (!sources.length)
+      return ["Connect your repository", "Check the GitHub owner, repository and branch for this product.", "#connect-source", "Connect source"];
+    if (!sources.some(s => s.signing_verified_at))
+      return ["Prove repository control", "Save the proof to the selected branch, then ask a different operator to verify it.", "#source-list", "View sources"];
+    if (detail.product.state !== "ACTIVE")
+      return ["Request activation", "Submit an owner request with a reason. Refresh after an operator approves it.", "#activation", "View request form"];
+    if (!job || job.moduleId !== productId)
+      return ["Select the exact release", "Choose the published GitHub tag with both the package and provenance. Open an existing job if available.", "#release-jobs", "View releases"];
+    if (job.state === "published")
+      return ["Check the published release", "Look up the version in Product Hub and confirm the download from another eligible account.", link("packages"), "Check packages"];
+    if (job.state === "awaiting_approval")
+      return ["Send the job ID to your approver", "They must review this exact candidate in Release approval. Refresh the job after their decision.", "#job-status", "View job ID"];
+    if (job.actions.canValidate)
+      return ["Validate this version", "Validation checks the package and records the candidate for independent review.", "#job-status", "Review job"];
+    if (job.actions.canRequestSigning && checks.length)
+      return ["Finish the signing checks", checks[0]!, "#release-jobs", "View requirements"];
+    if (job.actions.canRequestSigning)
+      return ["Check and sign", "Review the package digest and permissions, then request the online signature.", "#release-jobs", "Check requirements"];
+    if (job.actions.canPublish)
+      return ["Confirm publication", "Check the verification receipt and review the release again before publishing.", "#job-status", "Review release"];
+    return ["Check progress", "Refresh to see server processing, errors or verification results.", "#job-status", "View job"];
+  });
 
   // Snapshot for the builder. Only the server decides whether an action is allowed.
   let checks = $derived.by(() => {
@@ -94,36 +149,53 @@
     ]);
     board = currentBoard; ownPublishers = publishers; grants = history;
     if (!newPublisherId && publishers.length) newPublisherId = publishers[0]!.publisherId;
-    if (!productId && board.products.length) productId = board.products[0]!.productId;
+    if (!productId && !imported && board.products.length) productId = board.products[0]!.productId;
     if (productId) await loadProduct();
   }
   async function refresh() { await operation(loadBoard); }
   onMount(() => { void refresh(); });
+  function checkHints(items: Hint[]) {
+    for (const hint of items) {
+      if (!ownPublishers.some(owner => owner.publisherId === hint.publisher))
+        throw new Error("This publisher is not linked to your account. Ask an operator to check ownership.");
+      const existing = board?.products.find(product => product.productId === hint.id);
+      if (existing && existing.publisherId !== hint.publisher) throw new Error("Publisher mismatch. Check the product ID.");
+    }
+  }
+
+  async function chooseHint(hint: Hint) {
+    checkHints([hint]);
+    const existing = board?.products.some(product => product.productId === hint.id);
+    // Even reselecting a version of the same product invalidates the last review.
+    releases = null; jobs = []; jobId = ""; job = null; acknowledged = false;
+    releaseTag = ""; repository = ""; defaultBranch = "main";
+    imported = hint;
+    newProductVisibility = "PRIVATE";
+    newPublisherId = hint.publisher;
+    newProductId = existing ? "" : hint.id;
+    newProductKind = hint.kind;
+    newProductName = existing ? "" : hint.displayName;
+    productId = existing ? hint.id : "";
+    await loadProduct();
+    notice = queue.length > 1 ? "" : existing ? "Existing product selected. Check the source below." : "Review the proposed private draft. Nothing has been saved.";
+  }
+
   async function importDetails(file?: File) {
     if (!file || busy) return;
     await operation(async () => {
-      if (file.size > 512 * 1024) throw new Error("Select modula.product.json up to 512 KB.");
-      const hint = readProductManifest(await file.text());
-      if (!ownPublishers.some(owner => owner.publisherId === hint.publisher)) {
-        throw new Error("This publisher is not linked to your account. Ask an operator to check ownership.");
-      }
-      const existing = board?.products.find(product => product.productId === hint.id);
-      if (existing && existing.publisherId !== hint.publisher) throw new Error("Publisher mismatch. Check the product ID.");
-      imported = hint;
-      if (existing) {
-        productId = hint.id;
-        await loadProduct();
-        notice = "Existing product selected. Check the source below.";
-      } else {
-        newPublisherId = hint.publisher;
-        newProductId = hint.id;
-        newProductKind = hint.kind;
-        newProductName = hint.displayName;
-        newProductVisibility = "PRIVATE";
-        notice = "Review the proposed private draft. Nothing has been saved.";
-      }
+      if (file.size > 512 * 1024) throw new Error("Select a manifest or list up to 512 KB.");
+      const items = readProductList(await file.text());
+      checkHints(items);
+      queue = items;
+      await chooseHint(items[0]!);
     });
   }
+
+  function pickQueued(id: string) {
+    const hint = queue.find(item => item.id === id);
+    if (hint) void operation(() => chooseHint(hint));
+  }
+
   async function loadReleases() {
     if (!productId) return;
     await operation(async () => {
@@ -143,11 +215,15 @@
     await operation(async () => {
       await session.authedFetch("/v1/developer/products", { method: "POST", body: JSON.stringify({ productId: newProductId.trim(), publisherId: newPublisherId, kind: newProductKind, displayName: newProductName.trim(), visibility: newProductVisibility }) });
       productId = newProductId.trim().toLowerCase(); newProductId = ""; newProductName = "";
+      newProductVisibility = "PRIVATE";
+      if (imported?.id !== productId) imported = null;
       await loadBoard(); notice = "Product created as a draft. Connect and verify its source, then request activation.";
     });
   }
   async function loadProduct() {
-    if (productId !== detail?.product.productId) {
+    acknowledged = false;
+    if (!productId || productId !== detail?.product.productId) {
+      defaultBranch = "main";
       releases = null; jobs = []; jobId = ""; job = null; acknowledged = false;
       repository = ""; releaseTag = ""; governanceReason = ""; recipientAccountId = "";
       governanceAction = "ACTIVATE";
@@ -165,6 +241,10 @@
   }
   async function selectProduct(value = productId) {
     if (busy) return;
+    if (value !== productId && value !== imported?.id) {
+      imported = null;
+      newProductId = ""; newProductName = ""; newProductVisibility = "PRIVATE";
+    }
     productId = value;
     await operation(loadProduct);
   }
@@ -182,6 +262,15 @@
   }
   function showProof(source: Source) {
     sourceProof = source.signing_challenge ? { productId, sourceConnectionId: source.source_connection_id, challenge: source.signing_challenge } : null;
+  }
+  function saveProof() {
+    if (!sourceProof || sourceProof.productId !== productId) return;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(sourceProof, null, 2) + "\n"], { type: "application/json" }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "modula-signing-source.json";
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   async function addSource(event: SubmitEvent) {
     event.preventDefault();
@@ -239,12 +328,37 @@
       notice = action === "cancel" ? "Job cancelled." : "Job resumed. Refresh to see the latest state.";
     });
   }
+  function canReview(item: Job, action: "validate" | "sign" | "publish") {
+    if (!detail || productId !== detail.product.productId || item.moduleId !== detail.product.productId || item.publisherId !== detail.product.publisherId) return false;
+    if (action === "validate") return item.actions.canValidate;
+    const approval = item.signing.approval?.sha256;
+    if (!item.validation.passed || !item.sourceCommit || !/^[0-9a-f]{64}$/.test(item.artifactSha256 ?? "") ||
+        !Array.isArray(item.preview?.permissions)) return false;
+    if (action === "sign") return item.state === "ready_for_signing" && item.actions.canRequestSigning &&
+      /^[0-9a-f]{64}$/.test(approval ?? "");
+    const receipt = item.signing.receipt;
+    if (item.state !== "ready_for_review" || !item.actions.canPublish || item.signature.state !== "verified") return false;
+    // Externally signed releases have no online signing request. Their independent verifier remains authoritative.
+    return item.signing.requestId === null || Boolean(item.signing.requestId && approval &&
+      receipt?.approvalSha256 === approval && receipt.verifiedAt);
+  }
+
   async function runJobAction(action: "validate" | "sign" | "publish") {
-    if (!job || job.jobId !== jobId.trim() || (action !== "validate" && !acknowledged)) return;
+    if (!job || job.jobId !== jobId.trim() || busy || (action !== "validate" && !acknowledged)) return;
+    const selected = job;
+    const actor = session.snapshot.account?.accountId;
+    acknowledged = false;
     await operation(async () => {
-      const body = action === "validate" ? {} : { permissionChangeAcknowledged: acknowledged };
-      job = await session.authedFetch(`/v1/publisher/release-jobs/${encodeURIComponent(job!.jobId)}/${action}`, { method: "POST", body: JSON.stringify(body) }) as Job;
-      acknowledged = false;
+      const path = "/v1/publisher/release-jobs/" + encodeURIComponent(selected.jobId);
+      const current = await session.authedJson<Job>(path);
+      if (!actor || actor !== session.snapshot.account?.accountId || job?.jobId !== selected.jobId ||
+          current.jobId !== selected.jobId || current.moduleId !== productId || !canReview(current, action) ||
+          JSON.stringify(current) !== JSON.stringify(selected)) {
+        job = null;
+        throw new Error("Release or access changed. Refresh the job and review the current package before continuing.");
+      }
+      const body = action === "validate" ? {} : { permissionChangeAcknowledged: true };
+      job = await session.authedFetch(path + "/" + action, { method: "POST", body: JSON.stringify(body) }) as Job;
       notice = action === "validate" ? "Validation queued. Refresh for the result." : action === "sign" ? "Vault-backed signing requested. Refresh for the independent verification receipt." : "Publication queued. Refresh for the registry result.";
     });
   }
@@ -257,21 +371,48 @@
 {#if error}<p class="banner banner-error" role="alert">{error}</p>{/if}
 {#if notice}<p class="banner banner-success" role="status">{notice}</p>{/if}
 
+{#if next}
+  <section class="card stack" aria-label="Next step">
+    <div class="row-between">
+      <span class="pill">Next step</span>
+      {#if imported}<strong>{imported.displayName} · {imported.version}</strong>
+      {:else if detail}<strong>{detail.product.displayName}</strong>{/if}
+    </div>
+    {#if queue.length > 1}
+      <div class="field">
+      <label for="queue-item">Release list · {queuedProducts.filter(row => row.status !== "Not saved").length} of {queue.length} products on file</label>
+      <select id="queue-item" disabled={busy} value={imported?.id ?? ""} onchange={event => pickQueued(event.currentTarget.value)}>
+        <option value="" disabled>Choose a product</option>
+        {#each queuedProducts as row (row.id)}
+          <option value={row.id}>{row.displayName} · {row.version} · {row.status}</option>
+        {/each}
+      </select>
+      <p class="small muted">Switching clears unsaved edits. Every new draft starts private.</p>
+      </div>
+    {/if}
+    <h2>{next[0]}</h2>
+    <p>{next[1]}</p>
+    <div class="row-wrap"><a class="button-primary button-inline" href={next[2]}>{next[3]}</a>
+      <a href="#import-product">{queue.length > 1 ? "Replace list" : "Load a manifest or list"}</a>
+    </div>
+  </section>
+{/if}
+
 <section class="card stack" aria-label="Products and sources">
   <h2>Products and source control</h2>
   <p>Create a draft under a publisher you own. A GitHub source needs a committed control proof and an independent verification before signing.</p>
   <div class="field">
-    <label for="import-product">Fill from modula.product.json (optional)</label>
+    <label for="import-product">Fill from modula.product.json or a product list</label>
     <input id="import-product" type="file" accept=".json,application/json" disabled={busy || !board}
       onchange={event => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = "";
         void importDetails(file);
       }} />
-    <p>Read the manifest in this tab, or enter details below. Review the draft before saving. Repository verification and release approval happen separately.</p>
+    <p>Read one manifest or a list of up to 20 in this tab. Choose and save each product separately. Reloading clears the list.</p>
     {#if imported}<p role="status">Last import · {imported.id} · {imported.version} · {imported.repository}</p>{/if}
   </div>
-  <form class="workbench-form-grid" onsubmit={createProduct}>
+  <form id="new-product" class="workbench-form-grid" onsubmit={createProduct}>
     <div class="field"><label for="new-publisher-id">Publisher</label><select id="new-publisher-id" bind:value={newPublisherId} required>{#each ownPublishers as publisher (publisher.publisherId)}<option value={publisher.publisherId}>{publisher.displayName} · {publisher.publisherId}</option>{/each}</select></div>
     <div class="field"><label for="new-product-id">Product ID</label><input id="new-product-id" bind:value={newProductId} placeholder="digital.modula.example" required /></div>
     <div class="field"><label for="new-product-name">Display name</label><input id="new-product-name" bind:value={newProductName} required /></div>
@@ -281,7 +422,7 @@
   </form>
   {#if ownPublishers.length === 0}<p class="small muted">No publisher is linked yet. <a href={link("programme")}>Register a publisher</a> or ask an operator to check ownership.</p>{/if}
   {#if board?.products.length}
-    <div class="row-wrap"><div class="field field-compact"><label for="product-select">Selected product</label><select id="product-select" value={productId} disabled={busy} onchange={event => selectProduct(event.currentTarget.value)}>{#each board.products as product (product.productId)}<option value={product.productId}>{product.displayName} · {product.state}</option>{/each}</select></div><button type="button" class="button-secondary" onclick={() => selectProduct()} disabled={busy}>Reload product</button></div>
+    <div class="row-wrap"><div class="field field-compact"><label for="product-select">Selected product</label><select id="product-select" value={productId} disabled={busy} onchange={event => selectProduct(event.currentTarget.value)}><option value="" disabled>Select an existing product</option>{#each board.products as product (product.productId)}<option value={product.productId}>{product.displayName} · {product.state}</option>{/each}</select></div><button type="button" class="button-secondary" onclick={() => selectProduct()} disabled={busy}>Reload product</button></div>
   {/if}
   {#if detail}
     <p class="small muted">{detail.product.productId} · {detail.product.state} · {detail.product.visibility}</p>
@@ -293,14 +434,15 @@
         <button class="button-secondary" disabled={busy || !listingName.trim()}>Save listing</button>
       </form>
     </details>
-    {#if detail.sources.length}<ul class="list">{#each detail.sources as source (source.source_connection_id)}<li class="list-row"><div><strong>{source.repository}</strong><div class="small muted">{source.source_connection_id} · {source.state} · {source.signing_verified_at ? "verified for signing" : "proof pending"}</div></div>
+    {#if detail.sources.length}<ul id="source-list" class="list">{#each detail.sources as source (source.source_connection_id)}<li class="list-row"><div><strong>{source.repository}</strong><div class="small muted">{source.source_connection_id} · {source.state} · {source.signing_verified_at ? "verified for signing" : "proof pending"}</div></div>
         {#if source.state === "ACTIVE" && !source.signing_verified_at && source.signing_challenge}
           <button type="button" class="button-secondary" onclick={() => showProof(source)}>Show proof</button>
         {/if}
       </li>{/each}</ul>{/if}
-    <form class="workbench-form-grid" onsubmit={addSource}><div class="field"><label for="source-repo">GitHub repository</label><input id="source-repo" bind:value={repository} placeholder="owner/repository" required /></div><div class="field"><label for="source-branch">Default branch</label><input id="source-branch" bind:value={defaultBranch} required /></div><button type="submit" class="button-secondary" disabled={busy || !repository.trim()}>Connect source</button></form>
-    {#if sourceProof}<div class="banner banner-notice"><strong>Commit the control proof</strong><p>At <code>.well-known/modula-signing-source.json</code> on the selected branch, commit these exact fields, then ask a different operator to verify the source.</p><pre>{JSON.stringify(sourceProof, null, 2)}</pre></div>{/if}
-    <form class="workbench-form-grid" onsubmit={requestGovernance}><div class="field"><label for="product-action">Product request</label><select id="product-action" bind:value={governanceAction}><option value="ACTIVATE">Activate</option><option value="SUSPEND">Suspend</option><option value="TRANSFER">Transfer ownership</option></select></div>{#if governanceAction === "TRANSFER"}<div class="field"><label for="recipient-account">Recipient account ID</label><input id="recipient-account" bind:value={recipientAccountId} required /></div>{/if}<div class="field wide-field"><label for="product-reason">Public reason</label><textarea id="product-reason" bind:value={governanceReason} minlength="8" maxlength="1000" required></textarea></div><button type="submit" class="button-secondary" disabled={busy || governanceReason.trim().length < 8}>Submit owner request</button></form>
+    <form id="connect-source" class="workbench-form-grid" onsubmit={addSource}><div class="field"><label for="source-repo">GitHub repository</label><input id="source-repo" bind:value={repository} placeholder="owner/repository" required /></div><div class="field"><label for="source-branch">Default branch</label><input id="source-branch" bind:value={defaultBranch} required /></div><button type="submit" class="button-secondary" disabled={busy || !repository.trim()}>Connect source</button></form>
+    {#if sourceProof}<div class="banner banner-notice"><strong>Commit the control proof</strong><p>At <code>.well-known/modula-signing-source.json</code> on the selected branch, commit these exact fields, then ask a different operator to verify the source.</p><pre>{JSON.stringify(sourceProof, null, 2)}</pre>
+      <button type="button" class="button-secondary" disabled={busy} onclick={saveProof}>Download proof file</button></div>{/if}
+    <form id="activation" class="workbench-form-grid" onsubmit={requestGovernance}><div class="field"><label for="product-action">Product request</label><select id="product-action" bind:value={governanceAction}><option value="ACTIVATE">Activate</option><option value="SUSPEND">Suspend</option><option value="TRANSFER">Transfer ownership</option></select></div>{#if governanceAction === "TRANSFER"}<div class="field"><label for="recipient-account">Recipient account ID</label><input id="recipient-account" bind:value={recipientAccountId} required /></div>{/if}<div class="field wide-field"><label for="product-reason">Public reason</label><textarea id="product-reason" bind:value={governanceReason} minlength="8" maxlength="1000" required></textarea></div><button type="submit" class="button-secondary" disabled={busy || governanceReason.trim().length < 8}>Submit owner request</button></form>
   {/if}
   <form class="row-wrap" onsubmit={acceptTransfer}><div class="field field-compact"><label for="transfer-id">Transfer request ID to accept</label><input id="transfer-id" bind:value={transferRequestId} required /></div><button type="submit" class="button-secondary" disabled={busy || !transferRequestId.trim()}>Accept transfer</button></form>
 </section>
@@ -351,9 +493,18 @@
     {#if jobs.length}<ul class="list">{#each jobs as item (item.jobId)}<li class="list-row"><div><strong>{item.releaseTag}</strong><div class="small muted">{item.state} · {item.jobId}</div></div><button type="button" class="button-secondary" onclick={() => { jobId = item.jobId; void loadJob(); }} disabled={busy}>Open</button></li>{/each}</ul>{/if}
     <form class="workbench-form-grid" onsubmit={createJob}><div class="field"><label for="release-repository">Registered GitHub repository</label><input id="release-repository" bind:value={releaseRepository} required /></div><div class="field"><label for="release-tag">Immutable release tag</label><input id="release-tag" bind:value={releaseTag} required /></div><button type="submit" class="button-secondary" disabled={busy || !releaseRepository.trim() || !releaseTag.trim()}>Create release job</button></form>
   {/if}
-  <div class="row-wrap"><div class="field field-compact"><label for="job-id-input">Job ID</label><input id="job-id-input" bind:value={jobId} disabled={busy} oninput={() => { job = null; acknowledged = false; }} placeholder="prj_…" /></div><button type="button" class="button-secondary" onclick={loadJob} disabled={busy || !jobId.trim()}>Refresh job</button></div>
+  <div id="job-status" class="row-wrap"><div class="field field-compact"><label for="job-id-input">Job ID</label><input id="job-id-input" bind:value={jobId} disabled={busy} oninput={() => { job = null; acknowledged = false; }} placeholder="prj_…" /></div><button type="button" class="button-secondary" onclick={loadJob} disabled={busy || !jobId.trim()}>Refresh job</button></div>
   {#if job}
-    <div class="workbench-detail"><div class="row-between"><h3>{job.moduleId} · {job.releaseTag}</h3><span class="pill">{job.state}</span></div><dl class="kv"><dt>Repository</dt><dd>{job.sourceRepository}</dd><dt>Source commit</dt><dd><code>{job.sourceCommit ?? "Pending"}</code></dd><dt>Artifact SHA-256</dt><dd><code>{job.artifactSha256 ?? "Pending"}</code></dd><dt>Validation</dt><dd>{job.validation.passed ? "Passed" : "Pending or failed"}</dd><dt>Signature</dt><dd>{job.signature.state}</dd><dt>Approval</dt><dd><code>{job.signing.approval?.sha256 ?? "Pending independent review"}</code></dd></dl>
+    <div class="workbench-detail"><div class="row-between"><h3>{job.moduleId} · {job.releaseTag}</h3><span class="pill">{job.state}</span></div><dl class="kv"><dt>Version</dt><dd>{job.version ?? "Pending"} · {job.channel ?? "Pending"}</dd><dt>Repository</dt><dd>{job.sourceRepository}</dd><dt>Source commit</dt><dd><code>{job.sourceCommit ?? "Pending"}</code></dd><dt>Artifact SHA-256</dt><dd><code>{job.artifactSha256 ?? "Pending"}</code></dd><dt>Validation</dt><dd>{job.validation.passed ? "Passed" : "Pending or failed"}</dd><dt>Signature</dt><dd>{job.signature.state}</dd><dt>Approval</dt><dd><code>{job.signing.approval?.sha256 ?? "Pending independent review"}</code></dd></dl>
+      {#if job.preview?.permissions}
+        <h3>Package permissions</h3>
+        <ul class="list">
+          {#each job.preview.permissions as entry}
+            <li><strong>{entry.permission}</strong> · {entry.risk}{#if entry.reason}<p>{entry.reason}</p>{/if}</li>
+          {:else}<li>No permissions requested.</li>{/each}
+        </ul>
+        {#if job.permissionDelta?.reviewRequired}<p>Permissions changed. Review each request before continuing.</p>{/if}
+      {/if}
       {#if job.signing.receipt}<p class="banner banner-success">Verified receipt: {job.signing.receipt.provider} · {job.signing.receipt.identityId} · <code>{job.signing.receipt.statementSha256}</code></p>{/if}
       {#if job.error}<p class="banner banner-error" role="alert">{job.error.code}: {job.error.message}</p>{/if}
       {#if job.logSummary.length}<details><summary>Recent job events</summary><ul class="list">{#each job.logSummary as entry}<li class="list-row"><span>{entry.message}</span><small>{new Date(entry.at).toLocaleString()}</small></li>{/each}</ul></details>{/if}
@@ -361,10 +512,12 @@
         {#if job.actions.canCancel}<button type="button" class="button-secondary danger" disabled={busy} onclick={() => changeJob("cancel")}>Cancel job</button>{/if}
         {#if job.actions.canResume}<button type="button" class="button-secondary" disabled={busy} onclick={() => changeJob("resume")}>Resume job</button>{/if}
       </div>
-      {#if job.actions.canValidate}<button type="button" class="button-secondary" onclick={() => runJobAction("validate")} disabled={busy}>Validate release</button>{/if}
-      {#if job.actions.canRequestSigning || job.actions.canPublish}
+      {#if canReview(job, "validate")}<button type="button" class="button-secondary" onclick={() => runJobAction("validate")} disabled={busy}>Validate release</button>{/if}
+      {#if canReview(job, "sign") || canReview(job, "publish")}
         <label class="check-row"><input type="checkbox" bind:checked={acknowledged} /> I reviewed this exact release, its permission changes and the action below.</label>
-        <div class="grant-actions">{#if job.actions.canRequestSigning}<button type="button" class="button-primary button-inline" onclick={() => runJobAction("sign")} disabled={busy || !acknowledged}>Request online signature</button>{/if}{#if job.actions.canPublish}<button type="button" class="button-primary button-inline" onclick={() => runJobAction("publish")} disabled={busy || !acknowledged}>Request publication</button>{/if}</div>
+        <div class="grant-actions">{#if canReview(job, "sign")}<button type="button" class="button-primary button-inline" onclick={() => runJobAction("sign")} disabled={busy || !acknowledged}>Request online signature</button>{/if}{#if canReview(job, "publish")}<button type="button" class="button-primary button-inline" onclick={() => runJobAction("publish")} disabled={busy || !acknowledged}>Request publication</button>{/if}</div>
+      {:else if job.actions.canRequestSigning || job.actions.canPublish}
+        <p role="alert">Select this job’s product and refresh its package, approval and verification details before continuing.</p>
       {/if}
     </div>
   {/if}

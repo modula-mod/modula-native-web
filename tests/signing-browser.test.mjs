@@ -14,7 +14,7 @@ const build = resolve("apps/web/build");
 const product = { productId: "test.sample", publisherId: "example", displayName: "Sample", state: "ACTIVE" };
 const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
 
-async function openSite(t, width, operator = true, { programmeEntry = false, noHistory = false } = {}) {
+async function openSite(t, width, operator = true, { programmeEntry = false, noHistory = false, changeCandidate = false, proofPending = false } = {}) {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || "/usr/bin/google-chrome" });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 900 } });
@@ -25,6 +25,7 @@ async function openSite(t, width, operator = true, { programmeEntry = false, noH
   let confirmed = false;
   let approved = false;
   let jobState = "ready_for_signing";
+  let jobReads = 0;
   let samples = 0;
   const account = {
     account: { accountId: "target", handle: "builder", status: "active" },
@@ -154,16 +155,22 @@ async function openSite(t, width, operator = true, { programmeEntry = false, noH
           jobState = path.endsWith("/sign") ? "ready_for_review" : "published";
         }
         const signed = jobState !== "ready_for_signing";
-        return ok({jobId:"test-job", moduleId: "test.sample", sourceRepository:"example/sample", state:jobState,
-          releaseTag:"sample-v1", artifactSha256: packHash, validation:{passed:true},
-          signature:{state:signed ? "verified" : "unsigned"}, signing:{approval:{sha256:packHash},
-            receipt:signed ? {provider:"fixture",identityId:"example",statementSha256:packHash} : null},
+        if (request.method() === "GET") jobReads++;
+        return ok({jobId:"test-job", publisherId:"example", moduleId: "test.sample", sourceRepository:"example/sample", state:jobState,
+          releaseTag:"sample-v1", sourceCommit:"a".repeat(40), version:"1.0.0", channel:"beta", revision:1,
+          artifactSha256: changeCandidate && jobReads > 1 ? "0".repeat(64) : packHash, validation:{passed:true},
+          preview:{permissions:[{permission:"records.read", reason:"Show saved records", risk:"low"}]},
+          signature:{state:signed ? "verified" : "unsigned"}, signing:{requestId:signed ? "request" : null, approval:{sha256:packHash},
+            receipt:signed ? {provider:"fixture",identityId:"example",statementSha256:packHash,approvalSha256:packHash,verifiedAt:expiresAt} : null},
           logSummary:[], actions:{canRequestSigning:!signed,canPublish:jobState==="ready_for_review"}});
       }
       case "/v1/developer/signing-grants":
         if (noHistory) return route.fulfill({ status: 503, json: { ok: false, error: { code: "UNAVAILABLE", message: "Unavailable" } } });
         return ok([]);
-      case "/v1/developer/products/test.sample": return ok({ product, sources: [] });
+      case "/v1/developer/products/test.sample": return ok({ product, sources: proofPending ? [
+        {source_connection_id:"src1", product_id:product.productId, state:"ACTIVE", repository:"example/sample",
+          signing_challenge:"fixture-challenge", signing_verified_at:null, default_branch:"main"},
+      ] : [] });
       case "/v1/publisher/modules/test.sample/github-releases":
         return ok([
           { releaseTag: "draft-v1", repository: "example/sample", draft: true, valid: false, invalidReason: "Draft releases cannot be ingested" },
@@ -353,6 +360,8 @@ test("import a game manifest locally and select only a non-draft GitHub release"
   assert.equal(await page.inputValue("#new-product-kind"), "game");
   assert.equal(await page.inputValue("#new-product-id"), "org.example.game");
   assert.equal(await page.inputValue("#new-product-visibility"), "PRIVATE");
+  assert.equal(await button("Find GitHub releases").count(), 0);
+  await page.selectOption("#product-select", "test.sample");
   await button("Find GitHub releases").click();
   await page.getByText("Draft releases cannot be ingested").waitFor();
   assert.equal(await button("Use release").count(), 1);
@@ -451,6 +460,7 @@ test("builder acknowledges signing and publication separately", async t => {
   await button("Refresh job").click();
   const review = page.getByLabel(/I reviewed this exact release/);
   await review.waitFor();
+  await page.getByText("Show saved records", {exact: true}).waitFor();
   assert.ok(await button("Request online signature").isDisabled());
   await review.check();
   await button("Request online signature").click();
@@ -501,3 +511,54 @@ for (const width of [390, 1440]) {
     assert.deepEqual(writes, []);
   });
 }
+
+for (const width of [390, 1280]) {
+  test("load a product list without writes and isolate drafts, products and proofs at " + width, async t => {
+    const { page, open, button, errors, writes } = await openSite(t, width, true, { proofPending: true });
+    await open("My publishing");
+    const hint = id => ({
+      schema: "modula.product.1.0", publisher: { id: "example" }, visibility: "PUBLIC",
+      identity: { id, kind: "game", displayName: "Game " + id, version: "2.0.1" },
+      source: { provider: "github", repository: "example/my-game" },
+    });
+    const load = products => page.locator("#import-product").setInputFiles({
+      name: "products.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ schema: "modula.product-list.1", products })),
+    });
+    await load([hint("test.first"), hint("test.second"), hint("test.sample")]);
+    await page.getByText("Review the draft", {exact:true}).waitFor();
+    assert.equal(await page.inputValue("#new-product-id"), "test.first");
+    assert.equal(await page.inputValue("#new-product-visibility"), "PRIVATE");
+    await page.selectOption("#new-product-visibility", "PUBLIC");
+    await page.selectOption("#queue-item", "test.second");
+    assert.equal(await page.inputValue("#new-product-id"), "test.second");
+    assert.equal(await page.inputValue("#new-product-visibility"), "PRIVATE");
+    await load([hint("test.first"), { ...hint("test.other"), publisher: { id: "unlinked" } }]);
+    await page.getByText(/This publisher is not linked/).waitFor();
+    assert.equal(await page.inputValue("#new-product-id"), "test.second");
+    await page.selectOption("#queue-item", "test.sample");
+    await button("Show proof").click();
+    const [download] = await Promise.all([page.waitForEvent("download"), button("Download proof file").click()]);
+    assert.equal(download.suggestedFilename(), "modula-signing-source.json");
+    assert.deepEqual(JSON.parse(await readFile(await download.path(), "utf8")),
+      { productId: "test.sample", sourceConnectionId: "src1", challenge: "fixture-challenge" });
+    await page.selectOption("#queue-item", "test.first");
+    assert.equal(await button("Download proof file").count(), 0);
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth));
+    assert.deepEqual(writes, []);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test("a package change during review invalidates consent and sends no signature request", async t => {
+  const { page, open, button, errors, writes } = await openSite(t, 390, false, { changeCandidate: true });
+  await open("My publishing");
+  await page.fill("#job-id-input", "test-job");
+  await button("Refresh job").click();
+  await page.getByLabel(/I reviewed this exact release/).check();
+  await button("Request online signature").click();
+  await page.getByText(/Release or access changed/).waitFor();
+  assert.equal(await button("Request online signature").count(), 0);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(errors, []);
+});
