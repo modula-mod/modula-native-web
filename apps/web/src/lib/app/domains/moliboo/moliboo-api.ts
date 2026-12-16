@@ -339,16 +339,26 @@ export function appendCarePage(history: CareEntry[], page: CareEntry[]): CareEnt
  *  cursor already sent successfully this visit: a page handing back
  *  one of them (the cursor just used, or an earlier one in a cycle)
  *  cannot advance, so it is reported stalled instead of offering the
- *  same request again. Nothing here fetches: repeated empty pages with
- *  an advancing cursor stay one manual click each, never a loop. */
+ *  same request again. Review 6364755560: hasMore with no usable
+ *  cursor is stalled too, under its own reason -- the page says
+ *  earlier care exists but sent no way to reach it, so calling that
+ *  the end would hide an incomplete history (with zero rows, the
+ *  whole section) and offer no reload. No cursor is invented for
+ *  it. hasMore false is the end whatever cursor came with it.
+ *  Nothing here fetches: repeated empty pages with an advancing
+ *  cursor stay one manual click each, never a loop. */
+export type CareHistoryStall = "missing-cursor" | "repeated-cursor";
+
 export function careHistoryCursor(
   requested: readonly string[],
   page: Pick<CarePage, "nextCursor" | "hasMore">,
-): { nextCursor: string | null; hasMore: boolean; stalled: boolean } {
+): { nextCursor: string | null; hasMore: boolean; stalled: CareHistoryStall | null } {
   const nextCursor = page.nextCursor && page.nextCursor.trim() ? page.nextCursor : null;
-  if (!page.hasMore || !nextCursor) return { nextCursor, hasMore: false, stalled: false };
-  if (requested.includes(nextCursor)) return { nextCursor, hasMore: false, stalled: true };
-  return { nextCursor, hasMore: true, stalled: false };
+  if (!page.hasMore) return { nextCursor, hasMore: false, stalled: null };
+  if (!nextCursor) return { nextCursor, hasMore: false, stalled: "missing-cursor" };
+  if (requested.includes(nextCursor))
+    return { nextCursor, hasMore: false, stalled: "repeated-cursor" };
+  return { nextCursor, hasMore: true, stalled: null };
 }
 
 // --- Wardrobe items (domains/moliboo-game/service.ts itemDto) ----------------

@@ -796,35 +796,53 @@ test("empty first care page: earlier care stays reachable, never loops", () => {
   // Empty or not, hasMore with a real cursor offers one more page, and
   // the cursor is kept exactly as sent, padding included.
   assert.deepEqual(careHistoryCursor([], { nextCursor: "c1", hasMore: true }),
-    { nextCursor: "c1", hasMore: true, stalled: false });
+    { nextCursor: "c1", hasMore: true, stalled: null });
   assert.deepEqual(careHistoryCursor([], { nextCursor: " c1 ", hasMore: true }),
-    { nextCursor: " c1 ", hasMore: true, stalled: false });
-  // No dead button: missing or blank cursor, or hasMore false even
-  // with a cursor, offers nothing and is not called stalled.
+    { nextCursor: " c1 ", hasMore: true, stalled: null });
+  // Review 6364755560: hasMore with a missing or blank cursor is an
+  // incomplete history under its own reason, never the end and never
+  // a dead Earlier care button -- on the first page, where zero rows
+  // used to hide the section outright, and on a later page alike.
+  // No cursor is invented for it.
   for (const page of [
     { nextCursor: null, hasMore: true },
     { nextCursor: "", hasMore: true },
     { nextCursor: "   ", hasMore: true },
-  ]) assert.deepEqual(careHistoryCursor([], page), { nextCursor: null, hasMore: false, stalled: false });
+  ]) {
+    assert.deepEqual(careHistoryCursor([], page),
+      { nextCursor: null, hasMore: false, stalled: "missing-cursor" });
+    assert.deepEqual(careHistoryCursor(["c1"], page),
+      { nextCursor: null, hasMore: false, stalled: "missing-cursor" });
+    assert.deepEqual(careHistoryCursor(["c1", "c2"], page),
+      { nextCursor: null, hasMore: false, stalled: "missing-cursor" });
+  }
+  // hasMore false is the end whatever came with it, missing cursor
+  // included, so a finished history is never called incomplete.
+  for (const requested of [[], ["c1"]]) {
+    assert.deepEqual(careHistoryCursor(requested, { nextCursor: null, hasMore: false }),
+      { nextCursor: null, hasMore: false, stalled: null });
+    assert.deepEqual(careHistoryCursor(requested, { nextCursor: "   ", hasMore: false }),
+      { nextCursor: null, hasMore: false, stalled: null });
+  }
   assert.deepEqual(careHistoryCursor([], { nextCursor: "c1", hasMore: false }),
-    { nextCursor: "c1", hasMore: false, stalled: false });
+    { nextCursor: "c1", hasMore: false, stalled: null });
   // Repeated empty pages whose cursor advances each stay reachable,
   // one manual request at a time.
   assert.deepEqual(careHistoryCursor(["c1"], { nextCursor: "c2", hasMore: true }),
-    { nextCursor: "c2", hasMore: true, stalled: false });
+    { nextCursor: "c2", hasMore: true, stalled: null });
   assert.deepEqual(careHistoryCursor(["c1", "c2"], { nextCursor: "c3", hasMore: true }),
-    { nextCursor: "c3", hasMore: true, stalled: false });
+    { nextCursor: "c3", hasMore: true, stalled: null });
   // Non-advance and cycles stall plainly instead of offering a cursor
   // already sent; a padded lookalike is a different cursor as sent.
   assert.deepEqual(careHistoryCursor(["c1"], { nextCursor: "c1", hasMore: true }),
-    { nextCursor: "c1", hasMore: false, stalled: true });
+    { nextCursor: "c1", hasMore: false, stalled: "repeated-cursor" });
   assert.deepEqual(careHistoryCursor(["c1", "c2"], { nextCursor: "c1", hasMore: true }),
-    { nextCursor: "c1", hasMore: false, stalled: true });
+    { nextCursor: "c1", hasMore: false, stalled: "repeated-cursor" });
   assert.deepEqual(careHistoryCursor(["c1"], { nextCursor: " c1 ", hasMore: true }),
-    { nextCursor: " c1 ", hasMore: true, stalled: false });
+    { nextCursor: " c1 ", hasMore: true, stalled: null });
   // The end of a stalled-looking history is just the end.
   assert.deepEqual(careHistoryCursor(["c1"], { nextCursor: "c1", hasMore: false }),
-    { nextCursor: "c1", hasMore: false, stalled: false });
+    { nextCursor: "c1", hasMore: false, stalled: null });
 
   // Wiring, the part no helper can prove; still no rendered proof.
   const care = readFileSync("apps/web/src/lib/app/domains/moliboo/MolibooCare.svelte", "utf8");
@@ -849,4 +867,24 @@ test("empty first care page: earlier care stays reachable, never loops", () => {
   assert.match(care, /already loaded, so earlier care cannot be reached from here\./);
   assert.match(care, /\{#if hasMore\}\s+<button[^>]*disabled=\{loadingMore\} onclick=\{\(\) => void more\(\)\}>/);
   assert.match(care, /Load care history again/);
+  // The missing-cursor state says its own thing as a status, rows or
+  // none -- the section above already opens on historyStalled alone
+  // -- and its only door is the same manual reload, since hasMore is
+  // false and Earlier care renders on hasMore only.
+  assert.match(care, /\{#if historyStalled === "missing-cursor"\}\s+<p class="note" role="status">modula says there is earlier care, but did not send a way to reach it, so this history may be incomplete\.<\/p>/);
+  assert.match(care, /\{:else if historyStalled\}\s+<button[^>]*onclick=\{\(\) => void load\(\)\}>Load care history again<\/button>/);
+  // Rows are kept before the stall is judged on both paths, and a
+  // successful reload forgets the sent cursors before judging its
+  // fresh first page, so a cursor sent earlier this visit
+  // cannot stall the new one.
+  const loadFn = care.slice(care.indexOf("async function load("), care.indexOf("async function more("));
+  assert.ok(loadFn.indexOf("appendCarePage([], care.value.actions)") < loadFn.indexOf("careHistoryCursor(requestedCursors, care.value)"));
+  assert.ok(loadFn.indexOf("requestedCursors = [];") < loadFn.indexOf("careHistoryCursor(requestedCursors, care.value)"));
+  assert.match(loadFn, /historyStalled = cursor\.stalled;/);
+  assert.ok(moreFn.indexOf("appendCarePage(history, page.actions)") < moreFn.indexOf("careHistoryCursor(requestedCursors, page)"));
+  // A failed usable-cursor page is untouched by all of this: the
+  // catch marks nothing sent, moves no cursor and sets no stall, so
+  // the same cursor stays there to retry by hand.
+  const catchFn = moreFn.slice(moreFn.indexOf("} catch (e) {"));
+  assert.doesNotMatch(catchFn, /requestedCursors|nextCursor =|hasMore =|historyStalled =/);
 });

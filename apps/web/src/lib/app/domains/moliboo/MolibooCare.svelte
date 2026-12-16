@@ -21,6 +21,7 @@
     utcToday,
     type Bonding,
     type CareEntry,
+    type CareHistoryStall,
     type MolibooApi,
     type WebCareAction,
   } from "./moliboo-api";
@@ -36,9 +37,11 @@
   let nextCursor = $state<string | null>(null);
   let hasMore = $state(false);
   let loadingMore = $state(false);
-  // True when a page handed back a cursor already sent, so earlier
-  // care cannot be reached by asking again (careHistoryCursor).
-  let historyStalled = $state(false);
+  // Why earlier care cannot be reached from here, when a page said
+  // there is more: no usable cursor came with it, or it handed back
+  // a cursor already sent (careHistoryCursor). The rows already
+  // loaded stay either way; the only door offered is a reload.
+  let historyStalled = $state<CareHistoryStall | null>(null);
   // Cursors sent successfully this visit, in order. Not rendered, so
   // not state; a failed page is never added, so its cursor can be
   // retried exactly as sent.
@@ -282,7 +285,9 @@
       {:else if hasMore}
         <p class="note">This page of your care history came back empty, but modula says there is earlier care.</p>
       {/if}
-      {#if historyStalled}
+      {#if historyStalled === "missing-cursor"}
+        <p class="note" role="status">modula says there is earlier care, but did not send a way to reach it, so this history may be incomplete.</p>
+      {:else if historyStalled}
         <p class="note" role="status">modula sent a place in this history that was already loaded, so earlier care cannot be reached from here.</p>
       {/if}
       {#if historyError}<p class="inline-error" role="alert">{historyError}</p>{/if}
