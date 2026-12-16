@@ -172,6 +172,17 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
               action,
               params,
             });
+            // JSON.stringify throws for a cycle or a BigInt, but it
+            // silently drops a function, a symbol, or a value whose
+            // toJSON returns one of those, which would post an
+            // envelope carrying no params at all -- not the exact
+            // wire this client speaks. The encoded wire itself is
+            // checked, so toJSON runs only once, and a dropped field
+            // fails the same way an unencodable value already does.
+            const encoded: unknown = JSON.parse(wire);
+            if (!isPlainObject(encoded) || !Object.hasOwn(encoded, "params")) {
+              throw new Error("The host request could not be encoded");
+            }
           } catch {
             return Promise.reject(
               new HostError("ENCODING_FAILED", "The host request could not be encoded."),

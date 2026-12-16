@@ -2461,3 +2461,74 @@ test("backend reply JSON cannot carry answers one stable error, never a dataless
     );
   }
 });
+
+test("client request params JSON cannot carry reject locally, never a paramsless wire", async () => {
+  // JSON.stringify throws for a cycle or a BigInt, which request()
+  // already answers as one local ENCODING_FAILED, but it silently
+  // drops a function, a symbol, or a value whose toJSON returns one
+  // of those -- so such params posted an envelope carrying no params
+  // at all, not the exact wire this client speaks, instead of the
+  // stable local failure every other unencodable request gets.
+  // Nothing is posted to the shell, and an ordinary request
+  // afterwards is unchanged.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: { type: "modula.host.context", context: makeSession().session.context() },
+    });
+    const host = await connecting;
+
+    const dropped = [
+      { toJSON: () => undefined },
+      { toJSON: () => () => null },
+      (() => null) as unknown as Record<string, unknown>,
+      Symbol("x") as unknown as Record<string, unknown>,
+    ];
+    for (const params of dropped) {
+      await assert.rejects(
+        host.request("settings.own", params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    assert.equal(await host.request("diagnostics.ready"), null);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(Object.keys(JSON.parse(sent[0] as string)).sort(), [
+      "action",
+      "moduleID",
+      "params",
+      "surfaceToken",
+      "version",
+    ]);
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
