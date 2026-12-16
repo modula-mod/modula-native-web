@@ -83,7 +83,12 @@ this build rather than shipping to the console.
   check the application, never a not-applied claim. A 401 or 403
   answering the transition itself still definitively refused it, and
   an ordinary sign-out or a plain read with no decision in flight
-  stays plain.
+  stays plain. The flag behind that honesty lives in a plain tracker
+  in `apps/verify/src/domain.ts`, so the suite drives the exact
+  begin, settle, clear and session-end transitions the component
+  calls; there is still no mounted-component seam, so the component's
+  call sites and its own session sequences are not
+  mounted-component tested.
 - **Narrow data.** Response parsers copy only contract fields, so an email or
   account id could not be rendered even if a response one day carried one.
   Requests omit credentials, refuse cache and send no referrer.

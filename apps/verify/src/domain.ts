@@ -727,6 +727,83 @@ export function signOutMessage(
     : signedOut;
 }
 
+/** The decision-outcome flag and its sequence, extracted from the
+ *  component so the suite drives the exact transitions App.svelte
+ *  calls instead of reading its source. The component still owns the
+ *  screen, the session sequences and when each of these is called;
+ *  this owns only whether a sent decision's outcome is established,
+ *  and the copy every session ending owes that fact.
+ *
+ *  Unsettled from the moment a decision is sent until its outcome is
+ *  known: a readable success or a definitive refusal settles it at
+ *  once, an ambiguous failure keeps it unsettled through the reload
+ *  meant to establish the truth, and finishing that decision ends
+ *  the window either way. A sequence guards it throughout, so a late
+ *  answer from a decision a clear has already superseded can neither
+ *  settle nor finish the decision that replaced it. */
+export class DecisionOutcomeTracker {
+  private sequence = 0;
+  private unsettled = false;
+
+  /** A decision is being sent; the sequence names it until it finishes. */
+  begin(): number {
+    this.sequence += 1;
+    this.unsettled = true;
+    return this.sequence;
+  }
+
+  /** A readable success settles the outcome before any reload, so a
+   *  session ending while re-reading never relabels it unknown. */
+  succeeded(sequence: number): void {
+    if (sequence === this.sequence) this.unsettled = false;
+  }
+
+  /** The transition's own answer. A definitive refusal settles it; an
+   *  ambiguous failure stays unsettled through the reload that follows. */
+  transitionError(sequence: number, error: unknown): TransitionError {
+    const classified = classifyTransitionError(error);
+    if (!classified.outcomeUnknown && sequence === this.sequence) this.unsettled = false;
+    return classified;
+  }
+
+  /** The decision's whole path is over. False when a clear or a newer
+   *  decision superseded it, so its finally changes nothing. */
+  finish(sequence: number): boolean {
+    if (sequence !== this.sequence) return false;
+    this.unsettled = false;
+    return true;
+  }
+
+  /** The screen was cleared: nothing unsettled carries into what
+   *  replaces it, and the old sequence can never act again. */
+  clear(): void {
+    this.sequence += 1;
+    this.unsettled = false;
+  }
+
+  /** An error that is not the transition's own answer, with the flag
+   *  as it stands — see classifyConsoleError. */
+  consoleError(error: unknown): VerifyError {
+    return classifyConsoleError(error, this.unsettled);
+  }
+
+  expiryMessage(reason: "idle" | "absolute"): string {
+    return sessionExpiryMessage(reason, this.unsettled);
+  }
+
+  /** Manual sign-out copy, captured before the clear resets the flag:
+   *  the warning, when owed, is in the first message and kept beside
+   *  either revocation outcome; an ordinary sign-out clears with an
+   *  empty message and ends plain, exactly as before. */
+  signOut(): { initialMessage: string; finalMessage: (revocationConfirmed: boolean) => string } {
+    const unsettled = this.unsettled;
+    return {
+      initialMessage: unsettled ? signOutMessage(null, true) : "",
+      finalMessage: (revocationConfirmed) => signOutMessage(revocationConfirmed, unsettled),
+    };
+  }
+}
+
 /** Sign-in failures get sign-in copy, not console copy. The server gives an
  *  unverified account the same answer as a wrong password, so this does too. */
 export function signInProblem(error: unknown): string {

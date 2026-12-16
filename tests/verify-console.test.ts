@@ -19,6 +19,7 @@ import {
   IDLE_TIMEOUT_MS,
   actionsFor,
   ContractError,
+  DecisionOutcomeTracker,
   buildTransitionBody,
   classifyConsoleError,
   classifyError,
@@ -749,17 +750,23 @@ test("the expiry screen warns only when a decision outcome was unsettled", () =>
     assert.match(unsettled, /check the application's latest state and history/);
     assert.doesNotMatch(unsettled, /nothing was (changed|applied)|was not applied/i);
   }
-  // The component half has no mounted-component seam in this suite, so it
-  // stays source-level, stated honestly: the flag is set when a decision
-  // is sent, settled by a readable success or a definitive refusal, and
-  // read by both expiry paths before the clear resets it.
-  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-  const app = readFileSync(join(root, "apps", "verify", "src", "App.svelte"), "utf8");
-  assert.match(app, /clearScreen\(sessionExpiryMessage\(reason, decisionOutcomeUnsettled\)\);/);
-  assert.match(app, /const classified = classifyConsoleError\(error, decisionOutcomeUnsettled\);/);
-  assert.match(app, /deciding = true;\n    decisionOutcomeUnsettled = true;/);
-  assert.match(app, /if \(seq === decisionSeq\) decisionOutcomeUnsettled = false;/);
-  assert.match(app, /if \(!classified\.outcomeUnknown && seq === decisionSeq\) decisionOutcomeUnsettled = false;/);
+  // The tracker App.svelte calls, driven directly: plain before a
+  // decision is sent, warning while its outcome is unsettled, and
+  // plain again once the clear that follows an expiry has run.
+  const outcome = new DecisionOutcomeTracker();
+  assert.doesNotMatch(outcome.expiryMessage("idle"), /decision/);
+  outcome.begin();
+  for (const reason of ["idle", "absolute"] as const) {
+    const message = outcome.expiryMessage(reason);
+    assert.match(message, /whether the decision was applied is unknown/, reason);
+    assert.match(message, /check the application's latest state and history/, reason);
+    assert.doesNotMatch(message, /nothing was (changed|applied)|was not applied|applied\./i, reason);
+  }
+  // The console clock answering a read mid-decision keeps its copy.
+  const expired = new ApiError(401, "SESSION_EXPIRED", "ended");
+  assert.equal(outcome.consoleError(expired).message, classifyTransitionError(expired).message);
+  outcome.clear();
+  assert.doesNotMatch(outcome.expiryMessage("absolute"), /decision/);
 });
 
 test("a server 401 or 403 wiping an ambiguous decision's reload warns outcome unknown", async () => {
@@ -773,16 +780,21 @@ test("a server 401 or 403 wiping an ambiguous decision's reload warns outcome un
       if (call.url.endsWith("/v1/sessions/refresh")) return failure(401, "UNAUTHENTICATED");
       return failure(status, code);
     });
+    // The tracker App.svelte calls, in the order it calls it: begin
+    // when the decision is sent, its own answer classified through
+    // the tracker, then the reload's answer through consoleError.
+    const outcome = new DecisionOutcomeTracker();
+    const seq = outcome.begin();
     const decisionError = await h.client
       .transition({ applicationId: "application-fixture-1", action: "approve", expectedRevision: 1, reason: "" })
       .then(() => null, (caught: unknown) => caught);
-    assert.equal(classifyTransitionError(decisionError).outcomeUnknown, true, code);
+    assert.equal(outcome.transitionError(seq, decisionError).outcomeUnknown, true, code);
     const reloadError = await h.client
       .application("application-fixture-1")
       .then(() => null, (caught: unknown) => caught);
     assert.ok(reloadError instanceof ApiError && reloadError.status === status, code);
     assert.equal(h.client.signedIn, false, "the session still wipes");
-    const classified = classifyConsoleError(reloadError, true);
+    const classified = outcome.consoleError(reloadError);
     assert.equal(classified.wipesSession, true, code);
     assert.ok(classified.message.startsWith(classifyError(reloadError).message), code);
     assert.match(classified.message, /whether the decision was applied is unknown/);
@@ -798,6 +810,11 @@ test("a server 401 or 403 wiping an ambiguous decision's reload warns outcome un
     const refused = classifyTransitionError(new ApiError(status, code, "no"));
     assert.equal(refused.outcomeUnknown, false, code);
     assert.doesNotMatch(refused.message, /is unknown/);
+    // The wipe clears the screen, so the decision's finally can no
+    // longer act and nothing unsettled carries into what replaces it.
+    outcome.clear();
+    assert.equal(outcome.finish(seq), false, code);
+    assert.doesNotMatch(outcome.consoleError(reloadError).message, /decision/, code);
   }
   // A non-wiping reload failure is untouched even unsettled: the screen
   // already carries the decision's own unknown-outcome copy, and a
@@ -825,18 +842,93 @@ test("manual sign-out mid-decision keeps the unknown-outcome warning; ordinary s
   assert.equal(signOutMessage(true), "Signed out. The console held nothing back.");
   assert.match(signOutMessage(false), /Server revocation could not be confirmed/);
   assert.match(signOutMessage(false, true), /Server revocation could not be confirmed/);
-  // The component half has no mounted-component seam in this suite, so
-  // it stays source-level, stated honestly: the flag is captured before
-  // the clear resets it, the warning is on the cleared screen before
-  // revocation answers, the final copy keeps it, an ordinary sign-out
-  // still clears plain, and a slow revocation still cannot write over
-  // a newer session.
+  // The tracker App.svelte calls, driven directly, both mid-flight
+  // and through an ambiguous decision's reload: the copy is captured
+  // before the clear resets the flag, the warning is in the first
+  // message, and either revocation outcome keeps it beside its own
+  // copy — never a not-applied or succeeded claim.
+  for (const ambiguous of [false, true]) {
+    const outcome = new DecisionOutcomeTracker();
+    const seq = outcome.begin();
+    if (ambiguous) outcome.transitionError(seq, new ApiError(500, "SERVER_ERROR", "stack"));
+    const copy = outcome.signOut();
+    outcome.clear(); // The cleared screen, before revocation answers.
+    assert.match(copy.initialMessage, /whether the decision was applied is unknown/);
+    assert.doesNotMatch(copy.initialMessage, /nothing was (changed|applied)|was not applied|applied\./i);
+    for (const confirmed of [true, false]) {
+      assert.match(copy.finalMessage(confirmed), /whether the decision was applied is unknown/);
+      assert.match(copy.finalMessage(confirmed), /check the application's latest state and history/);
+      assert.doesNotMatch(copy.finalMessage(confirmed), /nothing was (changed|applied)|was not applied|applied\./i);
+    }
+    assert.match(copy.finalMessage(false), /Server revocation could not be confirmed/);
+    assert.equal(outcome.finish(seq), false, "the late decision can no longer act");
+  }
+  // An ordinary sign-out clears with an empty message and ends plain.
+  const ordinary = new DecisionOutcomeTracker().signOut();
+  assert.equal(ordinary.initialMessage, "");
+  assert.equal(ordinary.finalMessage(true), "Signed out. The console held nothing back.");
+  assert.doesNotMatch(ordinary.finalMessage(false), /decision/);
+  // Only the component's own session sequence stays source-level here,
+  // stated honestly: a slow revocation still cannot write over a
+  // newer session. There is still no mounted-component seam.
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const app = readFileSync(join(root, "apps", "verify", "src", "App.svelte"), "utf8");
-  assert.match(app, /const unsettled = decisionOutcomeUnsettled;\n    clearScreen\(unsettled \? signOutMessage\(null, true\) : ""\);/);
-  assert.match(app, /if \(session !== sessionSeq \|\| reviewer\) return;\n    signInError = signOutMessage\(result\.revocationConfirmed, unsettled\);/);
-  // Every non-transition wiping path goes through the one classifier.
-  assert.equal((app.match(/classifyConsoleError\(error, decisionOutcomeUnsettled\)/g) ?? []).length, 2);
+  assert.match(app, /if \(session !== sessionSeq \|\| reviewer\) return;\n    signInError = signOutCopy\.finalMessage\(result\.revocationConfirmed\);/);
+});
+
+test("the decision outcome settles on success or definitive refusal, and a stale decision settles nothing", () => {
+  const unauthenticated = () => new ApiError(401, "UNAUTHENTICATED", "no");
+
+  // A readable success settles before any reload: a session ending
+  // while re-reading, the clock, and signing out all stay plain, with
+  // no decision wording and no false claim either way.
+  const succeeded = new DecisionOutcomeTracker();
+  const successSeq = succeeded.begin();
+  succeeded.succeeded(successSeq);
+  assert.doesNotMatch(succeeded.consoleError(unauthenticated()).message, /decision/);
+  assert.doesNotMatch(succeeded.expiryMessage("idle"), /decision/);
+  assert.equal(succeeded.signOut().initialMessage, "");
+  assert.equal(succeeded.finish(successSeq), true);
+
+  // A 401 or 403 answering the transition itself definitively refused
+  // it: the session still wipes, nothing is called unknown, and no
+  // unsettled warning is left behind for a later session ending.
+  for (const [status, code] of [[401, "UNAUTHENTICATED"], [403, "FORBIDDEN"]] as const) {
+    const refused = new DecisionOutcomeTracker();
+    const seq = refused.begin();
+    const classified = refused.transitionError(seq, new ApiError(status, code, "no"));
+    assert.equal(classified.outcomeUnknown, false, code);
+    assert.equal(classified.wipesSession, true, code);
+    assert.doesNotMatch(classified.message, /is unknown/, code);
+    assert.doesNotMatch(refused.consoleError(unauthenticated()).message, /decision/, code);
+  }
+
+  // An ambiguous failure stays unsettled through the reload: a
+  // non-wiping reload failure is untouched, a wiping one warns, and
+  // finishing the decision ends the window so later endings are plain.
+  const ambiguous = new DecisionOutcomeTracker();
+  const ambiguousSeq = ambiguous.begin();
+  assert.equal(ambiguous.transitionError(ambiguousSeq, new ApiError(500, "SERVER_ERROR", "stack")).outcomeUnknown, true);
+  const network = new ApiError(0, "NETWORK_ERROR", "offline");
+  assert.deepEqual(ambiguous.consoleError(network), classifyError(network));
+  assert.match(ambiguous.consoleError(new ApiError(403, "FORBIDDEN", "no")).message, /whether the decision was applied is unknown/);
+  assert.equal(ambiguous.finish(ambiguousSeq), true);
+  assert.doesNotMatch(ambiguous.consoleError(unauthenticated()).message, /decision/);
+
+  // A decision a clear superseded can neither settle nor finish the
+  // decision that replaced it, however its late answer arrives.
+  const outcome = new DecisionOutcomeTracker();
+  const stale = outcome.begin();
+  outcome.clear();
+  const current = outcome.begin();
+  outcome.succeeded(stale);
+  assert.match(outcome.consoleError(unauthenticated()).message, /whether the decision was applied is unknown/);
+  outcome.transitionError(stale, new ApiError(403, "FORBIDDEN", "no"));
+  assert.match(outcome.consoleError(unauthenticated()).message, /whether the decision was applied is unknown/);
+  assert.equal(outcome.finish(stale), false);
+  assert.match(outcome.consoleError(unauthenticated()).message, /whether the decision was applied is unknown/);
+  assert.equal(outcome.finish(current), true);
+  assert.doesNotMatch(outcome.consoleError(unauthenticated()).message, /decision/);
 });
 
 test("the build assertion refuses a widened connect-src, not just a missing one", () => {
