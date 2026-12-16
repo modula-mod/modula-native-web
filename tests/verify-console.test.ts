@@ -337,7 +337,7 @@ test("queue, detail and decision use exactly the review routes", async () => {
   const h = await signedIn((call) => {
     if (call.url.includes("/transitions")) return envelope({ application: { ...detailRow, state: "under_review", revision: 2 } });
     if (call.url.includes("?")) return envelope({ applications: [queueRow], nextCursor: null });
-    return envelope({ application: detailRow, history: [] });
+    return envelope({ application: { ...detailRow, applicationId: "application/fixture 1" }, history: [] });
   });
   await h.client.listApplications({ state: "pending", cursor: "Y3Vyc29y" });
   assert.equal(
@@ -357,6 +357,32 @@ test("queue, detail and decision use exactly the review routes", async () => {
   assert.equal(updated.state, "under_review");
   assert.deepEqual(h.calls[3].body, { action: "start_review", expectedRevision: 1 });
   assert.equal(h.calls[3].method, "POST");
+});
+
+test("a well-formed answer about a different application is refused", async () => {
+  const other = { ...detailRow, applicationId: "application-fixture-2", handle: "fixture.other" };
+  const h = await signedIn((call) =>
+    call.url.includes("/transitions")
+      ? envelope({ application: { ...other, state: "under_review", revision: 2 } })
+      : envelope({ application: other, history: [] }),
+  );
+  // Detail: painting this under the selected queue row would let the
+  // reviewer decide an applicant they did not open.
+  await assert.rejects(
+    () => h.client.application("application-fixture-1"),
+    (error: unknown) => error instanceof ContractError,
+  );
+  // Decision: a result naming another application proves nothing about
+  // the one decided, so it must stay outcome unknown, never a success
+  // announced for the wrong applicant.
+  const failure = await h.client
+    .transition({ applicationId: "application-fixture-1", action: "start_review", expectedRevision: 1, reason: "" })
+    .then(
+      () => null,
+      (error: unknown) => error,
+    );
+  assert.ok(failure instanceof ContractError);
+  assert.equal(classifyTransitionError(failure).outcomeUnknown, true);
 });
 
 test("a 403 wipes the session before the error reaches the screen", async () => {

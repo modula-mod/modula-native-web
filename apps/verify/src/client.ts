@@ -447,9 +447,14 @@ export class VerifyClient {
   }
 
   async application(applicationId: string): Promise<ApplicationView> {
-    return parseApplicationView(
+    const view = parseApplicationView(
       await this.read(`/v1/admin/verification/applications/${encodeURIComponent(applicationId)}`),
     );
+    // A well-formed answer about a different application is not this
+    // application's answer: painting it under the selected queue row
+    // would let the reviewer decide an applicant they did not open.
+    if (view.application.applicationId !== applicationId) throw new ContractError("an application");
+    return view;
   }
 
   /** One decision, sent once, under the generation it started in.
@@ -474,7 +479,13 @@ export class VerifyClient {
     // to revive it in any case.
     this.assertLiveSession(generation);
     this.touch();
-    return parseTransitionResult(value);
+    const updated = parseTransitionResult(value);
+    // Likewise a decision result naming a different application proves
+    // nothing about the one decided. As a contract error it is outcome
+    // unknown, so the screen reloads the decided application instead of
+    // announcing another applicant as the result.
+    if (updated.applicationId !== input.applicationId) throw new ContractError("a decision result");
+    return updated;
   }
 
   /** The server's only step-up endpoint. A correct code marks this session
