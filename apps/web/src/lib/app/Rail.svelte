@@ -124,7 +124,7 @@
       <details class="rail-section" open>
         <summary>Explore</summary>
         {#each explore as d (d.id)}
-          <button type="button" class="rail-link" class:on={view === d.id && !panel}
+          <button type="button" class="rail-link" class:on={view === d.id && !panel} aria-label={d.label}
             aria-current={view === d.id && !panel ? "page" : undefined}
             onclick={() => go(d.id)}><span class="nav-icon"><Icon name={d.icon} size={18} /></span><span>{d.label}</span></button>
         {/each}
@@ -132,7 +132,7 @@
       <details class="rail-section" open>
         <summary>Your things</summary>
         {#each yours as d (d.id)}
-          <button type="button" class="rail-link" class:on={view === d.id && !panel}
+          <button type="button" class="rail-link" class:on={view === d.id && !panel} aria-label={d.label}
             aria-current={view === d.id && !panel ? "page" : undefined}
             onclick={() => go(d.id)}><span class="nav-icon"><Icon name={d.icon} size={18} /></span><span>{d.label}</span></button>
         {/each}

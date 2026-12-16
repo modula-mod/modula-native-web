@@ -21,7 +21,7 @@
   import CentreHead from "./CentreHead.svelte";
   import TabBar from "./TabBar.svelte";
   import Sidebar from "./Sidebar.svelte";
-  import { initialChromeHide, nextChromeHide, restoreFocus } from "./chrome";
+  import { initialChromeHide, nextChromeHide, restoreFocus, waitingPartial } from "./chrome";
   import Settings from "./Settings.svelte";
   // SearchPanel, Moliboo and the Modules Hub load lazily at their doors
   // below: none is on Home, and the QA initial-bundle budget (scripts/qa)
@@ -222,6 +222,11 @@
   // The Activity view reports its own failure itself; its waiting section
   // carries the other three, so nothing is said twice or not at all.
   const centreWaitingSources = $derived(waitingSources.filter((s) => s.label !== "Activity"));
+  // Follow-request pagination is not the only next page: unread is counted
+  // on the loaded activity page too (review 6362694884).
+  const waitingIsPartial = $derived(
+    waitingPartial(waitingSources, [followRequestsMore, activityMore]),
+  );
   async function loadIdentityTab(tab = identityTab) {
     if (!identity) return;
     identityTab = tab; identityTabState = "loading"; identityPostsError = ""; identityTabNotice = ""; identityCursor = null;
@@ -649,6 +654,27 @@
   }
 
   const openIdentity = (handle: string) => go("identity", handle ? { handle } : {});
+
+  // The pill morphs open into compose, it does not jump (Andrei
+  // 2026-12-16). Real shared-element View Transition: the prompt and the
+  // compose surface carry the same view-transition-name, so the browser
+  // expands the one rect into the other. Honest limits: compose is a lazy
+  // dispatch surface, so its chunk is awaited first (preloaded on hover
+  // and focus) and the morph lands on the real surface, not a skeleton;
+  // where startViewTransition does not exist, or motion is reduced in the
+  // OS or in modula settings, navigation is instant — no fake animation.
+  const preloadComposer = () => void import("./domains/compose/Compose.svelte").catch(() => {});
+  async function openComposer() {
+    const reduced = document.documentElement.hasAttribute("data-reduce-motion")
+      || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || !document.startViewTransition) return go("compose");
+    await import("./domains/compose/Compose.svelte").catch(() => {});
+    document.startViewTransition(async () => {
+      go("compose");
+      await tick();
+      await tick(); // the dispatch await resolves from the warmed chunk
+    });
+  }
   const openPost = (id: string) => {
     if (!id) return;
     if (view === "compose") feedStale = true; // just published there
@@ -927,23 +953,26 @@
     {/if}
 
     {#if view === "home" && (waitingCount > 0 || waitingFailures(waitingSources).length)}
-      <!-- Quiet glance row, native family: the count is a badge, never a
-           sentence. It is counted from what loaded (the label says so,
-           as the unread badges do), and a failed check is never hidden
-           behind a count. -->
+      <!-- Quiet glance row, native family. The honesty is visible, not
+           screen-reader-only (review 6362694884): a partial count carries
+           its plus and a quiet "loaded so far", a bare number only when
+           every source is ready with no next page, and a failed check is
+           never hidden behind a count. -->
       <button type="button" class="waiting-strip" onclick={() => go("activity")}
         aria-label={waitingCount > 0
-          ? `Waiting on you, ${waitingCount}${followRequestsMore ? " or more" : ""} counted from what loaded${waitingFailures(waitingSources).length ? "; some checks failed" : ""}`
+          ? `Waiting on you, ${waitingCount}${waitingIsPartial ? " or more, loaded so far" : ""}${waitingFailures(waitingSources).length ? "; some checks failed" : ""}`
           : "Waiting on you; some checks failed"}>
         <strong>Waiting on you</strong>
-        {#if waitingCount > 0}<span class="chrome-badge" aria-hidden="true">{waitingCount}{followRequestsMore ? "+" : ""}</span>{/if}
+        {#if waitingCount > 0}<span class="chrome-badge" aria-hidden="true">{waitingCount}{waitingIsPartial ? "+" : ""}</span>{/if}
+        {#if waitingCount > 0 && waitingIsPartial}<span class="waiting-loaded" aria-hidden="true">loaded so far</span>{/if}
         {#if waitingFailures(waitingSources).length}<span class="waiting-failed">Some checks failed</span>{/if}
         <Icon name="arrow-right" size={15} />
       </button>
     {/if}
 
     {#if view === "home"}
-      <button type="button" class="composer-prompt" onclick={() => go("compose")}>
+      <button type="button" class="composer-prompt" onclick={openComposer}
+        onpointerenter={preloadComposer} onfocus={preloadComposer}>
         {#if me}<Avatar identity={me} size={36} />{/if}
         <span>What's on your mind?</span>
         <Icon name="compose" size={18} />
@@ -1319,7 +1348,7 @@
         {/await}
       {/key}
     {:else if DISPATCH_VIEWS.includes(view)}
-      <Dispatch {view} {...surface()} />
+      <div class:compose-morph={view === "compose"}><Dispatch {view} {...surface()} /></div>
     {:else if view === "moliboo"}
       {#await import("./Moliboo.svelte")}
         <SectionState kind="loading" rows={4} />

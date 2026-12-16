@@ -217,3 +217,15 @@ export interface ChromeLoaders {
 }
 export type Go = (view: ViewId, params?: RouteParams) => void;
 export type OpenPanel = (panel: "search" | "modules", event?: Event) => unknown;
+
+/** Is the waiting count only what loaded so far? True when any counted
+ *  source has another page behind it (follow requests OR the activity
+ *  page the unread came from) or has not finished ready — loading, idle
+ *  or failed. Only all-ready with no next page is a proven total, so only
+ *  then may the row show a bare number. */
+export function waitingPartial(
+  sources: readonly { state: string }[],
+  hasMore: readonly boolean[],
+): boolean {
+  return hasMore.some(Boolean) || sources.some((s) => s.state !== "ready");
+}

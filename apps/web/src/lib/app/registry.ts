@@ -21,7 +21,9 @@ export type IconName =
   | "spark" | "shield" | "clock" | "link" | "place" | "send"
   // v4 scaffold additions, drawn in Icon.svelte in the same outline set.
   | "chat" | "mail" | "compose" | "back" | "more" | "pin" | "calendar"
-  | "image" | "poll" | "flag" | "hashtag" | "target";
+  | "image" | "poll" | "flag" | "hashtag" | "target"
+  // Chrome glyphs so no two rail doors share a mark (review 6362694884).
+  | "people" | "play" | "audio" | "pack";
 
 export type ViewId =
   // Already working in Shell.svelte / Surfaces.svelte before v4.
@@ -69,8 +71,8 @@ export const DESTINATIONS: readonly Destination[] = [
   d({ id: "moliboo", label: "Moliboo", icon: "moliboo", keywords: "companion certificate traits", params: [], required: 0, owner: "B12", mount: "shell", command: { label: "Visit your Moliboo", hint: "Genesis and certificate" }, nav: "foot" }),
   d({ id: "identity", label: "Identity", icon: "identity", keywords: "account handle focus", params: ["handle"], required: 0, owner: "B11", mount: "shell", command: { label: "Your identity", hint: "How you appear" }, nav: "foot" }),
   d({ id: "channels", label: "Channels", icon: "send", keywords: "broadcast follow polls", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: { label: "Go to Channels", hint: "Creator announcements" }, nav: "explore" }),
-  d({ id: "communities", label: "Communities", icon: "identity", keywords: "groups members", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: { label: "Go to Communities", hint: "People together" }, nav: "explore" }),
-  d({ id: "reels", label: "Reels", icon: "image", keywords: "video", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: { label: "Go to Reels", hint: "Video posts" }, nav: "explore" }),
+  d({ id: "communities", label: "Communities", icon: "people", keywords: "groups members", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: { label: "Go to Communities", hint: "People together" }, nav: "explore" }),
+  d({ id: "reels", label: "Reels", icon: "play", keywords: "video", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: { label: "Go to Reels", hint: "Video posts" }, nav: "explore" }),
   d({ id: "saved", label: "Saved", icon: "save", keywords: "bookmarks collections", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: { label: "Go to Saved", hint: "Saved and collections" }, nav: "yours" }),
   d({ id: "drafts", label: "Drafts", icon: "compose", keywords: "unfinished write", params: [], required: 0, owner: "B13", mount: "surfaces", command: { label: "Go to Drafts", hint: "Unfinished posts" }, nav: "yours" }),
   d({ id: "feeds", label: "My Feeds", icon: "pin", keywords: "custom pinned timeline", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: { label: "My Feeds", hint: "Pinned and custom" }, nav: "yours" }),
@@ -79,8 +81,8 @@ export const DESTINATIONS: readonly Destination[] = [
   d({ id: "settings", label: "Settings", icon: "settings", keywords: "preferences options", params: ["section", "setting"], required: 0, owner: "B9", mount: "shell", command: { label: "Settings", hint: "Search every setting" }, nav: "foot" }),
   // Rail doors before v4, with no command before v4. The scaffold keeps
   // that behaviour instead of quietly growing the command list.
-  d({ id: "packs", label: "My Starter Packs", icon: "modules", keywords: "starter packs people", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: null, nav: "explore" }),
-  d({ id: "rooms", label: "Audio Rooms", icon: "activity", keywords: "audio rooms listening", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: null, nav: "explore" }),
+  d({ id: "packs", label: "My Starter Packs", icon: "pack", keywords: "starter packs people", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: null, nav: "explore" }),
+  d({ id: "rooms", label: "Audio Rooms", icon: "audio", keywords: "audio rooms listening", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: null, nav: "explore" }),
   d({ id: "stories", label: "Stories", icon: "clock", keywords: "stories today", params: ["id"], required: 0, owner: "B13", mount: "surfaces", command: null, nav: "explore" }),
   // v4 dispatch views.
   d({ id: "post", label: "Post", icon: "comment", keywords: "post comments replies", params: ["id"], required: 1, owner: "B4", mount: "dispatch", command: null, nav: null }),

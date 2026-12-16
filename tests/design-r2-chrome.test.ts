@@ -7,7 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  headerCapsuleLayout, nextTabsAway, restoreFocus, sidebarSections,
+  headerCapsuleLayout, nextTabsAway, restoreFocus, sidebarSections, waitingPartial,
 } from "../apps/web/src/lib/app/chrome";
 import { DESTINATIONS } from "../apps/web/src/lib/app/registry";
 import { normalizeIdentity } from "../apps/web/src/lib/app/api";
@@ -63,7 +63,7 @@ test("sidebar dialog: frost, trap, Esc, focus return, no edge swipe", () => {
   assert.match(shell, /if \(restore\) void restoreFocus\(tick, target\)/);
   assert.match(sidebar, /onClose\(false\);/); // row choice: navigation owns focus
   assert.match(css, /@supports not \(\(backdrop-filter/);
-  assert.match(css, /\.sidebar-frost, \.panel-head \{ background: var\(--canvas\); \}/);
+  assert.match(css, /@supports not[\s\S]*--frost-fill: var\(--canvas\)/);
   // Standard last: standard-first lost the unprefixed declaration in the
   // minifier and Chrome computed backdrop-filter: none (measured).
   assert.doesNotMatch(css, /(?<!-)backdrop-filter: [^;]+;\s*-webkit-backdrop-filter/);
@@ -130,27 +130,97 @@ test("capsule shrinks to its cells; Focus dot is the server state", () => {
   assert.match(shell, /next === "home" && feedStale/);
 });
 
-test("chrome polish: neutral selection, frameless prompt, frost, rail icons", () => {
-  const [css, shell, rail, icon] = [
-    read("shell.css"), read("Shell.svelte"), read("Rail.svelte"), read("Icon.svelte"),
-  ];
-  // No teal wash on the selected feed; accent remains a mark.
+test("chrome polish: neutral selection, rail icons, disclosure, mid-width", () => {
+  const [css, rail, icon] = [read("shell.css"), read("Rail.svelte"), read("Icon.svelte")];
   assert.doesNotMatch(css, /feed-capsules button\.on::before \{[^}]*--accent/);
   assert.match(css, /feed-capsules button\.on::before \{[\s\S]*?--text-1\) 9%/);
-  // Waiting: badge, not a sentence; honesty and failures stay.
-  assert.doesNotMatch(shell, /things\} counted from what loaded\.`/);
-  assert.match(shell, /counted from what loaded/);
-  assert.match(shell, /waiting-failed/);
-  // Frameless composer: no elevated pill.
-  assert.match(css, /\.composer-prompt \{[^}]*background: none/);
-  // Frost is no longer a 90% slab; opaque fallbacks remain.
-  assert.doesNotMatch(css, /--canvas\) 90%/);
-  assert.match(css, /light-dark\(color-mix\(in srgb, var\(--canvas\) 68%/);
-  assert.match(css, /prefers-reduced-transparency/);
-  // Explore and Your things rows carry their registry glyph.
   assert.equal(rail.match(/<Icon name=\{d\.icon\}/g)?.length, 2);
-  assert.doesNotMatch(icon, /a1\.9 2\.4/); // the broken paw
-  // The visible sidebar button keeps its 44px target.
+  assert.equal(rail.match(/aria-label=\{d\.label\}/g)?.length, 2); // icon-only rail stays named
+  assert.doesNotMatch(icon, /a1\.9 2\.4|5\.6 4l4\.2/); // broken paw and cat face both gone
   assert.match(css, /\.chrome-circle \{[\s\S]*?width: var\(--target\); height: var\(--target\)/);
   assert.match(read("CentreHead.svelte"), /chrome-circle sidebar-trigger/);
+  // Disclosure is visible again, and 701-900px is icon-only, not clipped.
+  assert.match(css, /summary::after\{content:""/);
+  assert.match(css, /details\[open\]>summary::after\{transform:rotate\(45deg\)\}/);
+  const mid = css.slice(css.indexOf("@media (max-width: 900px)"), css.indexOf("@media (max-width: 700px)"));
+  assert.match(mid, /\.rail \.rail-link \{ justify-content: center; width: 54px/);
+  assert.match(mid, /\.rail-link > span:not\(\.nav-icon\)/);
+  // No two rail doors share a glyph: real registry data, not strings.
+  const doors = DESTINATIONS.filter((d) => d.nav || ["chats", "in-mail", "goals", "reports"].includes(d.id));
+  const byIcon = new Map<string, string[]>();
+  for (const d of doors) byIcon.set(d.icon, [...(byIcon.get(d.icon) ?? []), d.id]);
+  assert.deepEqual([...byIcon.values()].filter((ids) => ids.length > 1), []);
+});
+
+test("waiting count: partial unless every source ready with no next page", () => {
+  const ready = [{ state: "ready" }, { state: "ready" }];
+  assert.equal(waitingPartial(ready, [false, false]), false);
+  assert.equal(waitingPartial(ready, [true, false]), true); // follow requests
+  assert.equal(waitingPartial(ready, [false, true]), true); // activity page: the reviewed hole
+  for (const state of ["loading", "idle", "error"]) {
+    assert.equal(waitingPartial([{ state }], [false]), true, state);
+  }
+  const shell = read("Shell.svelte");
+  assert.match(shell, /waitingPartial\(waitingSources, \[followRequestsMore, activityMore\]\)/);
+  // Visible, not aria-only: plus and qualifier render outside the label.
+  assert.match(shell, /class="waiting-loaded" aria-hidden="true">loaded so far</);
+  assert.match(shell, /\{waitingCount\}\{waitingIsPartial \? "\+" : ""\}/);
+  assert.match(read("shell.css"), /\.waiting-strip \{[^}]*flex-wrap: wrap/); // 320px count+failure
+});
+
+test("frost, glass and badges: computed contrast, all themes, black and white media", () => {
+  const css = read("shell.css");
+  const tokens = read("styles/tokens.css");
+  const frost = css.match(/light-dark\(color-mix\(in srgb, var\(--canvas\) (\d+)%, transparent\),\s*color-mix\(in srgb, var\(--canvas\) (\d+)%/)!;
+  const glassFloor = Number(css.match(/var\(--surface\) \d+%, transparent\),\s*color-mix\(in srgb, var\(--surface\) (\d+)%/)![1]) / 100;
+  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const lum = (c: number[]) => c.map((v) => {
+    v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a: number[], b: number[]) =>
+    (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+  const over = (c: number[], alpha: number, behind: number[]) =>
+    c.map((v, i) => v * alpha + behind[i] * (1 - alpha));
+  // Every theme block that defines a canvas, parsed from the real tokens.
+  const themes = [...tokens.matchAll(/--canvas: (#[0-9a-f]{6});\s*--surface: (#[0-9a-f]{6});[^}]*?--text-1: (#[0-9a-f]{6});\s*--text-2: (#[0-9a-f]{6});/g)];
+  assert.ok(themes.length >= 8, `${themes.length} themes`);
+  for (const [, canvas, surface, t1, t2] of themes) {
+    const light = lum(rgb(canvas)) > 0.5;
+    const alpha = Number(frost[light ? 1 : 2]) / 100;
+    for (const behind of [[0, 0, 0], [255, 255, 255]]) {
+      assert.ok(ratio(rgb(t1), over(rgb(canvas), alpha, behind)) >= 4.5, `frost text-1 ${canvas}`);
+      assert.ok(ratio(rgb(t2), over(rgb(canvas), alpha, behind)) >= 4.5, `frost text-2 ${canvas}`);
+      assert.ok(ratio(rgb(t2), over(rgb(surface), glassFloor, behind)) >= 4.5, `glass text-2 ${surface}`);
+    }
+    assert.ok(ratio(rgb(canvas), rgb(t1)) >= 7, `neutral badge ${canvas}`);
+  }
+  assert.doesNotMatch(css, /\.chrome-badge[^{]*\{[^}]*--accent/);
+  // Opaque in every preference, selected capsule included: one var set,
+  // and the selected rule reads it, so no cascade hole can reopen.
+  assert.equal(css.match(/--frost-fill: var\(--canvas\);/g)?.length, 5);
+  assert.equal(css.match(/--glass-on: color-mix\(in srgb, var\(--text-1\) 9%, var\(--surface\)\);/g)?.length, 5);
+  assert.match(css, /button\.on::before \{\s*background: var\(--glass-on,/);
+  for (const at of ["prefers-reduced-transparency", "data-reduce-transparency",
+    "prefers-contrast: more", "data-increase-contrast", "@supports not"]) {
+    assert.match(css.slice(css.indexOf(at), css.indexOf(at) + 1400), /--glass-filter: none/, at);
+  }
+});
+
+test("composer: native borderless pill, real morph, reduced motion instant", () => {
+  const [css, shell] = [read("shell.css"), read("Shell.svelte")];
+  const pill = css.match(/\.composer-prompt \{([^}]*)\}/)![1];
+  assert.match(pill, /background: var\(--elevated\)/);
+  assert.match(pill, /border: 0; border-radius: var\(--radius-panel\)/); // 22 in tokens
+  assert.match(read("styles/tokens.css"), /--radius-panel: 22px/);
+  assert.doesNotMatch(pill, /box-shadow|border-bottom|backdrop/);
+  assert.match(pill, /padding-inline: 10px 14px/); // RTL keeps the avatar edge
+  // Same shared name on both rects is what makes it a morph, not a fade.
+  assert.match(css, /\.composer-prompt, \.compose-morph \{ view-transition-name: composer; \}/);
+  assert.match(shell, /class:compose-morph=\{view === "compose"\}/);
+  assert.match(shell, /document\.startViewTransition\(async \(\) => \{\s*go\("compose"\)/);
+  assert.match(shell, /data-reduce-motion[\s\S]*?return go\("compose"\)/);
+  assert.match(shell, /onpointerenter=\{preloadComposer\} onfocus=\{preloadComposer\}/);
+  // In-app reduced motion stops the tab slide and the active scale too.
+  assert.match(css, /:root\[data-reduce-motion\] :is\(\.tab-bar,[^{]*\{transition:none\}/);
+  assert.match(css, /:root\[data-reduce-motion\] :is\([^)]*\.tab-cell\):active\{transform:none\}/);
 });

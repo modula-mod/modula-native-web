@@ -248,10 +248,14 @@
    place, until reviewed R1 primitives swap in at integration; class names
    deliberately avoid R1's. Never clear where text must read. */
 .chrome-glass, .chrome-circle::before, .feed-capsules button::before {
-  background: linear-gradient(color-mix(in srgb, var(--surface) 90%, transparent),
-    color-mix(in srgb, var(--surface) 78%, transparent));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  /* 86% floor: text-2 keeps 4.5:1 over black or white media in every
+     theme (computed in design-r2-chrome.test.ts, not eyeballed). The
+     glass, frost and edge vars are set opaque in one place each
+     by reduced transparency, increased contrast and no-backdrop-filter. */
+  background: var(--glass-fill, linear-gradient(color-mix(in srgb, var(--surface) 94%, transparent),
+    color-mix(in srgb, var(--surface) 86%, transparent)));
+  -webkit-backdrop-filter: var(--glass-filter, blur(var(--glass-blur)) saturate(var(--glass-saturate)));
+  backdrop-filter: var(--glass-filter, blur(var(--glass-blur)) saturate(var(--glass-saturate)));
 }
 .chrome-glass, .chrome-circle::before {
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--white) 55%, transparent),
@@ -269,11 +273,14 @@
 .chrome-circle::before {
   content: ""; position: absolute; inset: 2px; z-index: -1; border-radius: 999px;
 }
-.chrome-badge {
-  min-width: 20px; height: 20px; padding: 0 6px; display: grid; place-items: center;
-  border-radius: 999px; background: var(--accent); color: var(--white);
+/* Neutral, never white-on-accent (3.23:1, and the accent shade is still
+   Andrei's open decision): text-1 on canvas text is 13.9:1 or better. */
+.chrome-badge, .nav-badge {
+  display: grid; place-items: center; border-radius: 999px;
+  background: var(--text-1); color: var(--canvas);
   font-size: 0.6875rem; font-weight: 700; font-variant-numeric: tabular-nums;
 }
+.chrome-badge { min-width: 20px; height: 20px; padding: 0 6px; }
 .shell {
   display: grid;
   grid-template-columns: 320px minmax(0, var(--readable)) 300px;
@@ -303,13 +310,7 @@
   background: color-mix(in srgb, var(--text-1) 7%, transparent);
 }
 .nav-icon { position: relative; display: grid; place-items: center; width: 28px; height: 28px; flex: none; }
-.nav-badge {
-  position: absolute; top: -7px; right: -10px;
-  min-width: 19px; height: 19px; padding: 0 5px;
-  display: grid; place-items: center;
-  border-radius: 999px; background: var(--accent); color: var(--white);
-  font-size: 0.68rem; font-weight: 700;
-}
+.nav-badge { position: absolute; top: -7px; right: -10px; min-width: 19px; height: 19px; padding: 0 5px; }
 kbd {
   padding: 1px 7px;
   border: 1px solid var(--separator); border-bottom-width: 2px; border-radius: 6px;
@@ -334,15 +335,15 @@ kbd {
 /* One top edge treatment: canvas-matched progressive blur, no slab or
    border under it. The bottom stays sharp behind the floating capsule. */
 .centre-head::before {
-  content: ""; position: absolute; inset: 0 0 calc(-1 * var(--edge-blur-resting)); z-index: -1;
-  pointer-events: none;
-  background: linear-gradient(
+  content: ""; position: absolute; z-index: -1; pointer-events: none;
+  inset: 0 0 var(--edge-overhang, calc(-1 * var(--edge-blur-resting)));
+  background: var(--frost-fill, linear-gradient(
     color-mix(in srgb, var(--canvas) var(--edge-blur-base-alpha), transparent) 52%,
-    color-mix(in srgb, var(--canvas) 55%, transparent) 78%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(var(--glass-saturate));
-  backdrop-filter: blur(18px) saturate(var(--glass-saturate));
-  mask-image: linear-gradient(var(--black) 55%, rgb(0 0 0 / 0.55) 80%, transparent);
-  -webkit-mask-image: linear-gradient(var(--black) 55%, rgb(0 0 0 / 0.55) 80%, transparent);
+    color-mix(in srgb, var(--canvas) 55%, transparent) 78%, transparent));
+  -webkit-backdrop-filter: var(--glass-filter, blur(18px) saturate(var(--glass-saturate)));
+  backdrop-filter: var(--glass-filter, blur(18px) saturate(var(--glass-saturate)));
+  -webkit-mask-image: var(--edge-mask, linear-gradient(var(--black) 55%, rgb(0 0 0 / 0.55) 80%, transparent));
+  mask-image: var(--edge-mask, linear-gradient(var(--black) 55%, rgb(0 0 0 / 0.55) 80%, transparent));
 }
 .centre-head-row {
   display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;
@@ -399,12 +400,11 @@ kbd {
 }
 /* Selection is neutral primary, native 7-9%; accent stays a mark
    (badge, dot, check), never a teal wash across the capsule. */
-.feed-capsules button { transition: color var(--motion-calm) var(--ease); }
-.feed-capsules button::before { transition: background var(--motion-calm) var(--ease); }
+.feed-capsules button, .chrome-circle { transition: color var(--motion-calm) var(--ease), transform var(--motion-calm) var(--ease); }
 .feed-capsules button:active, .chrome-circle:active, .tab-cell:active { transform: scale(0.96); }
 .feed-capsules button.on { color: var(--text-1); font-weight: 600; }
 .feed-capsules button.on::before {
-  background: color-mix(in srgb, var(--text-1) 9%, color-mix(in srgb, var(--surface) 82%, transparent));
+  background: var(--glass-on, color-mix(in srgb, var(--text-1) 9%, color-mix(in srgb, var(--surface) 88%, transparent)));
 }
 .filters-button { position: relative; }
 .filter-dot {
@@ -418,7 +418,7 @@ kbd {
 .liquid-picker {
   position: absolute; z-index: 2; top: calc(100% + 8px); inset-inline-start: 12px;
   width: min(380px, calc(100% - 24px)); border-radius: 28px; overflow: hidden;
-  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  background: var(--glass-fill, color-mix(in srgb, var(--surface) 96%, transparent));
   transform-origin: top left; animation: picker-in var(--motion-standard) var(--ease);
 }
 [dir="rtl"] .liquid-picker { transform-origin: top right; }
@@ -471,15 +471,21 @@ kbd {
 .tab-bar { display: none; }
 
 /* Composer prompt and frameless feed (R2 native numbers) */
-/* Frameless, on the post grid (44 identity column, 12 from the edge):
-   no grey pill, border, shadow or glass — the feed starts here. */
+/* Native HomeComposerPrompt, restored (Andrei 2026-12-16: borderless,
+   morph open from the pill, not jump): elevated fill, radius 22, no
+   border, shadow or glass, 10 leading / 6 trailing / 6 vertical, 36
+   identity, 44 minimum. Logical padding, so RTL keeps the avatar edge.
+   The shared view-transition name is the morph: this pill and the compose
+   surface are the same element to the browser (Shell openComposer). */
 .composer-prompt {
   display: flex; align-items: center; gap: 10px;
-  width: 100%; min-height: 56px; padding: 6px 16px 6px 12px;
-  border: 0; border-bottom: 1px solid var(--separator);
-  background: none; color: var(--text-2); text-align: start;
+  width: calc(100% - 36px); min-height: 52px; margin: 8px 18px 4px;
+  padding-block: 6px; padding-inline: 10px 14px;
+  border: 0; border-radius: var(--radius-panel);
+  background: var(--elevated); color: var(--text-2); text-align: start;
 }
-.composer-prompt .avatar { margin-inline: 4px; flex: none; }
+.composer-prompt, .compose-morph { view-transition-name: composer; }
+::view-transition-group(composer) { animation-duration: var(--motion-standard); animation-timing-function: var(--ease); }
 .composer-prompt:hover { color: var(--text-1); }
 .composer-prompt > span:not(.avatar) { flex: 1; font-size: 0.9375rem; }
 .comment-form textarea {
@@ -498,7 +504,7 @@ kbd {
 
 .post {
   display: flex; gap: 10px;
-  padding: 10px 12px 2px;
+  padding: 8px 12px 4px;
   border-bottom: 1px solid var(--separator);
 }
 .post-avatar {
@@ -543,7 +549,7 @@ kbd {
 .post-menu-list button:hover { background: color-mix(in srgb, var(--text-1) 7%, transparent); }
 .post-menu-list button.danger { color: var(--danger); }
 .post-text {
-  margin-top: 3px; font-size: 1.0625rem; line-height: 1.42; letter-spacing: -0.002em;
+  margin-top: 4px; font-size: 1.0625rem; line-height: 1.45;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .post-link { display: flex; gap: 7px; align-items: center; margin-top: 9px; font-size: 0.95rem; overflow-wrap: anywhere; }
@@ -964,9 +970,9 @@ kbd {
   min-height: 68px; padding: 10px clamp(18px, 4vw, 40px);
   padding-top: calc(10px + env(safe-area-inset-top));
   border-bottom: 1px solid var(--separator);
-  background: var(--chrome);
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
-  backdrop-filter: blur(18px) saturate(1.4);
+  background: var(--frost-fill, var(--chrome));
+  -webkit-backdrop-filter: var(--glass-filter, blur(18px) saturate(1.4));
+  backdrop-filter: var(--glass-filter, blur(18px) saturate(1.4));
 }
 .panel-body {
   flex: 1; overflow-y: auto; width: 100%;
@@ -981,15 +987,17 @@ kbd {
    over blur; content travels 64px and de-blurs, one progress. */
 .sidebar-frost {
   position: fixed; inset: 0; z-index: var(--z-dialog);
-  /* Native is regular material plus an 18% light / 38% dark canvas wash;
-     CSS has no material, so the wash carries both: light-dark() keeps
-     the app visibly frosted behind (not the old 90% slab) while blurred
-     text stays unreadable and rows keep contrast. Reduced transparency,
-     increased contrast and no-backdrop-filter stay opaque below. */
-  background: light-dark(color-mix(in srgb, var(--canvas) 68%, transparent),
-    color-mix(in srgb, var(--canvas) 78%, transparent));
-  -webkit-backdrop-filter: blur(28px) saturate(1.7);
-  backdrop-filter: blur(28px) saturate(1.7);
+  /* Native is regular material plus a canvas wash; CSS has no material,
+     so the wash carries both. 88/86 is the measured floor, not a taste
+     call: at 68/78 secondary text was 2.99:1 over black media. Here
+     text-1 and text-2 keep 4.5:1 over pure black or white in all eight
+     themes (tested from the tokens), and the 28px blur still reads as
+     frost. Reduced transparency, increased contrast and
+     no-backdrop-filter set --frost-fill opaque below. */
+  background: var(--frost-fill, light-dark(color-mix(in srgb, var(--canvas) 88%, transparent),
+    color-mix(in srgb, var(--canvas) 86%, transparent)));
+  -webkit-backdrop-filter: var(--glass-filter, blur(28px) saturate(1.7));
+  backdrop-filter: var(--glass-filter, blur(28px) saturate(1.7));
   animation: sidebar-in var(--motion-standard) var(--ease);
 }
 @keyframes sidebar-in {
@@ -1069,6 +1077,14 @@ kbd {
   .rail-wordmark strong, .rail .nav-label, .rail .capsule-copy { display: none; }
   .rail-wordmark { align-self: center; padding: 4px; }
   .nav-item { justify-content: center; width: 54px; padding: 0; }
+  /* 78px rail: sections go icon-only instead of clipping labels. The
+     summary keeps its text for assistive tech and shows only its chevron,
+     so a section closed on desktop can still be reopened here; the
+     loaded thing lists do not fit an icon rail and wait for a wider one. */
+  .rail .rail-link { justify-content: center; width: 54px; padding: 0; }
+  .rail-link > span:not(.nav-icon), .rail .thing-section { display: none; }
+  .rail .rail-section summary { justify-content: center; font-size: 0; padding: 0; }
+  .rail .rail-section summary::after { margin-inline-start: 0; }
   .identity-capsule { justify-content: center; width: 58px; min-height: 58px; padding: 6px; }
   .entry-main { grid-template-columns: 1fr; padding-top: 34px; }
   .entry-card { max-width: 520px; }
@@ -1108,7 +1124,7 @@ kbd {
     gap: 1px; flex: 1; min-width: 0; padding: 0 4px;
     border: 0; border-radius: 999px; background: none; color: var(--text-2);
   }
-  .tab-cell { transition: background var(--motion-calm) var(--ease), color var(--motion-calm) var(--ease); }
+  .tab-cell { transition: background var(--motion-calm) var(--ease), color var(--motion-calm) var(--ease), transform var(--motion-calm) var(--ease); }
   .tab-cell.on { color: var(--text-1); background: color-mix(in srgb, var(--text-1) 8%, transparent); }
   .tab-cell.on .nav-icon { color: var(--accent-strong); }
   .tab-label { font-size: 0.625rem; font-weight: 600; line-height: 1.1; }
@@ -1154,27 +1170,13 @@ kbd {
 @keyframes panel-fade { from { opacity: 0; } }
 
 @media (prefers-reduced-transparency: reduce) {
-  .rail, .panel-head, .sidebar-frost { background: var(--canvas); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  .centre-head::before { background: var(--canvas); -webkit-backdrop-filter: none; backdrop-filter: none; mask-image: none; -webkit-mask-image: none; inset-bottom: 0; }
-  .chrome-glass, .chrome-circle::before, .feed-capsules button::before {
-    background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
-  }
+  :root { --glass-fill: var(--surface); --glass-filter: none; --frost-fill: var(--canvas);
+    --glass-on: color-mix(in srgb, var(--text-1) 9%, var(--surface));
+    --edge-mask: none; --edge-overhang: 0; }
 }
-:root[data-reduce-transparency] .rail,
-:root[data-reduce-transparency] .panel-head,
-:root[data-reduce-transparency] .sidebar-frost {
-  background: var(--canvas);
-  -webkit-backdrop-filter: none; backdrop-filter: none;
-}
-:root[data-reduce-transparency] .centre-head::before {
-  background: var(--canvas); -webkit-backdrop-filter: none; backdrop-filter: none;
-  mask-image: none; -webkit-mask-image: none; inset-bottom: 0;
-}
-:root[data-reduce-transparency] .chrome-glass,
-:root[data-reduce-transparency] .chrome-circle::before,
-:root[data-reduce-transparency] .feed-capsules button::before {
-  background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
-}
+:root[data-reduce-transparency] { --glass-fill: var(--surface); --glass-filter: none; --frost-fill: var(--canvas);
+    --glass-on: color-mix(in srgb, var(--text-1) 9%, var(--surface));
+    --edge-mask: none; --edge-overhang: 0; }
 
 /* Increased contrast must at least tie the theme selectors in tokens.css:
    themed and system-dark roots are both specificity 0,2,0, so a plain root
@@ -1187,10 +1189,19 @@ kbd {
     --separator: var(--separator-hc);
   }
 }
+/* Increased contrast is truly opaque too, not just darker text over frost. */
 :root[data-increase-contrast] {
   --text-2: var(--text-2-hc); --text-3: var(--text-2-hc);
   --separator: var(--separator-hc);
 }
+/* Sibling rules, so the R0 contract pair above stays exactly the pair its
+   test pins. Plain :root is enough here: no theme sets these vars. */
+@media (prefers-contrast: more) { :root { --glass-fill: var(--surface); --glass-filter: none; --frost-fill: var(--canvas);
+    --glass-on: color-mix(in srgb, var(--text-1) 9%, var(--surface));
+    --edge-mask: none; --edge-overhang: 0; } }
+:root[data-increase-contrast] { --glass-fill: var(--surface); --glass-filter: none; --frost-fill: var(--canvas);
+    --glass-on: color-mix(in srgb, var(--text-1) 9%, var(--surface));
+    --edge-mask: none; --edge-overhang: 0; }
 
 /* ---- web v2: real brand, workspace, density, direction ----------------- */
 .brand { display: inline-flex; align-items: center; gap: 11px; min-width: 0; }
@@ -1274,13 +1285,14 @@ kbd {
 .waiting-centre h2 { font-size: 1.12rem; letter-spacing: -0.01em; margin: 0; }
 .waiting-centre > p { color: var(--text-2); font-size: 0.95rem; }
 .waiting-strip {
-  display: flex; align-items: center; gap: 8px; width: 100%;
-  min-height: 44px; padding: 2px 16px 2px 18px; text-align: start;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; width: 100%;
+  min-height: 44px; padding-block: 2px; padding-inline: 18px 16px; text-align: start;
   border: 0; background: none; color: var(--text-1); font-size: 0.9375rem;
 }
 .waiting-strip strong { font-weight: 600; }
 .waiting-strip .icon { margin-inline-start: auto; color: var(--text-3); flex: none; }
 .waiting-failed { color: var(--danger); font-size: 0.8125rem; font-weight: 600; }
+.waiting-loaded { color: var(--text-2); font-size: 0.8125rem; }
 
 /* Activity tools */
 .activity-tools { display: grid; grid-template-columns: 1fr auto; gap: 10px; padding: 4px 18px 16px; }
@@ -1348,7 +1360,8 @@ kbd {
    OLED true black), never a grey wash over black. */
 .offline-banner{margin:14px 18px 0;padding:13px 16px;border-radius:var(--radius-m);background:var(--tint);color:var(--text-1)}
 .rail-section{margin:12px 0 0}
-.rail-section summary{min-height:44px;padding:10px 12px 0;color:var(--text-2);font-size:.8125rem;font-weight:600;cursor:pointer;list-style:none}.rail-section summary::-webkit-details-marker{display:none}
+.rail-section summary{min-height:44px;padding:10px 12px 0;color:var(--text-2);font-size:.8125rem;font-weight:600;cursor:pointer;list-style:none}.rail-section summary::-webkit-details-marker,.thing-section summary::-webkit-details-marker{display:none}
+.thing-section summary{list-style:none}.rail-section summary::after,.thing-section summary::after{content:"";width:7px;height:7px;flex:none;margin-inline-start:auto;border-inline-end:1.7px solid var(--text-3);border-bottom:1.7px solid var(--text-3);transform:rotate(-45deg);transition:transform var(--motion-calm) var(--ease)}details[open]>summary::after{transform:rotate(45deg)}
 .rail-link{display:flex;width:100%;min-height:44px;align-items:center;gap:12px;padding:0 12px;border:0;border-radius:12px;background:none;color:var(--text-1);font-size:.9375rem;text-align:start}.rail-link .nav-icon{color:var(--text-2)}.rail-link.thing{padding-inline-start:52px}
 .rail-link:hover{background:color-mix(in srgb,var(--text-1) 4%,transparent)}.rail-link.on{background:color-mix(in srgb,var(--text-1) 7%,transparent);font-weight:600}
 .rail{overflow:hidden}.rail-nav{overflow-y:auto;overscroll-behavior:contain;min-height:0;flex:1;align-content:start}
@@ -1392,6 +1405,11 @@ button.v3-card:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--sepa
 }
 @media(prefers-reduced-motion:reduce){.liquid-picker{animation:none}.tab-bar{transition:none}}
 :root[data-reduce-motion] .liquid-picker{animation:none}
+/* The in-app setting stops the same chrome motion the OS setting does:
+   tab-bar slide, active scale, capsule and chevron transitions. */
+:root[data-reduce-motion] :is(.tab-bar,.feed-capsules button,.chrome-circle,.tab-cell,.feed-capsule svg,summary::after){transition:none}
+:root[data-reduce-motion] :is(.feed-capsules button,.chrome-circle,.tab-cell):active{transform:none}
+:root[data-reduce-motion] .feed-capsule{animation:sidebar-in .2s ease}
 
 :root[data-increase-contrast] .chrome-glass {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 40%, transparent);
@@ -1402,9 +1420,7 @@ button.v3-card:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--sepa
 /* No backdrop-filter: opaque surfaces, never readable ghost text through
    the frost or the glass (the fixture shots showed exactly that). */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .sidebar-frost, .panel-head { background: var(--canvas); }
-  .centre-head::before { background: var(--canvas); mask-image: none; -webkit-mask-image: none; inset-bottom: 0; }
-  .chrome-glass, .chrome-circle::before, .feed-capsules button::before { background: var(--surface); }
-  .feed-capsules button.on::before { background: color-mix(in srgb, var(--text-1) 9%, var(--surface)); }
-  .liquid-picker { background: var(--surface); }
+  :root { --glass-fill: var(--surface); --glass-filter: none; --frost-fill: var(--canvas);
+    --glass-on: color-mix(in srgb, var(--text-1) 9%, var(--surface));
+    --edge-mask: none; --edge-overhang: 0; }
 }
