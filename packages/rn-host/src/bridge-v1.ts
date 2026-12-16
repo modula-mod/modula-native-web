@@ -110,6 +110,10 @@ function recordsQueryOperation(
       !Array.isArray(roles) ||
       roles.length < 1 ||
       roles.length > 4 ||
+      // Dense and exact: every() skips array holes, so a sparse array
+      // would otherwise join into an empty role; stray properties are
+      // not part of the declared shape either.
+      Object.keys(roles).length !== roles.length ||
       !roles.every((role) => typeof role === "string" && MEDIA_ROLE.test(role)) ||
       new Set(roles).size !== roles.length
     ) {

@@ -522,6 +522,67 @@ test("records.query: governed path, shell-built, never a wider query", () => {
   );
 });
 
+test("records.query mediaRoles and continueWatching fail closed at every bound", () => {
+  const parse = (params: Record<string, unknown>) => parseBridgeV1Request("records.query", params, v1Context);
+  const operation = (params: Record<string, unknown>) => {
+    const request = parse(params);
+    return request?.action === "records.query" ? request.operation : null;
+  };
+  // The declared bounds themselves stay valid: four roles, a 32
+  // character role, digits and hyphens after the first letter, order
+  // preserved exactly as declared.
+  assert.equal(
+    operation({ collection: "chapter", mediaRoles: ["cover-2", "a".repeat(32), "poster", "still"] })?.path,
+    "/v1/modules/digital.modula.diagnostic/records/chapter?limit=100&recordState=active&sort=updatedAt&direction=desc&mediaRoles=cover-2%2C" +
+      "a".repeat(32) + "%2Cposter%2Cstill",
+  );
+  // Continue watching carries no sort or direction of its own: newest
+  // progress first is the server's to make.
+  const watching = operation({ collection: "chapter", continueWatching: true, mediaRoles: ["poster"] })?.path;
+  assert.ok(watching?.includes("mediaRoles=poster&continueWatching=true"));
+  assert.ok(!watching?.includes("sort=") && !watching?.includes("direction="));
+  for (const params of [
+    { collection: "note", mediaRoles: "poster" },
+    { collection: "note", mediaRoles: null },
+    { collection: "note", mediaRoles: { 0: "poster", length: 1 } },
+    { collection: "note", mediaRoles: [null] },
+    { collection: "note", mediaRoles: [1] },
+    { collection: "note", mediaRoles: [true] },
+    { collection: "note", mediaRoles: [["poster"]] },
+    { collection: "note", mediaRoles: [""] },
+    { collection: "note", mediaRoles: ["1poster"] },
+    { collection: "note", mediaRoles: ["-poster"] },
+    { collection: "note", mediaRoles: ["a".repeat(33)] },
+    { collection: "note", mediaRoles: ["a", "b", "c", "d", "e"] },
+    { collection: "note", mediaRoles: ["poster", "cover", "poster"] },
+    // One role can never smuggle a second role or another parameter.
+    { collection: "note", mediaRoles: ["poster,cover"] },
+    { collection: "note", mediaRoles: ["poster&limit=9999"] },
+    { collection: "note", mediaRoles: ["poster/cover"] },
+    { collection: "note", mediaRoles: ["poster cover"] },
+    { collection: "note", continueWatching: "true", mediaRoles: ["poster"] },
+    { collection: "note", continueWatching: 1, mediaRoles: ["poster"] },
+    { collection: "note", continueWatching: null, mediaRoles: ["poster"] },
+    { collection: "note", continueWatching: true, mediaRoles: [] },
+    { collection: "note", continueWatching: true, mediaRoles: ["Poster"] },
+    { collection: "note", continueWatching: true, mediaRoles: ["poster"], direction: "asc" },
+  ]) {
+    assert.equal(parse(params), null, JSON.stringify(params));
+  }
+  // every() skips holes: a sparse array must not join into an empty
+  // role, with or without continue watching, and a stray property is
+  // not the declared shape. The JSON wire turns a hole into null, but
+  // this exported validator is the one validator and holds on its own.
+  const sparse: unknown[] = [];
+  sparse.length = 2;
+  sparse[1] = "poster";
+  assert.equal(parse({ collection: "note", mediaRoles: sparse }), null);
+  assert.equal(parse({ collection: "note", mediaRoles: sparse, continueWatching: true }), null);
+  const stray: string[] & { extra?: string } = ["poster"];
+  stray.extra = "cover";
+  assert.equal(parse({ collection: "note", mediaRoles: stray }), null);
+});
+
 test("records.query replies strip governed media ids and URLs", async () => {
   assert.deepEqual(
     sanitizedForJavaScript({
