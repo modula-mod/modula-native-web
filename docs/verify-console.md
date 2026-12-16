@@ -90,9 +90,13 @@ this build rather than shipping to the console.
   the clear advancing it before sign-out captures it, a stale
   revocation writing nothing over a newer session or a present
   reviewer — lives in a plain tracker there too, driven directly the
-  same way; there is still no mounted-component seam, so the
-  component's call sites and its remaining queue, detail, step-up and
-  sign-in sequences are not mounted-component tested.
+  same way, and so do the queue and detail sequences — a newer load
+  or open superseding only its own captures, a detail capture
+  advancing nothing, a not-found invalidating only the detail, a
+  clear invalidating both, in their order against the session and
+  decision guards; there is still no mounted-component seam, so the
+  component's call sites and its remaining step-up and sign-in
+  sequences are not mounted-component tested.
 - **Narrow data.** Response parsers copy only contract fields, so an email or
   account id could not be rendered even if a response one day carried one.
   Requests omit credentials, refuse cache and send no referrer.

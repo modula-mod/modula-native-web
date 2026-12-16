@@ -20,6 +20,7 @@ import {
   actionsFor,
   ContractError,
   DecisionOutcomeTracker,
+  QueueDetailSequenceTracker,
   SessionSequenceTracker,
   buildTransitionBody,
   classifyConsoleError,
@@ -964,6 +965,106 @@ test("a slow revocation cannot write over a newer session, and a clear invalidat
   const reauthenticated = sessions.advance();
   assert.equal(sessions.isCurrent(newer), false);
   assert.equal(sessions.isCurrent(reauthenticated), true);
+});
+
+test("queue and detail sequences supersede only their own stale captures, and a clear invalidates both", () => {
+  // The tracker App.svelte calls, driven directly. This drives the
+  // tracker only — there is still no mounted-component seam for the
+  // component call sites.
+  const sequences = new QueueDetailSequenceTracker();
+  const firstQueue = sequences.beginQueue();
+  assert.equal(sequences.isQueueCurrent(firstQueue), true);
+  const detail = sequences.beginDetail();
+  assert.equal(sequences.isDetailCurrent(detail), true);
+  assert.equal(sequences.isQueueCurrent(firstQueue), true, "opening an application leaves the queue current");
+
+  // A newer queue load supersedes the earlier one in success, error
+  // and finally alike — only the current sequence may paint or clear
+  // the loading flag — and leaves the open application alone.
+  const newerQueue = sequences.beginQueue();
+  assert.equal(sequences.isQueueCurrent(firstQueue), false);
+  assert.equal(sequences.isQueueCurrent(newerQueue), true);
+  assert.equal(sequences.isDetailCurrent(detail), true);
+
+  // Capturing the detail, as a decision or step-up does, advances
+  // nothing: repeated captures name the same current application.
+  assert.equal(sequences.captureDetail(), detail);
+  assert.equal(sequences.captureDetail(), detail);
+  assert.equal(sequences.isDetailCurrent(detail), true);
+
+  // Opening another application supersedes every earlier detail
+  // capture and leaves the queue alone.
+  const newerDetail = sequences.beginDetail();
+  assert.equal(sequences.isDetailCurrent(detail), false);
+  assert.equal(sequences.isDetailCurrent(newerDetail), true);
+  assert.equal(sequences.isQueueCurrent(newerQueue), true);
+
+  // A decision answered not found invalidates only the detail: its
+  // capture can never act again, and the queue reload that follows
+  // begins current.
+  sequences.invalidateDetail();
+  assert.equal(sequences.isDetailCurrent(newerDetail), false);
+  assert.equal(sequences.isQueueCurrent(newerQueue), true);
+  const reloadedQueue = sequences.beginQueue();
+  assert.equal(sequences.isQueueCurrent(reloadedQueue), true);
+
+  // A clear invalidates both, and only sequences begun after it are
+  // current.
+  const beforeClear = sequences.captureDetail();
+  sequences.clear();
+  assert.equal(sequences.isQueueCurrent(reloadedQueue), false);
+  assert.equal(sequences.isDetailCurrent(beforeClear), false);
+  assert.equal(sequences.isQueueCurrent(sequences.beginQueue()), true);
+  assert.equal(sequences.isDetailCurrent(sequences.beginDetail()), true);
+});
+
+test("queue and detail sequences keep their order against the session and decision guards", () => {
+  const sessions = new SessionSequenceTracker();
+  const sequences = new QueueDetailSequenceTracker();
+  const outcome = new DecisionOutcomeTracker();
+
+  // Sign-in, then a queue load in the component's order: the session
+  // is captured first, then the queue sequence begins.
+  const signedIn = sessions.advance();
+  const loadSession = sessions.capture();
+  const queue = sequences.beginQueue();
+  assert.equal(loadSession, signedIn);
+  assert.equal(sessions.isCurrent(loadSession) && sequences.isQueueCurrent(queue), true);
+
+  // A decision captures the session and detail before it begins, so
+  // beginning it invalidates neither; the internal reload after it
+  // opens the application again and does supersede its detail
+  // capture, while the session the post-reload guard checks stands.
+  sequences.beginDetail();
+  const decisionSession = sessions.capture();
+  const decisionDetail = sequences.captureDetail();
+  const decision = outcome.begin();
+  assert.equal(sessions.isCurrent(decisionSession), true);
+  assert.equal(sequences.isDetailCurrent(decisionDetail), true);
+  outcome.succeeded(decision);
+  const reloaded = sequences.beginDetail();
+  assert.equal(sequences.isDetailCurrent(decisionDetail), false);
+  assert.equal(sequences.isDetailCurrent(reloaded), true);
+  assert.equal(sessions.isCurrent(decisionSession), true);
+  assert.equal(outcome.finish(decision), true);
+
+  // Re-authentication captures the detail before advancing the
+  // session: the old session is stale, but the detail stays current
+  // for the same account. A different account clears the data —
+  // session first, then queue and detail — and that capture is stale
+  // on every guard.
+  const reauthDetail = sequences.captureDetail();
+  const reauthenticated = sessions.advance();
+  assert.equal(sessions.isCurrent(decisionSession), false);
+  assert.equal(sessions.isCurrent(reauthenticated), true);
+  assert.equal(sequences.isDetailCurrent(reauthDetail), true);
+  const queueBeforeClear = sequences.beginQueue();
+  sessions.advance();
+  sequences.clear();
+  outcome.clear();
+  assert.equal(sessions.isCurrent(reauthenticated), false);
+  assert.equal(sequences.isQueueCurrent(queueBeforeClear), false);
+  assert.equal(sequences.isDetailCurrent(reauthDetail), false);
 });
 
 test("the build assertion refuses a widened connect-src, not just a missing one", () => {

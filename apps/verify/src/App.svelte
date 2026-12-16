@@ -16,6 +16,7 @@
   import {
     ACTION_META,
     DecisionOutcomeTracker,
+    QueueDetailSequenceTracker,
     SessionSequenceTracker,
     REASON_MAX_LENGTH,
     STATE_LABELS,
@@ -87,8 +88,7 @@
   // under and changes nothing if they have moved, including in finally
   // blocks, where an old decision must never re-enable a new one's button.
   const sessionSequence = new SessionSequenceTracker();
-  let queueSeq = 0;
-  let detailSeq = 0;
+  const queueDetail = new QueueDetailSequenceTracker();
   let stepUpSeq = 0;
   let signInSeq = 0;
   // Whether a sent decision's outcome is established, and the copy
@@ -132,8 +132,7 @@
 
   function clearData() {
     sessionSequence.advance();
-    queueSeq += 1;
-    detailSeq += 1;
+    queueDetail.clear();
     decisionOutcome.clear();
     stepUpSeq += 1;
     filter = "pending";
@@ -275,7 +274,7 @@
 
   async function loadQueue(page: number): Promise<boolean> {
     const session = sessionSequence.capture();
-    const seq = ++queueSeq;
+    const seq = queueDetail.beginQueue();
     queueLoading = true;
     queueError = "";
     try {
@@ -283,19 +282,19 @@
         state: filter === "all" ? null : filter,
         cursor: cursors[page] ?? null,
       });
-      if (seq !== queueSeq || !sessionSequence.isCurrent(session) || !reviewer) return false;
+      if (!queueDetail.isQueueCurrent(seq) || !sessionSequence.isCurrent(session) || !reviewer) return false;
       items = result.applications;
       nextCursor = result.nextCursor;
       pageIndex = page;
       queueLoaded = true;
       return true;
     } catch (error) {
-      if (isStaleSessionError(error) || seq !== queueSeq || !sessionSequence.isCurrent(session)) return false;
+      if (isStaleSessionError(error) || !queueDetail.isQueueCurrent(seq) || !sessionSequence.isCurrent(session)) return false;
       const classified = report(error);
       if (!classified.wipesSession) queueError = classified.message;
       return false;
     } finally {
-      if (seq === queueSeq) queueLoading = false;
+      if (queueDetail.isQueueCurrent(seq)) queueLoading = false;
     }
   }
 
@@ -332,7 +331,7 @@
   ): Promise<boolean> {
     if (!options.internal && (deciding || steppingUp)) return false;
     const session = sessionSequence.capture();
-    const seq = ++detailSeq;
+    const seq = queueDetail.beginDetail();
     selectedId = applicationId;
     // The old statement leaves the screen at once: a loading cue, never
     // the previous applicant under a new selection.
@@ -343,11 +342,11 @@
     clearDecision();
     try {
       const result = await client.application(applicationId);
-      if (seq !== detailSeq || !sessionSequence.isCurrent(session) || !reviewer) return false;
+      if (!queueDetail.isDetailCurrent(seq) || !sessionSequence.isCurrent(session) || !reviewer) return false;
       view = result;
       return true;
     } catch (error) {
-      if (isStaleSessionError(error) || seq !== detailSeq || !sessionSequence.isCurrent(session)) return false;
+      if (isStaleSessionError(error) || !queueDetail.isDetailCurrent(seq) || !sessionSequence.isCurrent(session)) return false;
       const classified = report(error);
       if (classified.wipesSession) return false;
       view = null;
@@ -358,19 +357,19 @@
       }
       return false;
     } finally {
-      if (seq === detailSeq) detailLoading = false;
+      if (queueDetail.isDetailCurrent(seq)) detailLoading = false;
     }
   }
 
   async function beginDecision(action: ReviewAction) {
     if (deciding || steppingUp) return;
     const session = sessionSequence.capture();
-    const detail = detailSeq;
+    const detail = queueDetail.captureDetail();
     clearDecision();
     pendingAction = action;
     notice = "";
     await tick();
-    if (!sessionSequence.isCurrent(session) || detail !== detailSeq) return;
+    if (!sessionSequence.isCurrent(session) || !queueDetail.isDetailCurrent(detail)) return;
     decisionHeading?.focus();
   }
 
@@ -399,7 +398,7 @@
       return;
     }
     const session = sessionSequence.capture();
-    const detail = detailSeq;
+    const detail = queueDetail.captureDetail();
     const seq = decisionOutcome.begin();
     deciding = true;
     decisionError = "";
@@ -416,7 +415,7 @@
       decisionOutcome.succeeded(seq);
       // The client already refused a dead session; a cleared screen or a
       // different application means this answer paints nothing here.
-      if (!sessionSequence.isCurrent(session) || detail !== detailSeq || !reviewer) return;
+      if (!sessionSequence.isCurrent(session) || !queueDetail.isDetailCurrent(detail) || !reviewer) return;
       clearDecision();
       notice = `${ACTION_META[action].label} applied. ${displayHandle(updated.handle)} is now ${STATE_LABELS[updated.state].toLowerCase()}, revision ${updated.revision}.`;
       await openApplication(updated.applicationId, { keepNotice: true, internal: true });
@@ -433,7 +432,7 @@
         clearScreen(classified.message);
         return;
       }
-      if (detail !== detailSeq || !reviewer) return;
+      if (!queueDetail.isDetailCurrent(detail) || !reviewer) return;
       if (classified.kind === "step-up") {
         // Nothing was applied and nothing will be replayed. The reason stays
         // so the reviewer does not retype it; the self-review tick does not,
@@ -458,7 +457,7 @@
         clearDecision();
         view = null;
         selectedId = null;
-        detailSeq += 1;
+        queueDetail.invalidateDetail();
         detailError = classified.message;
         const queueReloaded = await loadQueue(pageIndex);
         if (!sessionSequence.isCurrent(session) || !reviewer) return;
@@ -490,18 +489,18 @@
       return;
     }
     const session = sessionSequence.capture();
-    const detail = detailSeq;
+    const detail = queueDetail.captureDetail();
     const seq = ++stepUpSeq;
     steppingUp = true;
     stepUpError = "";
     try {
       await client.stepUpWithTotp(code);
-      if (!sessionSequence.isCurrent(session) || detail !== detailSeq || !reviewer) return;
+      if (!sessionSequence.isCurrent(session) || !queueDetail.isDetailCurrent(detail) || !reviewer) return;
       stepUpDone();
     } catch (error) {
       if (isStaleSessionError(error) || !sessionSequence.isCurrent(session)) return;
       const classified = report(error);
-      if (classified.wipesSession || detail !== detailSeq) return;
+      if (classified.wipesSession || !queueDetail.isDetailCurrent(detail)) return;
       stepUpError = classified.message;
     } finally {
       if (seq === stepUpSeq) {
@@ -521,7 +520,7 @@
       return;
     }
     const before = reviewer;
-    const detail = detailSeq;
+    const detail = queueDetail.captureDetail();
     const seq = ++stepUpSeq;
     // A re-authentication is a new session, so anything still in flight
     // under the old one — queue, detail, decision — is finished here too.
@@ -540,7 +539,7 @@
         return;
       }
       reviewer = next;
-      if (detail !== detailSeq) return;
+      if (!queueDetail.isDetailCurrent(detail)) return;
       stepUpDone();
     } catch (error) {
       if (isStaleSessionError(error) || !sessionSequence.isCurrent(session)) return;
@@ -552,7 +551,7 @@
         clearScreen(classified.message);
         return;
       }
-      if (detail !== detailSeq) return;
+      if (!queueDetail.isDetailCurrent(detail)) return;
       stepUpError = signInProblem(error);
     } finally {
       if (seq === stepUpSeq) steppingUp = false;

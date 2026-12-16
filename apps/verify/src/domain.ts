@@ -845,6 +845,70 @@ export class SessionSequenceTracker {
   }
 }
 
+/** The queue and detail sequences, extracted from the component so the
+ *  suite drives the exact guards App.svelte calls instead of reading
+ *  its source. The component still owns the screen, the reviewer, its
+ *  session, step-up, sign-in and decision sequences and when each of
+ *  these is called; this owns only which queue load and which open
+ *  application are current.
+ *
+ *  The two counters are independent, exactly as they were in the
+ *  component: starting a queue load supersedes only earlier queue
+ *  loads, opening an application supersedes only the detail captures
+ *  taken before it, and capturing the detail advances nothing — a
+ *  decision or step-up names the application it started under without
+ *  invalidating it. Clearing the screen advances the queue first and
+ *  then the detail, in the component's former order, so no late answer
+ *  from either can paint over what replaced it, including in a finally
+ *  block, where only the current sequence may clear its loading flag. */
+export class QueueDetailSequenceTracker {
+  private queue = 0;
+  private detail = 0;
+
+  /** A queue load is starting; earlier queue loads are superseded and
+   *  the new sequence is returned for the load that began it. */
+  beginQueue(): number {
+    this.queue += 1;
+    return this.queue;
+  }
+
+  /** Whether a queue load is still the current one. */
+  isQueueCurrent(sequence: number): boolean {
+    return sequence === this.queue;
+  }
+
+  /** An application is being opened; earlier detail captures are
+   *  superseded and the new sequence is returned for that open. */
+  beginDetail(): number {
+    this.detail += 1;
+    return this.detail;
+  }
+
+  /** The open application a decision or step-up starting now belongs
+   *  to. Capturing advances nothing. */
+  captureDetail(): number {
+    return this.detail;
+  }
+
+  /** Whether a detail capture is still the current one. */
+  isDetailCurrent(sequence: number): boolean {
+    return sequence === this.detail;
+  }
+
+  /** The open application is gone — a decision answered not found — so
+   *  its capture can never act again, while the queue is untouched. */
+  invalidateDetail(): void {
+    this.detail += 1;
+  }
+
+  /** The screen was cleared: the queue advances first, then the
+   *  detail, exactly as the component advanced them. */
+  clear(): void {
+    this.queue += 1;
+    this.detail += 1;
+  }
+}
+
 /** Sign-in failures get sign-in copy, not console copy. The server gives an
  *  unverified account the same answer as a wrong password, so this does too. */
 export function signInProblem(error: unknown): string {
