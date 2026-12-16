@@ -16,6 +16,7 @@
     careDateLabel,
     careDoneOn,
     careEntryLabel,
+    careHistoryCursor,
     msUntilUtcMidnight,
     utcToday,
     type Bonding,
@@ -35,6 +36,13 @@
   let nextCursor = $state<string | null>(null);
   let hasMore = $state(false);
   let loadingMore = $state(false);
+  // True when a page handed back a cursor already sent, so earlier
+  // care cannot be reached by asking again (careHistoryCursor).
+  let historyStalled = $state(false);
+  // Cursors sent successfully this visit, in order. Not rendered, so
+  // not state; a failed page is never added, so its cursor can be
+  // retried exactly as sent.
+  let requestedCursors: string[] = [];
   let busy = $state<WebCareAction | null>(null);
   let notice = $state("");
   let careError = $state("");
@@ -95,8 +103,14 @@
       // identity are kept, and the cursor below is still the page's as
       // sent, so deduping can never strand the rest of the history.
       history = appendCarePage([], care.value.actions);
-      nextCursor = care.value.nextCursor;
-      hasMore = care.value.hasMore && !!care.value.nextCursor;
+      // A genuinely empty first page still keeps its cursor (review
+      // 6364684069), so the template below can offer earlier care
+      // with no rows loaded; no cursor was sent for this page.
+      requestedCursors = [];
+      const cursor = careHistoryCursor(requestedCursors, care.value);
+      nextCursor = cursor.nextCursor;
+      hasMore = cursor.hasMore;
+      historyStalled = cursor.stalled;
     } else {
       // A failed history is said plainly, never rendered as no history.
       historyError = appErrorMessage(care.reason);
@@ -104,19 +118,29 @@
   }
 
   async function more() {
-    if (!nextCursor || loadingMore) return;
+    if (!nextCursor || !hasMore || loadingMore) return;
+    // The cursor exactly as the server sent it, held for this one
+    // manual request; nothing here retries or loops on its own.
+    const sent = nextCursor;
     const isCurrent = sequencer.capture();
     loadingMore = true;
     historyError = "";
     try {
-      const page = await api.careHistory(instanceId, nextCursor);
+      const page = await api.careHistory(instanceId, sent);
       if (!isCurrent()) return;
       // Deduped against what is already loaded (review 6364478849);
       // the cursor still advances from the page as sent below, so a
-      // page that dedupes to nothing cannot strand the history.
+      // page that dedupes to nothing, or arrives empty, cannot strand
+      // the history. Only a successful page marks its cursor sent: a
+      // failed one keeps the button and the same cursor to retry, and
+      // a page handing back a cursor already sent stalls plainly
+      // instead of offering that request again.
       history = appendCarePage(history, page.actions);
-      nextCursor = page.nextCursor;
-      hasMore = page.hasMore && !!page.nextCursor;
+      requestedCursors = [...requestedCursors, sent];
+      const cursor = careHistoryCursor(requestedCursors, page);
+      nextCursor = cursor.nextCursor;
+      hasMore = cursor.hasMore;
+      historyStalled = cursor.stalled;
     } catch (e) {
       if (isCurrent()) historyError = appErrorMessage(e);
     } finally {
@@ -245,20 +269,29 @@
     {#if notice}<p class="notice" role="status">{notice}</p>{/if}
     {#if careError}<p class="inline-error" role="alert">{careError}</p>{/if}
 
-    {#if historyError && history.length === 0}
+    {#if historyError && history.length === 0 && !hasMore && !historyStalled}
       <SectionState kind="error" title="Care history did not load" message={historyError} retry={() => void load()} />
-    {:else if history.length}
+    {:else if history.length || hasMore || historyStalled}
       <h4>Recent care</h4>
-      <ul class="history">
-        {#each history as entry, i (`${entry.performedAt}-${entry.action}-${i}`)}
-          <li><span>{careEntryLabel(entry)}</span><time datetime={entry.performedAt ?? undefined}>{careDateLabel(entry.performedAt)}</time></li>
-        {/each}
-      </ul>
+      {#if history.length}
+        <ul class="history">
+          {#each history as entry, i (`${entry.performedAt}-${entry.action}-${i}`)}
+            <li><span>{careEntryLabel(entry)}</span><time datetime={entry.performedAt ?? undefined}>{careDateLabel(entry.performedAt)}</time></li>
+          {/each}
+        </ul>
+      {:else if hasMore}
+        <p class="note">This page of your care history came back empty, but modula says there is earlier care.</p>
+      {/if}
+      {#if historyStalled}
+        <p class="note" role="status">modula sent a place in this history that was already loaded, so earlier care cannot be reached from here.</p>
+      {/if}
       {#if historyError}<p class="inline-error" role="alert">{historyError}</p>{/if}
       {#if hasMore}
         <button class="button secondary small" type="button" disabled={loadingMore} onclick={() => void more()}>
           {loadingMore ? "Loading…" : "Earlier care"}
         </button>
+      {:else if historyStalled}
+        <button class="button secondary small" type="button" onclick={() => void load()}>Load care history again</button>
       {/if}
     {/if}
   {/if}

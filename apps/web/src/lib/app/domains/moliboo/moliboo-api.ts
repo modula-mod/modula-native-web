@@ -328,6 +328,29 @@ export function appendCarePage(history: CareEntry[], page: CareEntry[]): CareEnt
   return kept.length ? [...history, ...kept] : history;
 }
 
+/** Where a care-history page leaves the cursor (review 6364684069: a
+ *  first page sent genuinely empty with hasMore and a cursor hid the
+ *  Earlier care button behind the history length, stranding the rest).
+ *
+ *  The cursor is kept exactly as sent -- padding included, since only
+ *  the server knows what its cursor means -- and a further page is
+ *  offered only when the page says hasMore AND that cursor is present
+ *  and not blank, so the button can never be dead. requested is every
+ *  cursor already sent successfully this visit: a page handing back
+ *  one of them (the cursor just used, or an earlier one in a cycle)
+ *  cannot advance, so it is reported stalled instead of offering the
+ *  same request again. Nothing here fetches: repeated empty pages with
+ *  an advancing cursor stay one manual click each, never a loop. */
+export function careHistoryCursor(
+  requested: readonly string[],
+  page: Pick<CarePage, "nextCursor" | "hasMore">,
+): { nextCursor: string | null; hasMore: boolean; stalled: boolean } {
+  const nextCursor = page.nextCursor && page.nextCursor.trim() ? page.nextCursor : null;
+  if (!page.hasMore || !nextCursor) return { nextCursor, hasMore: false, stalled: false };
+  if (requested.includes(nextCursor)) return { nextCursor, hasMore: false, stalled: true };
+  return { nextCursor, hasMore: true, stalled: false };
+}
+
 // --- Wardrobe items (domains/moliboo-game/service.ts itemDto) ----------------
 // Items carry iconKey and palette, never an artwork URL. The palette is the
 // item's own colours and may be shown as colour; no artwork is invented.
