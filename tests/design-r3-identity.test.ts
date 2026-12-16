@@ -64,7 +64,7 @@ test("affiliations stay gated: hidden and unverified rows never render", () => {
   assert.match(page, /\{#if identity\.affiliations\.length\}/);
 });
 
-test("native geometry: cover, pocket, tabs, capsules, sheet, blur edge", () => {
+test("native geometry: cover, pocket, tabs, plain words, sheet, blur edge", () => {
   assert.match(page, /block-size: 256px/);
   assert.match(page, /\.cover\.masthead \{ block-size: 104px; \}/);
   assert.match(page, /block-size: 300px/);
@@ -79,7 +79,7 @@ test("native geometry: cover, pocket, tabs, capsules, sheet, blur edge", () => {
   assert.match(page, /prefers-reduced-transparency/);
   assert.match(page, /Acting as/);
   assert.match(page, /aria-haspopup="dialog"/);
-  // Real buttons in the row, no selects, no second control row.
+  // Plain words in the row, no selects, no second control row.
   assert.ok(!page.includes("<select"));
   assert.ok(!shell.includes("identity-view-row"));
   assert.ok(!shell.includes("identity-cover"));
@@ -130,4 +130,24 @@ test("review 6362749609: 44px floors, reduced motion, dialog close", () => {
   assert.match(page, /surface\.go\("moliboo"\)/);
   assert.match(page, /metric static/);
   assert.ok(!page.includes('label.split(" · ")'));
+});
+
+test("Andrei 2026-12-16: View/Edit are plain text, tabs stay plain", () => {
+  // The shelf actions carry no glass/capsule class and no icon.
+  const actions = page.slice(page.indexOf('class="shelf-actions"'),
+    page.indexOf("</div>", page.indexOf('class="shelf-actions"')));
+  assert.match(actions, />\s*View /);
+  assert.match(actions, />Edit<\/button>/);
+  assert.ok(!actions.includes("glass"));
+  assert.ok(!actions.includes("<Icon"));
+  // Invisible 44px hit area: no capsule, background, border or glass.
+  const rule = page.match(/\.tabs button, \.shelf-actions button \{([^}]*)\}/)?.[1] ?? "";
+  for (const decl of ["min-block-size: 44px", "min-inline-size: 44px",
+    "border: 0", "border-radius: 0", "background: none", "box-shadow: none",
+    "backdrop-filter: none"]) assert.ok(rule.includes(decl), decl);
+  assert.ok(!/999px|color-mix|var\(--surface\)/.test(rule));
+  // Hover / standing Edit change the text only, never paint a button.
+  assert.match(page, /\.shelf-actions button:hover \{ color: var\(--text-1\); \}/);
+  // Tabs share that same plain-words rule; selection is the underline only.
+  assert.match(page, /\.tabs button\.on span::after/);
 });

@@ -4,7 +4,8 @@
   // Real cover through the authed loader or this identity's own aurora,
   // avatar in a pocket, Focus with text, gated affiliations as rows, a
   // metric grid whose counts are doors, then ONE quiet row of words with
-  // View/Edit glass capsules in the row — no selects, no second control
+  // View/Edit as plain text in the row (Andrei, 2026-12-16: not buttons
+  // to look at — no capsule, background or border) — no selects, no second control
   // row, Saved once. View is a sheet whose rows scroll inside it. Shell
   // still owns every request; this file owns only the surface. Not here,
   // honestly: custom tabs / Media / Reels / Modules shelves and tab editing
@@ -384,14 +385,12 @@
     </div>
     <div class="shelf-actions">
       {#if tab === "posts"}
-        <button class="glass" type="button" aria-haspopup="dialog" onclick={() => viewSheet?.showModal()}>
+        <button type="button" aria-haspopup="dialog" onclick={() => viewSheet?.showModal()}>
           View <span class="caret" aria-hidden="true">▾</span>
         </button>
       {/if}
       {#if own}
-        <button class="glass" type="button" aria-pressed={editing} onclick={startEdit}>
-          <Icon name="compose" size={14} /> Edit
-        </button>
+        <button type="button" aria-pressed={editing} onclick={startEdit}>Edit</button>
       {/if}
     </div>
   </div>
@@ -665,11 +664,11 @@
      through the row, then a 56px progressive fade is the edge. The shelf
      sticks below the chrome row and out-stacks its 34px fade (z-chrome
      20), so the head can never wash the tabs or View/Edit; the filter is
-     behind the row, never over the capsules. */
+     behind the row, never over the words. */
   .shelf {
     position: sticky; top: calc(56px + env(safe-area-inset-top)); z-index: 21;
     scroll-margin-top: calc(56px + env(safe-area-inset-top));
-    display: flex; align-items: center; gap: 8px;
+    display: flex; align-items: center; gap: 18px;
     margin-block-start: 14px; padding-inline: var(--inset) 12px;
     background: var(--canvas); border-block-end: 0.5px solid var(--separator);
   }
@@ -690,11 +689,17 @@
     scrollbar-width: none; block-size: 52px; align-items: stretch;
   }
   .tabs::-webkit-scrollbar { display: none; }
-  .tabs button {
+  /* Tabs and View/Edit are all words, not buttons to look at (Andrei,
+     2026-12-16): no capsule, background, border, shadow or glass — the
+     44px hit area is invisible. Semantic buttons stay for keyboard and
+     screen readers; states change the text only. */
+  .tabs button, .shelf-actions button {
     flex: none; display: flex; align-items: center; justify-content: center;
-    min-block-size: 44px; min-inline-size: 44px;
-    padding: 0; border: 0; background: none; cursor: pointer; font: inherit;
-    font-size: 0.9375rem; font-weight: 500; color: var(--text-2);
+    min-block-size: 44px; min-inline-size: 44px; padding: 0;
+    border: 0; border-radius: 0; background: none; box-shadow: none;
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+    cursor: pointer; font: inherit; font-size: 0.9375rem; font-weight: 500;
+    color: var(--text-2);
   }
   .tabs button span { position: relative; padding-block: 6px; }
   .tabs button.on { font-weight: 700; color: var(--text-1); }
@@ -702,7 +707,10 @@
     content: ""; position: absolute; inset-inline: 0; inset-block-end: 0;
     block-size: 3.5px; border-radius: 999px; background: var(--accent);
   }
-  .shelf-actions { display: flex; gap: 8px; flex: none; }
+  .shelf-actions { display: flex; gap: 12px; flex: none; }
+  .shelf-actions button { gap: 4px; font-weight: 600; white-space: nowrap; }
+  .shelf-actions button:hover { color: var(--text-1); }
+  .shelf-actions button[aria-pressed="true"] { color: var(--text-1); font-weight: 700; }
   .caret { font-size: 0.6875rem; font-weight: 700; }
 
   /* View: a sheet whose rows scroll inside it; the page behind cannot move. */
