@@ -360,6 +360,27 @@ test("queue, detail and decision use exactly the review routes", async () => {
   assert.equal(h.calls[3].method, "POST");
 });
 
+test("a filtered queue answer containing another state is refused", async () => {
+  let answeredState = "verified";
+  const h = await signedIn(() =>
+    envelope({ applications: [{ ...queueRow, state: answeredState }], nextCursor: null }),
+  );
+  // Well formed, but not the pending queue asked for: rendering it under
+  // the selected filter would present a verified identity as pending work.
+  await assert.rejects(
+    () => h.client.listApplications({ state: "pending" }),
+    (error: unknown) => error instanceof ContractError,
+  );
+  // The same row is a plain success unfiltered, and a matching row is a
+  // plain success under its own filter.
+  assert.equal((await h.client.listApplications()).applications[0].state, "verified");
+  answeredState = "pending";
+  assert.equal(
+    (await h.client.listApplications({ state: "pending" })).applications[0].state,
+    "pending",
+  );
+});
+
 test("a well-formed answer about a different application is refused", async () => {
   const other = { ...detailRow, applicationId: "application-fixture-2", handle: "fixture.other" };
   const h = await signedIn((call) =>

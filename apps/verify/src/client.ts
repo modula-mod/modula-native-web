@@ -444,7 +444,16 @@ export class VerifyClient {
     if (input.state) params.set("state", input.state);
     params.set("limit", String(input.limit ?? QUEUE_PAGE_SIZE));
     if (input.cursor) params.set("cursor", input.cursor);
-    return parseQueuePage(await this.read(`/v1/admin/verification/applications?${params.toString()}`));
+    const page = parseQueuePage(
+      await this.read(`/v1/admin/verification/applications?${params.toString()}`),
+    );
+    // A filtered queue containing another state is not the queue asked
+    // for: rendering it under the selected filter would present, for
+    // example, a verified identity as part of the pending queue.
+    if (input.state && page.applications.some((application) => application.state !== input.state)) {
+      throw new ContractError("a queue");
+    }
+    return page;
   }
 
   async application(applicationId: string): Promise<ApplicationView> {
