@@ -94,9 +94,16 @@ this build rather than shipping to the console.
   or open superseding only its own captures, a detail capture
   advancing nothing, a not-found invalidating only the detail, a
   clear invalidating both, in their order against the session and
-  decision guards; there is still no mounted-component seam, so the
-  component's call sites and its remaining step-up and sign-in
-  sequences are not mounted-component tested.
+  decision guards, and so do the step-up and sign-in sequences —
+  each superseding only its own captures, a data clear invalidating
+  only the step-up (so the different-account clear inside a
+  re-authentication leaves the sign-in alone), a screen clear
+  clearing the data first and only then invalidating the sign-in, in
+  their order against the session, detail and clear guards; the
+  step-up sequence guards only its finally cleanup, its success and
+  error paths staying on the session, detail and reviewer checks.
+  There is still no mounted-component seam, so the component's call
+  sites themselves are not mounted-component tested.
 - **Narrow data.** Response parsers copy only contract fields, so an email or
   account id could not be rendered even if a response one day carried one.
   Requests omit credentials, refuse cache and send no referrer.

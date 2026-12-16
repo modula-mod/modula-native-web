@@ -22,6 +22,7 @@ import {
   DecisionOutcomeTracker,
   QueueDetailSequenceTracker,
   SessionSequenceTracker,
+  StepUpSignInSequenceTracker,
   buildTransitionBody,
   classifyConsoleError,
   classifyError,
@@ -1065,6 +1066,115 @@ test("queue and detail sequences keep their order against the session and decisi
   assert.equal(sessions.isCurrent(reauthenticated), false);
   assert.equal(sequences.isQueueCurrent(queueBeforeClear), false);
   assert.equal(sequences.isDetailCurrent(reauthDetail), false);
+});
+
+test("step-up and sign-in sequences supersede and invalidate only their own captures", () => {
+  // The tracker App.svelte calls, driven directly. This drives the
+  // tracker only — there is still no mounted-component seam for the
+  // component call sites. Both counters start at 0, so the first
+  // sequence each begins is 1, exactly as the pre-increments gave.
+  const sequences = new StepUpSignInSequenceTracker();
+  const stepUp = sequences.beginStepUp();
+  const signIn = sequences.beginSignIn();
+  assert.equal(stepUp, 1);
+  assert.equal(signIn, 1);
+  assert.equal(sequences.isStepUpCurrent(stepUp), true);
+  assert.equal(sequences.isSignInCurrent(signIn), true);
+
+  // A newer step-up supersedes only the earlier step-up — only the
+  // current one may run its finally cleanup — and a newer sign-in
+  // supersedes only the earlier sign-in, in success, error and
+  // finally alike.
+  const newerStepUp = sequences.beginStepUp();
+  assert.equal(sequences.isStepUpCurrent(stepUp), false);
+  assert.equal(sequences.isStepUpCurrent(newerStepUp), true);
+  assert.equal(sequences.isSignInCurrent(signIn), true);
+  const newerSignIn = sequences.beginSignIn();
+  assert.equal(sequences.isSignInCurrent(signIn), false);
+  assert.equal(sequences.isSignInCurrent(newerSignIn), true);
+  assert.equal(sequences.isStepUpCurrent(newerStepUp), true);
+
+  // Clearing the data invalidates only the step-up, and only a
+  // step-up begun after it is current; invalidating the sign-in, as
+  // clearing the screen then does, leaves that step-up alone.
+  sequences.invalidateStepUp();
+  assert.equal(sequences.isStepUpCurrent(newerStepUp), false);
+  assert.equal(sequences.isSignInCurrent(newerSignIn), true);
+  const afterClear = sequences.beginStepUp();
+  assert.equal(sequences.isStepUpCurrent(afterClear), true);
+  sequences.invalidateSignIn();
+  assert.equal(sequences.isSignInCurrent(newerSignIn), false);
+  assert.equal(sequences.isStepUpCurrent(afterClear), true);
+  assert.equal(sequences.isSignInCurrent(sequences.beginSignIn()), true);
+});
+
+test("step-up and sign-in sequences keep their order against the session, detail and clear guards", () => {
+  const sessions = new SessionSequenceTracker();
+  const queueDetail = new QueueDetailSequenceTracker();
+  const outcome = new DecisionOutcomeTracker();
+  const sequences = new StepUpSignInSequenceTracker();
+
+  // Sign-in in the component's order: its sequence begins before the
+  // session advances, and both guards its paths check stand.
+  const signIn = sequences.beginSignIn();
+  const signedIn = sessions.advance();
+  assert.equal(sequences.isSignInCurrent(signIn), true);
+  assert.equal(sessions.isCurrent(signedIn), true);
+
+  // A TOTP step-up captures the session and detail before it begins,
+  // so beginning it invalidates neither. Its own sequence guards
+  // only its finally cleanup; success and error stay on the session,
+  // detail and reviewer checks.
+  queueDetail.beginQueue();
+  queueDetail.beginDetail();
+  const totpSession = sessions.capture();
+  const totpDetail = queueDetail.captureDetail();
+  const totp = sequences.beginStepUp();
+  assert.equal(sessions.isCurrent(totpSession), true);
+  assert.equal(queueDetail.isDetailCurrent(totpDetail), true);
+  assert.equal(sequences.isStepUpCurrent(totp), true);
+
+  // Re-authentication captures the detail, begins the step-up and
+  // only then advances the session: the old session and the earlier
+  // step-up are stale, the detail stays current for the same
+  // account, and the sign-in sequence is untouched.
+  const reauthDetail = queueDetail.captureDetail();
+  const reauth = sequences.beginStepUp();
+  const reauthenticated = sessions.advance();
+  assert.equal(sessions.isCurrent(totpSession), false);
+  assert.equal(sessions.isCurrent(reauthenticated), true);
+  assert.equal(sequences.isStepUpCurrent(totp), false);
+  assert.equal(sequences.isStepUpCurrent(reauth), true);
+  assert.equal(queueDetail.isDetailCurrent(reauthDetail), true);
+  assert.equal(sequences.isSignInCurrent(signIn), true);
+
+  // A different account clears the data — session, queue and detail,
+  // decision, then step-up, in the component's order — so that
+  // step-up's finally changes nothing, while the sign-in sequence
+  // that clear never touched is still current.
+  sessions.advance();
+  queueDetail.clear();
+  outcome.clear();
+  sequences.invalidateStepUp();
+  assert.equal(sessions.isCurrent(reauthenticated), false);
+  assert.equal(queueDetail.isDetailCurrent(reauthDetail), false);
+  assert.equal(sequences.isStepUpCurrent(reauth), false);
+  assert.equal(sequences.isSignInCurrent(signIn), true);
+
+  // Clearing the screen clears the data first and only then
+  // invalidates the sign-in, so neither a step-up nor a sign-in from
+  // before it can act again, and sequences begun after it are
+  // current.
+  const beforeScreenClear = sequences.beginStepUp();
+  sessions.advance();
+  queueDetail.clear();
+  outcome.clear();
+  sequences.invalidateStepUp();
+  sequences.invalidateSignIn();
+  assert.equal(sequences.isStepUpCurrent(beforeScreenClear), false);
+  assert.equal(sequences.isSignInCurrent(signIn), false);
+  assert.equal(sequences.isStepUpCurrent(sequences.beginStepUp()), true);
+  assert.equal(sequences.isSignInCurrent(sequences.beginSignIn()), true);
 });
 
 test("the build assertion refuses a widened connect-src, not just a missing one", () => {

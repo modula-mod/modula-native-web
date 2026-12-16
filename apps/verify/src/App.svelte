@@ -18,6 +18,7 @@
     DecisionOutcomeTracker,
     QueueDetailSequenceTracker,
     SessionSequenceTracker,
+    StepUpSignInSequenceTracker,
     REASON_MAX_LENGTH,
     STATE_LABELS,
     VERIFICATION_STATES,
@@ -89,8 +90,7 @@
   // blocks, where an old decision must never re-enable a new one's button.
   const sessionSequence = new SessionSequenceTracker();
   const queueDetail = new QueueDetailSequenceTracker();
-  let stepUpSeq = 0;
-  let signInSeq = 0;
+  const stepUpSignIn = new StepUpSignInSequenceTracker();
   // Whether a sent decision's outcome is established, and the copy
   // every session ending owes that fact — the tracker in domain.ts,
   // so the suite drives these transitions directly. If the session
@@ -134,7 +134,7 @@
     sessionSequence.advance();
     queueDetail.clear();
     decisionOutcome.clear();
-    stepUpSeq += 1;
+    stepUpSignIn.invalidateStepUp();
     filter = "pending";
     items = [];
     cursors = [null];
@@ -157,7 +157,7 @@
    *  server session is revoked or has already been dropped. */
   function clearScreen(message: string) {
     clearData();
-    signInSeq += 1;
+    stepUpSignIn.invalidateSignIn();
     reviewer = null;
     signInEmail = "";
     signInPassword = "";
@@ -234,24 +234,24 @@
       signInError = "Enter your password.";
       return;
     }
-    const seq = ++signInSeq;
+    const seq = stepUpSignIn.beginSignIn();
     const session = sessionSequence.advance();
     signingIn = true;
     signInError = "";
     try {
       const next = await client.signIn(email, password);
-      if (seq !== signInSeq || !sessionSequence.isCurrent(session)) return;
+      if (!stepUpSignIn.isSignInCurrent(seq) || !sessionSequence.isCurrent(session)) return;
       reviewer = next;
       signInEmail = email;
       nowMs = Date.now();
       await loadQueue(0);
     } catch (error) {
-      if (isStaleSessionError(error) || seq !== signInSeq || !sessionSequence.isCurrent(session)) return;
+      if (isStaleSessionError(error) || !stepUpSignIn.isSignInCurrent(seq) || !sessionSequence.isCurrent(session)) return;
       client.wipe();
       reviewer = null;
       signInError = signInProblem(error);
     } finally {
-      if (seq === signInSeq) signingIn = false;
+      if (stepUpSignIn.isSignInCurrent(seq)) signingIn = false;
     }
   }
 
@@ -490,7 +490,7 @@
     }
     const session = sessionSequence.capture();
     const detail = queueDetail.captureDetail();
-    const seq = ++stepUpSeq;
+    const seq = stepUpSignIn.beginStepUp();
     steppingUp = true;
     stepUpError = "";
     try {
@@ -503,7 +503,7 @@
       if (classified.wipesSession || !queueDetail.isDetailCurrent(detail)) return;
       stepUpError = classified.message;
     } finally {
-      if (seq === stepUpSeq) {
+      if (stepUpSignIn.isStepUpCurrent(seq)) {
         steppingUp = false;
         totpCode = "";
       }
@@ -521,7 +521,7 @@
     }
     const before = reviewer;
     const detail = queueDetail.captureDetail();
-    const seq = ++stepUpSeq;
+    const seq = stepUpSignIn.beginStepUp();
     // A re-authentication is a new session, so anything still in flight
     // under the old one — queue, detail, decision — is finished here too.
     const session = sessionSequence.advance();
@@ -554,7 +554,7 @@
       if (!queueDetail.isDetailCurrent(detail)) return;
       stepUpError = signInProblem(error);
     } finally {
-      if (seq === stepUpSeq) steppingUp = false;
+      if (stepUpSignIn.isStepUpCurrent(seq)) steppingUp = false;
     }
   }
 </script>

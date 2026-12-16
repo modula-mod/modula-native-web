@@ -848,9 +848,8 @@ export class SessionSequenceTracker {
 /** The queue and detail sequences, extracted from the component so the
  *  suite drives the exact guards App.svelte calls instead of reading
  *  its source. The component still owns the screen, the reviewer, its
- *  session, step-up, sign-in and decision sequences and when each of
- *  these is called; this owns only which queue load and which open
- *  application are current.
+ *  other sequences and when each of these is called; this owns only
+ *  which queue load and which open application are current.
  *
  *  The two counters are independent, exactly as they were in the
  *  component: starting a queue load supersedes only earlier queue
@@ -906,6 +905,64 @@ export class QueueDetailSequenceTracker {
   clear(): void {
     this.queue += 1;
     this.detail += 1;
+  }
+}
+
+/** The step-up and sign-in sequences, extracted from the component so
+ *  the suite drives the exact guards App.svelte calls instead of
+ *  reading its source. The component still owns the screen, the
+ *  reviewer, authentication itself, its other sequences and when each
+ *  of these is called; this owns only which step-up and which sign-in
+ *  are current.
+ *
+ *  The two counters are independent, exactly as they were in the
+ *  component, and their clears stay separate for the same reason:
+ *  clearing the data invalidates only the step-up, so the
+ *  different-account clear inside a re-authentication leaves the
+ *  sign-in sequence alone, while clearing the screen clears the data
+ *  first and only then invalidates the sign-in. A sign-in sequence
+ *  guards its success, error and finally paths; a step-up sequence
+ *  guards only its finally cleanup, because its success and error
+ *  paths are guarded by the session, detail and reviewer checks the
+ *  component already makes. */
+export class StepUpSignInSequenceTracker {
+  private stepUp = 0;
+  private signIn = 0;
+
+  /** A step-up is starting; earlier step-ups are superseded and the
+   *  new sequence is returned for the step-up that began it. */
+  beginStepUp(): number {
+    this.stepUp += 1;
+    return this.stepUp;
+  }
+
+  /** Whether a step-up is still the current one. */
+  isStepUpCurrent(sequence: number): boolean {
+    return sequence === this.stepUp;
+  }
+
+  /** The data was cleared, so a step-up started before it can never
+   *  clear a newer one's flag, while the sign-in is untouched. */
+  invalidateStepUp(): void {
+    this.stepUp += 1;
+  }
+
+  /** A sign-in is starting; earlier sign-ins are superseded and the
+   *  new sequence is returned for the sign-in that began it. */
+  beginSignIn(): number {
+    this.signIn += 1;
+    return this.signIn;
+  }
+
+  /** Whether a sign-in is still the current one. */
+  isSignInCurrent(sequence: number): boolean {
+    return sequence === this.signIn;
+  }
+
+  /** The screen was cleared, after its data, so a sign-in started
+   *  before it can never paint over what replaced it. */
+  invalidateSignIn(): void {
+    this.signIn += 1;
   }
 }
 
