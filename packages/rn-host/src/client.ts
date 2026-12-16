@@ -158,13 +158,25 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
       resolve({
         context,
         request<T = unknown>(action: HostAction, params: Record<string, unknown> = {}): Promise<T> {
-          const wire = JSON.stringify({
-            version: BRIDGE_VERSION,
-            surfaceToken: context.surfaceToken,
-            moduleID: context.moduleID,
-            action,
-            params,
-          });
+          // Encoding is the one step that can fail before the reply
+          // Promise exists: circular params, a BigInt, or a throwing
+          // toJSON must reject that Promise, never escape as a
+          // synchronous throw past the caller's .catch. Nothing is
+          // posted to the shell, and the raw encoding error is dropped.
+          let wire: string;
+          try {
+            wire = JSON.stringify({
+              version: BRIDGE_VERSION,
+              surfaceToken: context.surfaceToken,
+              moduleID: context.moduleID,
+              action,
+              params,
+            });
+          } catch {
+            return Promise.reject(
+              new HostError("ENCODING_FAILED", "The host request could not be encoded."),
+            );
+          }
           return new Promise<T>((done, fail) => {
             const channel = new MessageChannel();
             channel.port1.onmessage = (reply: MessageEvent) => {

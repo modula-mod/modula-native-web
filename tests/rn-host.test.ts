@@ -2208,3 +2208,73 @@ test("mounted surface captures its session and watchdog at mount", async () => {
     }
   }
 });
+
+test("client request encoding failures reject instead of throwing synchronously", async () => {
+  // request() is declared to return a Promise, but the wire was built
+  // with JSON.stringify before that Promise existed: circular params, a
+  // BigInt, or a throwing toJSON therefore escaped as a synchronous
+  // throw -- past any .catch the contribution attached -- carrying the
+  // raw encoding error. Nothing was posted to the shell in any of those
+  // cases, so the honest answer is one local ENCODING_FAILED rejection,
+  // and a legitimate request afterwards is unchanged.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: { type: "modula.host.context", context: makeSession().session.context() },
+    });
+    const host = await connecting;
+
+    const circular: Record<string, unknown> = {};
+    circular["self"] = circular;
+    const unencodable: Record<string, unknown>[] = [
+      circular,
+      { value: 1n },
+      {
+        toJSON: () => {
+          throw new Error("contribution detail");
+        },
+      },
+    ];
+    for (const params of unencodable) {
+      let pending: Promise<unknown> | undefined;
+      assert.doesNotThrow(() => void (pending = host.request("settings.own", params)));
+      await assert.rejects(
+        pending as Promise<unknown>,
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    assert.equal(await host.request("diagnostics.ready"), null);
+    assert.equal(sent.length, 1);
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
