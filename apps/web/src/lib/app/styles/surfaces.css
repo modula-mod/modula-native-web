@@ -13,17 +13,25 @@
    the auth page's 167 gzip bytes -- are consolidated.
 
    Scoping: a Svelte scope hash (.row.svelte-xxxx) is replaced by the
-   surface's own root class (.chats .row), which carries the same
-   specificity, and this file is imported after shell.css so the cascade
-   order against the shell is the order the split files had. Class names
-   are untouched, so shared shell states (.on, .chip, .field) keep working.
-   Surfaces with no single root element get a display:contents wrapper
-   (.in-mail, .moliboo-shelf, .security, .settings-families) so layout,
-   grid items and margins are exactly what they were. Child components
-   were checked per surface: no scoped class or bare element rule reaches
-   a child's markup with a different computed value (the one overlap,
-   .detail textarea, restates the width and box-sizing PostRow's comment
-   form already has). New surface styles belong in the matching section
+   surface's own root class (.chats .row). That keeps the same specificity
+   for a descendant rule (Svelte 5 carries descendant hashes in :where);
+   a rule that was already the root, or one left unscoped because its
+   class is unique, drops one class of specificity, so competing shell
+   and base rules have to be checked per selector, not assumed away.
+   This file is imported after shell.css, which decides ties against the
+   shell (the reduced-motion skeleton rules rely on that); inter-surface
+   order did change from the split files, and the roots are disjoint.
+   Class names are untouched, so shared shell states (.on, .chip, .field)
+   keep working. Surfaces with no single root element get a
+   display:contents wrapper (.in-mail, .moliboo-shelf, .security,
+   .settings-families) so layout, grid items and margins are exactly what
+   they were. Child components were checked per surface. Known overlaps:
+   .detail textarea restates the width and box-sizing PostRow's comment
+   form already has; the forced-colours .section-state-icon rule also
+   reaches the search intro and the forgot, reset and verify icons; and
+   .chats reduced-motion transition:none also reaches SectionState. The
+   last two are widenings, not parity, and are named here on purpose.
+   New surface styles belong in the matching section
    here, root-scoped -- a fresh <style> block re-creates the fragmentation
    this file exists to remove. */
 
@@ -203,7 +211,11 @@ state icon keep a real border instead of becoming blank space. */
 .compose .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .compose .spread { justify-content: space-between; }
 .compose .grow { flex: 1; min-width: 200px; }
-.compose .centred-row { display: flex; justify-content: center; }
+/* Unscoped on purpose: Compose renders this in the already-published
+   draft branch too, outside section.compose, and the class is used
+   nowhere else in the app. Root-scoping it left Open the post at the
+   start edge (review 6362838403). */
+.centred-row { display: flex; justify-content: center; }
 .compose .check { display: flex; gap: 10px; align-items: center; min-height: 44px; font-weight: 650; }
 .compose .check input { width: 20px; height: 20px; accent-color: var(--accent); }
 .compose .chip-button {
@@ -221,7 +233,7 @@ state icon keep a real border instead of becoming blank space. */
 .compose .item p, .compose .domain-card p { margin: 0; overflow-wrap: anywhere; }
 .compose small { color: var(--text-3); }
 
-/* Identity extra (domains/identity/IdentityExtra.svelte; its focus rule restated base.css exactly and is dropped) */
+/* Identity extra (domains/identity/IdentityExtra.svelte) */
 .extra { display: grid; gap: 0.75rem; padding-block: 0.75rem 1rem; }
 .extra .kind, .extra .links, .extra .safety, .extra .panels, .extra .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0; }
 .extra .chip {
@@ -245,6 +257,14 @@ state icon keep a real border instead of becoming blank space. */
 .extra .act.primary { background: var(--accent-strong); color: var(--on-accent); border-color: transparent; }
 .extra .act.danger { color: var(--danger); border-color: var(--danger); }
 .extra .act:disabled { opacity: 0.55; cursor: default; }
+/* The scoped 3px focus rule is NOT covered by base.css for these fields:
+   shell .field input:focus and .field textarea:focus set outline:none at
+   0,2,1, which beats base :focus-visible at 0,1,0. This 0,3,1 rule
+   restores the ring on the Pronouns input and the verification Statement
+   textarea. The surface's other controls (buttons, selects, checkbox,
+   links, summary) have no outline:none against them and do get the same
+   3px base ring, so they need no restatement. */
+.extra .field input:focus-visible, .extra .field textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .extra .text-act { padding: 0; border: 0; background: none; color: var(--accent-strong); }
 .extra .about, .extra .domain-card {
   border: 1px solid var(--separator); border-radius: var(--radius-m);
@@ -405,7 +425,7 @@ state icon keep a real border instead of becoming blank space. */
 .detail textarea, .detail select { width: 100%; box-sizing: border-box; }
 .detail button.text-link { min-height: 44px; }
 
-/* Search panel (domains/search/SearchPanel.svelte; its weaker 2px focus outline is dropped for the 3px base.css ring) */
+/* Search panel (domains/search/SearchPanel.svelte) */
 .search-panel { display: grid; gap: 14px; align-content: start; }
 .search-panel .search-form { display: flex; gap: 10px; flex-wrap: wrap; }
 .search-panel .search-form .search-field { flex: 1 1 260px; }
@@ -458,6 +478,15 @@ state icon keep a real border instead of becoming blank space. */
 .search-panel mark { background: var(--tint); color: inherit; border-radius: 3px; }
 .search-panel .intro { display: grid; gap: 8px; justify-items: center; text-align: center; padding: 32px 16px; color: var(--text-2); }
 .search-panel .intro h2, .search-panel .intro p { margin: 0; }
+/* The scoped rule was a 2px ring on button, select and input. Buttons,
+   the sort select and the save-search input now get the stronger 3px
+   base.css ring, but the main search input does not: shell
+   .search-field input sets outline:none at 0,1,1, which beats base
+   :focus-visible at 0,1,0. This 0,3,1 rule gives that one field the
+   same 3px ring explicitly. Search focus is therefore 3px throughout,
+   1px stronger than the scoped original -- the one intentional visual
+   difference in the consolidation. */
+.search-panel .search-field input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 760px) {
   .search-panel .results.split { grid-template-columns: minmax(0, 1fr); }
   .search-panel .preview { position: static; order: -1; }
