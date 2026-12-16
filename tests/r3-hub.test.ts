@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Installed, Product } from "../apps/web/src/lib/app/api";
 import {
-  createGubicApi, discoverSections, hubRail, isVerified, libraryStats,
+  catalogueEmpty, createGubicApi, discoverSections, gubicDoorNote, gubicFilterEmpty,
+  hubRail, isVerified, libraryStats,
   normalizeGubicLibrary, productInitial, sortProducts,
 } from "../apps/web/src/lib/app/domains/library/hub";
 
@@ -93,4 +94,46 @@ test("Hub surfaces carry no fake install, play, featured or commerce", () => {
   assert.match(src, /Handles can't be bought or sold/);
   assert.match(src, /no downloaded contribution runs on the web yet/);
   assert.doesNotMatch(src, /Modula|MODULA/);
+});
+
+test("review 6362810245: a next cursor never allows an absolute empty claim", () => {
+  assert.equal(catalogueEmpty("Panels", "No panels are published yet.", false).title, "No panels yet");
+  const t = catalogueEmpty("Panels", "No panels are published yet.", true);
+  assert.equal(t.title, "No panels in the pages loaded yet");
+  assert.match(t.message, /more pages.*may be listed further on/);
+  assert.doesNotMatch(t.title + t.message, /are published yet/);
+  assert.equal(catalogueEmpty(null, "x", true).title, "Nothing in the pages loaded yet");
+  assert.equal(catalogueEmpty(null, "x", false).title, "The Hub is empty");
+  const g = gubicFilterEmpty(20, "c1");
+  assert.match(g.title, /games loaded here/);
+  assert.match(g.message, /first 20 games.*more pages/);
+  assert.equal(gubicFilterEmpty(3, null).title, "Nothing matches this search or filter");
+});
+
+test("review 6362810245: Gubic door names failure, page length is never a total", () => {
+  assert.equal(gubicDoorNote(0, null, "500"), "Gubic games did not load (500).");
+  assert.equal(gubicDoorNote(20, "c1"), "20 games loaded here; Gubic has more pages.");
+  assert.doesNotMatch(gubicDoorNote(20, "c1"), /listed/);
+  assert.equal(gubicDoorNote(1, null), "1 game listed.");
+  assert.equal(gubicDoorNote(0, null), "No games are published yet.");
+  assert.match(gubicDoorNote(0, "c1"), /more pages/);
+});
+
+test("review 6362810245: 320 places shrink, dimmed words keep contrast, real aria", () => {
+  const hub = readFileSync("apps/web/src/lib/app/Hub.svelte", "utf8");
+  const gubic = readFileSync("apps/web/src/lib/app/domains/library/GubicPlace.svelte", "utf8");
+  const cell = readFileSync("apps/web/src/lib/app/domains/library/ProductCell.svelte", "utf8");
+  assert.match(hub, /@media \(max-width: 480px\) \{\s*\.places \{ width: 100%; \}\s*\.places button \{ flex: 1 1 0; min-width: 0;/);
+  assert.doesNotMatch(cell, /\.cell\.shut \{ opacity/);
+  assert.match(cell, /\.cell\.shut \.art \{ opacity: 0\.55; \}/);
+  assert.doesNotMatch(cell, /aria-label=/);
+  assert.match(cell, /visually-hidden">\{trustLabel/);
+  for (const s of [hub, gubic]) {
+    assert.doesNotMatch(s, /role="tab(list)?"/);
+    assert.match(s, /aria-pressed=/);
+  }
+  assert.match(gubic, /Yes, remove/);
+  assert.match(gubic, /play count and app\s+history are deleted; achievements are kept/);
+  // Truncation note sits outside the matched branch.
+  assert.ok(gubic.indexOf("Showing the first") > gubic.indexOf("Clear search and filter"));
 });

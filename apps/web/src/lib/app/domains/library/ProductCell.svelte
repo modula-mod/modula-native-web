@@ -16,16 +16,15 @@
   const shut = $derived(!isBrowsable(product, new Map(mine ? [[mine.moduleId, mine]] : [])));
 </script>
 
-<button
-  type="button" class="cell" class:shut onclick={() => onOpen(product)}
-  aria-label="{product.name}, {kindLabel(product.productKind)}, {state}"
->
+<!-- No aria-label: it would replace the cell, hiding publisher, summary,
+     seal and permissions from assistive tech. The words are the name. -->
+<button type="button" class="cell" class:shut onclick={() => onOpen(product)}>
   <span class="art" aria-hidden="true">{productInitial(product.name)}</span>
   <span class="words">
     <strong dir="auto">{product.name}</strong>
     <small class="meta">
       {kindLabel(product.productKind)}{#if product.publisherName} · <span dir="auto">{product.publisherName}</span>{/if}
-      {#if isVerified(product.trustLevel)}<span class="seal" title={trustLabel(product.trustLevel)}><Icon name="shield" size={13} /></span>{/if}
+      {#if isVerified(product.trustLevel)}<span class="seal" title={trustLabel(product.trustLevel)}><Icon name="shield" size={13} /><span class="visually-hidden">{trustLabel(product.trustLevel)}</span></span>{/if}
     </small>
     {#if product.description}<span class="summary" dir="auto">{product.description}</span>{/if}
     <small class="state">{state}{#if mine?.permissionReviewRequired} · Permissions to review in the app{/if}</small>
@@ -42,7 +41,9 @@
     font: inherit;
   }
   .cell:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--separator)); }
-  .cell.shut { opacity: 0.72; }
+  /* Dim the decorative art only, never the words: whole-cell opacity put
+     secondary text at 3.63:1 in light (review 6362810245). */
+  .cell.shut .art { opacity: 0.55; }
   .art {
     flex: none; display: grid; place-items: center; width: 64px; height: 64px;
     border-radius: 15px; border: 1px solid var(--separator);

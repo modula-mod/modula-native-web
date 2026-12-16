@@ -105,6 +105,46 @@ export function discoverSections(
   return sections;
 }
 
+/** Empty catalogue words. A next cursor means the loaded pages prove
+ *  nothing about the rest, so a truncated empty kind (or empty Hub) is
+ *  qualified in the headline itself — a note below does not undo an
+ *  absolute claim above it. */
+export function catalogueEmpty(kindTitle: string | null, empty: string, truncated: boolean) {
+  if (!truncated) return {
+    title: kindTitle ? `No ${kindTitle.toLowerCase()} yet` : "The Hub is empty", message: empty };
+  return kindTitle ? {
+    title: `No ${kindTitle.toLowerCase()} in the pages loaded yet`,
+    message: `The catalogue has more pages, so ${kindTitle.toLowerCase()} may be listed further on. Load more below, or search — search covers the whole listed catalogue.`,
+  } : {
+    title: "Nothing in the pages loaded yet",
+    message: "The catalogue has more pages, so real products may be listed further on. Load more below, or search — search covers the whole listed catalogue.",
+  };
+}
+
+/** The Gubic door in words: a failed games source is named at the door
+ *  (never read as an empty catalogue), and a first page with a next
+ *  cursor is never printed as the number listed. */
+export function gubicDoorNote(games: number, nextCursor: string | null, error = ""): string {
+  if (error) return `Gubic games did not load (${error}).`;
+  if (!games) return nextCursor
+    ? "No games in the page loaded here; Gubic has more pages."
+    : "No games are published yet.";
+  const n = `${games} ${games === 1 ? "game" : "games"}`;
+  return nextCursor ? `${n} loaded here; Gubic has more pages.` : `${n} listed.`;
+}
+
+/** Gubic filter empty words, qualified while more game pages exist:
+ *  search and categories here only ever cover the loaded page. */
+export function gubicFilterEmpty(games: number, nextCursor: string | null) {
+  return nextCursor ? {
+    title: "Nothing matches in the games loaded here",
+    message: `Search and categories here cover the first ${games} games the server sent; Gubic has more pages, so a match may be listed further on.`,
+  } : {
+    title: "Nothing matches this search or filter",
+    message: "Only games really listed in Gubic are shown here.",
+  };
+}
+
 /** The neutral initial tile native uses when the registry sends no icon.
  *  The web catalogue DTO carries no artwork field at all, so this is the
  *  honest art for every product here — never invented product art. */

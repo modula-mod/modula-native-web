@@ -10,7 +10,7 @@
   import { appErrorMessage } from "../../api";
   import { createRequestSequencer } from "../../requests";
   import type { Gubic } from "../../v3";
-  import { libraryStats, type GubicApi, type GubicLibraryRow } from "./hub";
+  import { gubicFilterEmpty, libraryStats, type GubicApi, type GubicLibraryRow } from "./hub";
 
   let { gubic, api }: { gubic: Gubic; api: GubicApi } = $props();
   let tab = $state<"discover" | "library">("discover");
@@ -20,6 +20,7 @@
   let libraryError = $state("");
   let actionError = $state("");
   let busy = $state("");
+  let confirming = $state(""); // gameId awaiting a remove confirm
   const requests = createRequestSequencer();
 
   const shown = $derived(gubic.games.filter((g) =>
@@ -56,10 +57,10 @@
     </div>
   </header>
 
-  <div class="places" role="tablist" aria-label="Gubic">
-    <button type="button" role="tab" aria-selected={tab === "discover"} class:on={tab === "discover"}
+  <div class="places" role="group" aria-label="Gubic">
+    <button type="button" aria-pressed={tab === "discover"} class:on={tab === "discover"}
       onclick={() => (tab = "discover")}>Discover</button>
-    <button type="button" role="tab" aria-selected={tab === "library"} class:on={tab === "library"}
+    <button type="button" aria-pressed={tab === "library"} class:on={tab === "library"}
       onclick={openLibrary}>Library</button>
   </div>
 
@@ -67,8 +68,11 @@
     {#if gubic.gamesError}
       <SectionState kind="error" title="Gubic games did not load" message={appErrorMessage(gubic.gamesError)} />
     {:else if !gubic.games.length}
-      <SectionState kind="empty" title="No games are published yet"
-        message="The first ones will live here, inside the Hub. There is no sample game on the web and nothing to play in this browser." />
+      <SectionState kind="empty"
+        title={gubic.gamesNextCursor ? "No games in the page loaded here" : "No games are published yet"}
+        message={gubic.gamesNextCursor
+          ? "Gubic has more pages than the one loaded here, so games may be listed further on."
+          : "The first ones will live here, inside the Hub. There is no sample game on the web and nothing to play in this browser."} />
     {:else}
       <div class="search-field">
         <Icon name="search" size={18} />
@@ -88,8 +92,8 @@
         </div>
       {/if}
       {#if !shown.length}
-        <SectionState kind="empty" title="Nothing matches this search or filter"
-          message="Only games really listed in Gubic are shown here." />
+        {@const empty = gubicFilterEmpty(gubic.games.length, gubic.gamesNextCursor)}
+        <SectionState kind="empty" title={empty.title} message={empty.message} />
         <p><button class="button secondary" type="button" onclick={() => { category = ""; query = ""; }}>Clear search and filter</button></p>
       {:else}
         <ul class="rows">
@@ -104,10 +108,10 @@
             </li>
           {/each}
         </ul>
-        {#if gubic.gamesNextCursor}
-          <p class="note">Showing the first {gubic.games.length} games the server sent; search and
-            categories here cover those games only.</p>
-        {/if}
+      {/if}
+      {#if gubic.gamesNextCursor}
+        <p class="note">Showing the first {gubic.games.length} games the server sent; search and
+          categories here cover those games only.</p>
       {/if}
     {/if}
     <p class="note">Making a game? Creating and submitting games is not on the web yet.</p>
@@ -139,14 +143,27 @@
                 <button type="button" class="quiet" disabled={!!busy}
                   onclick={() => patch(r, { hidden: !r.hidden })}>{r.hidden ? "Unhide" : "Hide"}</button>
               {/if}
-              <button type="button" class="quiet" disabled={!!busy}
-                onclick={() => act(r, () => api.removeFromLibrary(r.gameId),
-                  () => (library = (library ?? []).filter((x) => x.gameId !== r.gameId)))}>Remove</button>
+              {#if confirming !== r.gameId}
+                <button type="button" class="quiet" disabled={!!busy}
+                  onclick={() => (confirming = r.gameId)}>Remove</button>
+              {/if}
             </span>
+            {#if confirming === r.gameId}
+              <span class="confirm" role="group" aria-label="Confirm removing {r.game?.title ?? "this game"}">
+                <small>Remove {r.game?.title ?? "this game"}? Its library row, play count and app
+                  history are deleted; achievements are kept.</small>
+                <button type="button" class="quiet" disabled={!!busy}
+                  onclick={() => { confirming = ""; void act(r, () => api.removeFromLibrary(r.gameId),
+                    () => (library = (library ?? []).filter((x) => x.gameId !== r.gameId))); }}>Yes, remove</button>
+                <button type="button" class="quiet" disabled={!!busy}
+                  onclick={() => (confirming = "")}>Keep</button>
+              </span>
+            {/if}
           </li>
         {/each}
       </ul>
-      <p class="note">Play counts are app history. Removing a game keeps its achievements.</p>
+      <p class="note">Play counts are app history. Removing a game deletes its library row,
+        play count and app history, and keeps its achievements.</p>
     {/if}
   {/if}
 </section>
@@ -182,7 +199,7 @@
   .rows { display: grid; gap: 4px; list-style: none; padding: 0; margin: 0; }
   @media (min-width: 900px) { .rows { grid-template-columns: 1fr 1fr; column-gap: 28px; } }
   .row { display: flex; gap: 14px; align-items: center; padding: 8px 0;
-    border-bottom: 1px solid var(--separator); min-width: 0; }
+    border-bottom: 1px solid var(--separator); min-width: 0; flex-wrap: wrap; }
   .art { flex: none; display: grid; place-items: center; width: 56px; height: 56px;
     border-radius: 13px; background: var(--elevated); color: var(--text-2); }
   .words { flex: 1; min-width: 0; display: grid; gap: 2px; }
@@ -191,6 +208,8 @@
   .actions { display: flex; flex-wrap: wrap; gap: 2px; justify-content: flex-end; }
   .quiet { padding: 8px 10px; display: inline-flex; align-items: center; }
   .quiet:hover { background: var(--elevated); color: var(--text-1); }
+  .confirm { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; width: 100%; }
+  .confirm small { color: var(--text-2); }
   .note { color: var(--text-2); }
-  @media (max-width: 420px) { .row { flex-wrap: wrap; } .actions { width: 100%; justify-content: flex-start; } }
+  @media (max-width: 420px) { .actions { width: 100%; justify-content: flex-start; } }
 </style>

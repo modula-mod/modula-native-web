@@ -24,7 +24,8 @@
   import ProductCell from "./domains/library/ProductCell.svelte";
   import { createLibraryApi, HUB_KINDS } from "./domains/library/library";
   import {
-    createGubicApi, discoverSections, hubRail, HUB_SORTS, kindLabel, kindPlural,
+    catalogueEmpty, createGubicApi, discoverSections, gubicDoorNote, hubRail,
+    HUB_SORTS, kindLabel, kindPlural,
     productInitial, sortProducts, type HubSort,
   } from "./domains/library/hub";
   const lib = createLibraryApi(session);
@@ -167,6 +168,13 @@
     {/each}
   </div>
 {/snippet}
+{#snippet truncated()}
+  {#if catalogueTruncated}
+    {#if moreError}<p class="inline-error" role="alert">{moreError}</p>{/if}
+    <p class="note">The catalogue has more pages than the ones loaded here; counts above cover what is loaded. Search covers the whole listed catalogue.</p>
+    <p class="more"><button class="button secondary" disabled={busy} onclick={moreProducts}>Load more of the catalogue</button></p>
+  {/if}
+{/snippet}
 {#snippet back(label: string)}
   <p><button class="text-link" type="button" onclick={() => { detail = null; door = ""; }}>← {label}</button></p>
 {/snippet}
@@ -271,7 +279,13 @@
         {#if searchState === "loading"}<SectionState kind="loading" rows={3} />
         {:else if searchState === "error"}<SectionState kind="error" title="Search did not load" message={searchError} />
         {:else if !searchItems.length}
-          <SectionState kind="empty" title="Nothing matches" message="The Hub only shows what is really listed. Try different words or all kinds." />
+          {#if searchCursor}
+            <SectionState kind="empty" title="Nothing in this page of results"
+              message="The server has more pages for this search, so a match may be further on." />
+            <p class="more"><button class="button secondary" disabled={busy} onclick={moreSearch}>Load more results</button></p>
+          {:else}
+            <SectionState kind="empty" title="Nothing matches" message="The Hub only shows what is really listed. Try different words or all kinds." />
+          {/if}
         {:else}
           {#if searchError}<p class="inline-error" role="alert">{searchError}</p>{/if}
           {@render cells(searchItems)}
@@ -308,10 +322,10 @@
       </section>
 
     {:else}
-      <div class="places" role="tablist" aria-label="Product Hub places">
-        <button type="button" role="tab" aria-selected={place === "discover"} class:on={place === "discover"} onclick={() => (place = "discover")}>Discover</button>
-        <button type="button" role="tab" aria-selected={place === "yours"} class:on={place === "yours"} onclick={() => (place = "yours")}>{"Yours" + (installed.length ? " " + installed.length : "")}</button>
-        <button type="button" role="tab" aria-selected={place === "updates"} class:on={place === "updates"} onclick={() => (place = "updates")}>Updates</button>
+      <div class="places" role="group" aria-label="Product Hub places">
+        <button type="button" aria-pressed={place === "discover"} class:on={place === "discover"} onclick={() => (place = "discover")}>Discover</button>
+        <button type="button" aria-pressed={place === "yours"} class:on={place === "yours"} onclick={() => (place = "yours")}>{"Yours" + (installed.length ? " " + installed.length : "")}</button>
+        <button type="button" aria-pressed={place === "updates"} class:on={place === "updates"} onclick={() => (place = "updates")}>Updates</button>
       </div>
 
       {#if place === "updates"}
@@ -334,6 +348,7 @@
                 They stay yours — modula never takes away what you already have.</p>
               <ul class="plain">{#each unlisted as i (i.moduleId)}<li><strong>{i.moduleId}</strong> <small>{kindLabel(i.productKind)} · version {i.version}{i.permissionReviewRequired ? " · Permissions to review in the app" : ""}</small></li>{/each}</ul>
             {/if}
+            {@render truncated()}
           </section>
         {/if}
       {:else}
@@ -369,11 +384,13 @@
         {/if}
 
         {#if !sections.length}
-          <SectionState kind="empty"
-            title={kind === "all" ? "The Hub is empty" : `No ${(emptyKind?.title ?? kindPlural(kind)).toLowerCase()} yet`}
-            message={kind === "all"
+          {@const empty = catalogueEmpty(
+            kind === "all" ? null : emptyKind?.title ?? kindPlural(kind),
+            kind === "all"
               ? "Nothing is listed today. When real products are published, they will live here — no ghost shelves in the meantime."
-              : emptyKind?.empty ?? "Nothing of this kind is published yet."} />
+              : emptyKind?.empty ?? "Nothing of this kind is published yet.",
+            catalogueTruncated)}
+          <SectionState kind="empty" title={empty.title} message={empty.message} />
         {:else}
           {#each sections as s (s.id)}
             <section class="hub-section" aria-label={s.title}>
@@ -384,18 +401,15 @@
           {/each}
         {/if}
 
-        {#if catalogueTruncated}
-          {#if moreError}<p class="inline-error" role="alert">{moreError}</p>{/if}
-          <p class="note">The catalogue has more pages than the ones loaded here; counts above cover what is loaded. Search covers the whole listed catalogue.</p>
-          <p class="more"><button class="button secondary" disabled={busy} onclick={moreProducts}>Load more of the catalogue</button></p>
-        {/if}
+        {@render truncated()}
 
         <div class="doors">
           {#if gubicPlace && gubic}
             <button type="button" class="door" onclick={() => (door = "gubic")}>
               <span class="door-icon" aria-hidden="true"><Icon name="spark" size={24} /></span>
               <span class="door-words"><strong>Open Gubic</strong>
-                <small>{gubic.games.length ? `${gubic.games.length} ${gubic.games.length === 1 ? "game" : "games"} listed. ` : "No games are published yet. "}Your games and achievements, in the app.</small></span>
+                <small>{gubicDoorNote(gubic.games.length, gubic.gamesNextCursor,
+                  gubic.gamesError ? appErrorMessage(gubic.gamesError) : "")} Your games and achievements, in the app.</small></span>
               <span aria-hidden="true">›</span>
             </button>
           {/if}
@@ -442,6 +456,14 @@
     font: inherit; font-weight: 640; white-space: nowrap;
   }
   .places button.on { background: var(--surface); color: var(--text-1); box-shadow: var(--shadow-low); }
+  /* 320px measured (review 6362810245): fit-content nowrap places were
+     306px scroll in a 282px capsule, 329px with a two-digit Yours count.
+     Under 480 the capsule takes the panel width and the three places
+     share it, so Updates can never be pushed out. */
+  @media (max-width: 480px) {
+    .places { width: 100%; }
+    .places button { flex: 1 1 0; min-width: 0; padding: 8px 6px; font-size: 0.94rem; }
+  }
   .kind-rail {
     display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px;
     scrollbar-width: none; scroll-padding-inline: var(--inset);
