@@ -1791,3 +1791,39 @@ test("shell backend captures its fetch and token source at construction", async 
   await assert.rejects(() => backend(operation), /BACKEND_UNAUTHENTICATED/);
   assert.equal(seen.length, 2);
 });
+
+test("shell backend token source fails closed unless it confirms a string token", async () => {
+  // The token source declares string-or-null, but only falsiness was
+  // checked: a truthy boolean, number, object or array from untyped
+  // shell code was stringified into the Authorization header and the
+  // request left anyway, and a source that threw or rejected escaped
+  // as a raw shell error instead of the stable unauthenticated code a
+  // signed-out shell already answers. No format is invented for the
+  // string itself.
+  const urls: string[] = [];
+  const fetchFn: FetchFn = async (url) => {
+    urls.push(url);
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  };
+  const operation = { method: "GET", path: "/v1/modules/digital.modula.diagnostic/records/note", body: null };
+  const bad = [
+    () => true,
+    () => 42,
+    () => ({}),
+    () => ["token"],
+    () => "",
+    () => undefined,
+    () => { throw new Error("shell detail that must not cross"); },
+    async () => 42,
+    async () => { throw new Error("shell detail that must not cross"); },
+  ] as unknown as (() => string | null | Promise<string | null>)[];
+  for (const getAccessToken of bad) {
+    const backend = createShellBackend({ fetchFn, getAccessToken, apiOrigin: "https://api.example" });
+    await assert.rejects(() => backend(operation), /BACKEND_UNAUTHENTICATED/);
+  }
+  assert.deepEqual(urls, []);
+
+  const backend = createShellBackend({ fetchFn, getAccessToken: async () => "token", apiOrigin: "https://api.example" });
+  assert.deepEqual(await backend(operation), { items: [] });
+  assert.deepEqual(urls, ["https://api.example" + operation.path]);
+});

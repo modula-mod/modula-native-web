@@ -88,8 +88,21 @@ export function createShellBackend(options: ShellBackendOptions) {
     options,
   ) as ShellBackendOptions["getAccessToken"];
   return async (operation: BackendOperation): Promise<unknown> => {
-    const token = await getAccessToken();
-    if (!token) throw new BackendFailure("BACKEND_UNAUTHENTICATED");
+    // Only a non-empty string is a token: a truthy boolean, number or
+    // object from untyped shell code must not be stringified into the
+    // Authorization header, and a source that throws or rejects has
+    // confirmed no session, so it answers the same stable code a
+    // signed-out shell does -- shell error text never crosses. No
+    // format is invented for the string itself.
+    let token: unknown;
+    try {
+      token = await getAccessToken();
+    } catch {
+      throw new BackendFailure("BACKEND_UNAUTHENTICATED");
+    }
+    if (typeof token !== "string" || token === "") {
+      throw new BackendFailure("BACKEND_UNAUTHENTICATED");
+    }
     let res: Awaited<ReturnType<FetchFn>>;
     try {
       res = await fetchFn(`${origin}${operation.path}`, {
