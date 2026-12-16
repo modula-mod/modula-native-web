@@ -401,23 +401,3 @@
   </div>
 {/snippet}
 
-<style>
-  .detail { padding: 14px 18px 40px; display: grid; gap: 16px; }
-  .meta { color: var(--text-3); font-size: 0.9rem; }
-  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .box { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--separator);
-    border-radius: var(--radius-m); background: var(--surface); }
-  .poll-option { display: flex; justify-content: space-between; gap: 12px; min-height: 44px;
-    padding: 10px 14px; border: 1px solid var(--separator); border-radius: var(--radius-s);
-    background: var(--canvas); color: var(--text-1); text-align: start; cursor: pointer; }
-  .poll-option[aria-pressed="true"] { border-color: var(--accent); background: var(--tint); }
-  .article { display: grid; gap: 12px; line-height: 1.6; }
-  .article img { max-width: 100%; border-radius: var(--radius-m); }
-  .article pre { overflow-x: auto; padding: 12px; background: var(--elevated); border-radius: var(--radius-s); }
-  .quote { border-inline-start: 3px solid var(--accent); padding-inline-start: 12px; color: var(--text-2); }
-  .old { color: var(--text-3); text-decoration: line-through; }
-  .grow { flex: 1; min-width: 0; }
-  .indent { margin-inline-start: 43px; }
-  textarea, select { width: 100%; box-sizing: border-box; }
-  button.text-link { min-height: 44px; }
-</style>

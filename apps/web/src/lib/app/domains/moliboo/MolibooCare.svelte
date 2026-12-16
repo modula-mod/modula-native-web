@@ -209,30 +209,3 @@
   {/if}
 </section>
 
-<style>
-  .care { display: grid; gap: 14px; }
-  .care h3 { margin: 0; font-size: 1.2rem; letter-spacing: -0.02em; }
-  .care h4 { margin: 6px 0 0; font-size: 0.95rem; }
-  .lede { margin: 0; color: var(--text-2); }
-  .facts { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; }
-  .facts dt { color: var(--text-3); font-size: 0.82rem; }
-  .facts dd { margin: 2px 0 0; font-weight: 600; }
-  .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-  .action {
-    display: grid; gap: 3px; text-align: start; min-height: 64px;
-    padding: 12px 14px; border: 1px solid var(--separator);
-    border-radius: var(--radius-m); background: var(--surface);
-  }
-  .action:hover:not(:disabled) { background: var(--tint); }
-  .action span { color: var(--text-3); font-size: 0.85rem; }
-  .action.done { background: var(--lavender-stage); border-color: transparent; cursor: default; }
-  .action:disabled { opacity: 1; }
-  .note { margin: 0; color: var(--text-3); font-size: 0.88rem; }
-  .notice { margin: 0; color: var(--success); font-weight: 600; }
-  .history { list-style: none; margin: 0; padding: 0; display: grid; }
-  .history li {
-    display: flex; justify-content: space-between; gap: 16px;
-    padding-block: 9px; border-block-end: 1px solid var(--separator);
-  }
-  .history time { color: var(--text-3); font-size: 0.9rem; }
-</style>

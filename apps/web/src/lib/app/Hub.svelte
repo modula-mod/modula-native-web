@@ -367,11 +367,3 @@
   {/if}
 </div>
 
-<style>
-  .hub-search-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .hub-search-form select { min-height: 44px; border: 1px solid var(--separator);
-    border-radius: 12px; background: var(--surface); color: var(--text-1); padding: 8px 12px; }
-  .forge-door { margin: 18px; padding: 18px; border: 1px solid var(--separator);
-    border-radius: var(--radius-l); background: var(--surface); }
-  .forge-door p { color: var(--text-2); }
-</style>

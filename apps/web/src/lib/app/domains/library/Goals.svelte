@@ -106,7 +106,7 @@
   onMount(() => { void load(); void loadSide(); });
 </script>
 
-<div class="v3-surface">
+<div class="v3-surface goals">
   <header class="v3-head">
     <p class="eyebrow">Yours</p><h2>Goals</h2>
     <p>Your goals, in your words. A missed day ends a streak truthfully, but the days you built stay.</p>
@@ -232,7 +232,3 @@
   </section>
 </div>
 
-<style>
-  .goal-detail { padding: 18px; }
-  progress { inline-size: 100%; min-height: 12px; accent-color: var(--accent-strong); }
-</style>

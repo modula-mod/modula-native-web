@@ -17,8 +17,3 @@
   </section>
 </main>
 
-<style>
-  :global(.auth-check) { display: flex; gap: 10px; align-items: flex-start; font-size: 0.94rem; line-height: 1.4; }
-  :global(.auth-check input) { inline-size: 20px; block-size: 20px; margin-top: 1px; flex: none; }
-  :global(.auth-hint) { color: var(--text-2); font-size: 0.9rem; line-height: 1.4; }
-</style>

@@ -4,6 +4,9 @@
   import { onMount } from "svelte";
   import { session } from "../lib/session.svelte";
   import "../lib/app/shell.css";
+  // After the shell, the cascade the split component files had: every
+  // surface style in one file instead of fifteen (see surfaces.css).
+  import "../lib/app/styles/surfaces.css";
 
   let { children } = $props();
 
