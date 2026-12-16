@@ -128,7 +128,22 @@ test("legal drafts read publicly and stay drafts (fixtures, not production)", as
   // set while the panel with that real id is rendered. Source pins
   // only for the markup: no render, click or screen-reader proof here.
   assert.match(page, /aria-expanded=\{open === doc\.documentId\}/);
-  assert.match(page, /aria-label=\{open === doc\.documentId \? `Close: \$\{doc\.title\}` : `Read: \$\{doc\.title\}`\}/);
+  assert.match(page, /aria-label=\{open === doc\.documentId \? `Close: \$\{toggleTitles\[i\]\}` : `Read: \$\{toggleTitles\[i\]\}`\}/);
+  // Duplicate server titles still get distinct toggle names: a unique
+  // title returns unchanged, duplicates take their deterministic
+  // position among that title in list order, and the taken set (seeded
+  // with the unique titles) stops a generated name colliding with a
+  // literal one. The disambiguation itself uses no document id.
+  // Source pins only, as above: no rendered or screen-reader proof.
+  const toggleTitles = page.slice(page.indexOf("const toggleTitles"), page.indexOf("async function load()"));
+  assert.match(toggleTitles, /counts\.set\(doc\.title, \(counts\.get\(doc\.title\) \?\? 0\) \+ 1\)/);
+  assert.match(toggleTitles, /new Set\(docs\.filter\(\(doc\) => counts\.get\(doc\.title\) === 1\)\.map\(\(doc\) => doc\.title\)\)/);
+  assert.match(toggleTitles, /if \(count === 1\) return doc\.title;/);
+  assert.match(toggleTitles, /const position = \(seen\.get\(doc\.title\) \?\? 0\) \+ 1;/);
+  assert.match(toggleTitles, /let title = `\$\{doc\.title\} \(\$\{position\} of \$\{count\}\)`;/);
+  assert.match(toggleTitles, /while \(taken\.has\(title\)\) title = `\$\{title\}, document \$\{position\}`;/);
+  assert.match(toggleTitles, /taken\.add\(title\);/);
+  assert.doesNotMatch(toggleTitles, /documentId/);
   assert.match(page, /aria-controls=\{open === doc\.documentId \? `legal-doc-panel-\$\{i\}` : undefined\}/);
   assert.match(page, /<div id=\{`legal-doc-panel-\$\{i\}`\}>/);
   assert.match(page, /\{#each docs as doc, i \(doc\.documentId\)\}/);

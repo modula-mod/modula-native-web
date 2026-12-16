@@ -23,6 +23,27 @@
   // in force; before that (and once a version is effective) the title
   // stays neutral instead of asserting a status nobody has stated.
   const draftOnly = $derived(loadState === "ready" && nothingInForce(docs));
+  // Toggle names must tell documents apart even if the server returns
+  // the same title twice. A unique title stays exactly as stated;
+  // duplicates get their position among that title in list order,
+  // skipping any name a unique title (or an earlier duplicate) already
+  // uses. The disambiguation itself uses no document id.
+  const toggleTitles = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const doc of docs) counts.set(doc.title, (counts.get(doc.title) ?? 0) + 1);
+    const taken = new Set(docs.filter((doc) => counts.get(doc.title) === 1).map((doc) => doc.title));
+    const seen = new Map<string, number>();
+    return docs.map((doc) => {
+      const count = counts.get(doc.title) ?? 1;
+      if (count === 1) return doc.title;
+      const position = (seen.get(doc.title) ?? 0) + 1;
+      seen.set(doc.title, position);
+      let title = `${doc.title} (${position} of ${count})`;
+      while (taken.has(title)) title = `${title}, document ${position}`;
+      taken.add(title);
+      return title;
+    });
+  });
 
   async function load() {
     loadState = "loading"; error = "";
@@ -91,7 +112,7 @@
                  the normaliser falls back to the non-empty documentId.
                  aria-controls is only set while the panel it names is
                  actually rendered. -->
-            <button class="button secondary" type="button" aria-expanded={open === doc.documentId} aria-controls={open === doc.documentId ? `legal-doc-panel-${i}` : undefined} aria-label={open === doc.documentId ? `Close: ${doc.title}` : `Read: ${doc.title}`} onclick={() => void read(doc.documentId)}>
+            <button class="button secondary" type="button" aria-expanded={open === doc.documentId} aria-controls={open === doc.documentId ? `legal-doc-panel-${i}` : undefined} aria-label={open === doc.documentId ? `Close: ${toggleTitles[i]}` : `Read: ${toggleTitles[i]}`} onclick={() => void read(doc.documentId)}>
               {open === doc.documentId ? "Close" : "Read"}
             </button>
           </header>
