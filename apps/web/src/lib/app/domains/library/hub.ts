@@ -344,11 +344,16 @@ export function createGubicApi(session: SessionLike) {
       return detail;
     },
     // Load on open beside a loaded listing, never polled; a record this
-    // page cannot read is an error, never no achievements.
+    // page cannot read is an error, never no achievements. The response
+    // gameId must be exactly the gameId requested: a record for another
+    // game is unreadable here, so it lands in the isolated achievements
+    // error rather than rendering, empty or otherwise, under this game.
+    // The sequencer in the place still guards races between requests.
     gameAchievements: async (gameId: string): Promise<GubicGameAchievements> => {
       const list = normalizeGubicGameAchievements(
         await session.authedJson<unknown>(`/v1/gubic/games/${enc(gameId)}/achievements`));
-      if (!list) throw new Error("modula sent an achievements record this page could not read.");
+      if (!list || list.gameId !== gameId)
+        throw new Error("modula sent an achievements record this page could not read.");
       return list;
     },
     setLibrary: (gameId: string, patch: { favourite?: boolean; hidden?: boolean }) =>

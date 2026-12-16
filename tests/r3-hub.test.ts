@@ -351,6 +351,35 @@ test("game achievements: malformed is unreadable, never an empty list", () => {
     assert.equal(normalizeGubicGameAchievements(bad), null, JSON.stringify(bad));
 });
 
+test("game achievements API: mismatched gameId is an error, never empty", async () => {
+  const make = (record: unknown) => createGubicApi({
+    authedJson: async <T>() => record as T,
+    authedFetch: async () => { throw new Error("no write in this slice"); },
+  });
+  // An exact match keeps the record verbatim, and only a matching
+  // record with no items is the honest empty state.
+  assert.deepEqual(
+    await make({ gameId: "a b", totalPoints: 0, earnedPoints: 0, items: [] })
+      .gameAchievements("a b"),
+    { gameId: "a b", totalPoints: 0, earnedPoints: 0, items: [] });
+  const row = { key: "k", title: "K", description: "", points: 1.5,
+    hidden: false, unlockedAt: null };
+  assert.deepEqual(
+    (await make({ gameId: "a b", totalPoints: 99, earnedPoints: 0, items: [row] })
+      .gameAchievements("a b")).items, [row]);
+  // Another game's record is unreadable whether it carries rows or is
+  // empty, and the check is exact, so a case difference is a mismatch:
+  // it must reject into the isolated error, never resolve as this
+  // game's achievements or as no achievements.
+  for (const record of [
+    { gameId: "other", totalPoints: 99, earnedPoints: 0, items: [row] },
+    { gameId: "other", totalPoints: 0, earnedPoints: 0, items: [] },
+    { gameId: "A b", totalPoints: 0, earnedPoints: 0, items: [] },
+  ])
+    await assert.rejects(() => make(record).gameAchievements("a b"),
+      /achievements record this page could not read/);
+});
+
 test("game achievements API is one encoded read; surface stays honest", async () => {
   const calls: string[] = [];
   const api = createGubicApi({
