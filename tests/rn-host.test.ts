@@ -1891,21 +1891,36 @@ test("mounted surface answers only a message carrying exactly one reply port", a
     assert.deepEqual(extra.map((port) => port.closed), [true, true]);
     assert.equal(session.ready, false);
 
-    // A foreign origin or a foreign window is not this surface either,
-    // but the ports it transferred are still ours to close: returning
-    // before the port check left them open on exactly the rejection
-    // paths an untrusted sender reaches.
-    for (const foreign of [
-      { origin: "https://foreign.example", source: frameWindow },
-      { origin: "https://modules.modula.digital", source: { postMessage: () => {} } },
-    ]) {
-      const ports = [makePort(), makePort()];
-      deliver({ ...foreign, data: wire("diagnostics.ready"), ports });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      assert.deepEqual(ports.map((port) => port.replies), [[], []]);
-      assert.deepEqual(ports.map((port) => port.closed), [true, true]);
-      assert.equal(session.ready, false);
-    }
+    // This frame speaking from a foreign origin is not this surface
+    // either, but the ports it transferred are still this mount's to
+    // close before dropping the message.
+    const foreignOrigin = [makePort(), makePort()];
+    deliver({
+      origin: "https://foreign.example",
+      source: frameWindow,
+      data: wire("diagnostics.ready"),
+      ports: foreignOrigin,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(foreignOrigin.map((port) => port.replies), [[], []]);
+    assert.deepEqual(foreignOrigin.map((port) => port.closed), [true, true]);
+    assert.equal(session.ready, false);
+
+    // A different window may be another mounted surface (or another
+    // shell listener) whose handler has yet to run for this same event.
+    // This mount must neither answer it nor close its reply port first,
+    // or whichever surface mounted first would break every other one.
+    const otherSurface = [makePort()];
+    deliver({
+      origin: "https://modules.modula.digital",
+      source: { postMessage: () => {} },
+      data: wire("diagnostics.ready"),
+      ports: otherSurface,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(otherSurface.map((port) => port.replies), [[]]);
+    assert.deepEqual(otherSurface.map((port) => port.closed), [false]);
+    assert.equal(session.ready, false);
 
     const single = makePort();
     await send([single]);

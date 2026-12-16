@@ -168,12 +168,15 @@ export function mountContribution(container: HTMLElement, options: MountOptions)
   let torn = false;
   const onMessage = (event: MessageEvent) => {
     // Exact origin, exact window, one transferred port, one wire string.
-    // Anything else is not this surface talking, and every rejection
-    // path closes every port the message transferred before dropping it.
+    // A different window is not this mount's message at all: it may be
+    // another mounted surface whose listener has yet to run for this
+    // same event, so its ports are left untouched. Once the window is
+    // this frame, every rejection path closes every port the message
+    // transferred before dropping it.
+    if (!iframe.contentWindow || event.source !== iframe.contentWindow) return;
     if (
       torn ||
       event.origin !== url.origin ||
-      event.source !== iframe.contentWindow ||
       event.ports.length !== 1 ||
       typeof event.data !== "string"
     ) {
