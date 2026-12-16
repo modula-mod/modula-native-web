@@ -977,6 +977,27 @@ test("the signed-in console has one top-level heading above its panels", () => {
   assert.match(css, /\.topbar-title \{ font-size: inherit;/);
 });
 
+test("the decision and step-up groups expose the names their headings give them", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const app = readFileSync(join(root, "apps", "verify", "src", "App.svelte"), "utf8");
+  // Both panels pointed aria-labelledby at their heading from a plain
+  // div. A div is generic, and naming is prohibited on the generic
+  // role, so assistive technology could ignore the label and leave
+  // the decision and authenticate-again panels unnamed groups of
+  // controls. The headings themselves were always there; the panels
+  // only needed a role that may carry their name. No
+  // mounted-component seam exists in this repo, so this pins the
+  // markup in source rather than a rendered accessibility tree.
+  assert.match(app, /<div class="decision" role="group" aria-labelledby="decision-title">/);
+  assert.match(app, /<div class="step-up" role="group" aria-labelledby="step-up-title">/);
+  assert.equal((app.match(/id="decision-title"/g) ?? []).length, 1);
+  assert.equal((app.match(/id="step-up-title"/g) ?? []).length, 1);
+  // And no other named plain div can drift back in.
+  const namedDivs = app.match(/<div[^>]*aria-labelledby=[^>]*>/g) ?? [];
+  assert.ok(namedDivs.length >= 2);
+  for (const div of namedDivs) assert.match(div, / role="[a-z]+"/);
+});
+
 test("a decision applied while the clock ran out is outcome unknown, with a check-the-application warning", async () => {
   // The real client, held open: the server answers the transition with a
   // success, but the idle limit passed in flight, so the answer is refused

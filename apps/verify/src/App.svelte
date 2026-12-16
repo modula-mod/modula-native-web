@@ -808,7 +808,7 @@
             {/if}
           {:else}
             {@const meta = ACTION_META[pendingAction]}
-            <div class="decision" aria-labelledby="decision-title">
+            <div class="decision" role="group" aria-labelledby="decision-title">
               <h4 id="decision-title" tabindex="-1" bind:this={decisionHeading}>{meta.label}?</h4>
               <p>{meta.consequence}</p>
               <p class="hint">
@@ -855,7 +855,7 @@
               {/if}
 
               {#if stepUpOpen}
-                <div class="step-up" aria-labelledby="step-up-title">
+                <div class="step-up" role="group" aria-labelledby="step-up-title">
                   <h5 id="step-up-title">Authenticate again to decide</h5>
                   <p>
                     modula has no password step-up endpoint, so there are exactly two honest routes: an
