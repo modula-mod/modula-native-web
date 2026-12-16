@@ -14,6 +14,7 @@ import {
   byteLength,
   errorWire,
   exactKeys,
+  hasLoneSurrogate,
   isPlainObject,
   isPropertyName,
   newSurfaceToken,
@@ -151,7 +152,7 @@ export function parseRecordsRequest(
       if (Object.hasOwn(params, "query")) {
         if (typeof params["query"] !== "string") return null;
         const trimmed = params["query"].trim();
-        if ([...trimmed].length > 200 || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(trimmed)) return null;
+        if ([...trimmed].length > 200 || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(trimmed) || hasLoneSurrogate(trimmed)) return null;
         if (trimmed) items.push(["q", trimmed]);
       }
       if (Object.hasOwn(params, "cursor")) {

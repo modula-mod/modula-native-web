@@ -2936,3 +2936,39 @@ test("client request actions that do not encode to a string reject locally, neve
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("records search refuses a lone surrogate instead of searching replacement text", async () => {
+  // JSON keeps a lone surrogate in the query string, but TextEncoder
+  // cannot encode one: strictEncode silently substituted U+FFFD, so
+  // both record list paths searched for replacement text the
+  // contribution never asked for and answered success. Control
+  // characters in the same field already refuse. A paired surrogate
+  // and a genuine U+FFFD are real text and stay unchanged.
+  const { session, seen } = v1Session();
+  for (const query of ["\ud800", "\udc00", "a\ud800b", "a\udc00", "\udc00\ud800"]) {
+    assert.equal(
+      await code(session.handle(wire("backend.records.list", { collection: "note", query }))),
+      "INVALID_BACKEND_REQUEST",
+      JSON.stringify(query),
+    );
+    assert.equal(
+      await code(session.handle(wire("records.query", { collection: "note", query }))),
+      "INVALID_BACKEND_REQUEST",
+      JSON.stringify(query),
+    );
+  }
+  assert.equal(seen.length, 0);
+
+  assert.equal(
+    JSON.parse(
+      await session.handle(wire("backend.records.list", { collection: "note", query: "café 😀" })),
+    ).ok,
+    true,
+  );
+  assert.ok(seen.at(-1)?.includes("q=caf%C3%A9%20%F0%9F%98%80"), seen.at(-1));
+  assert.equal(
+    JSON.parse(await session.handle(wire("records.query", { collection: "note", query: "\ufffd" }))).ok,
+    true,
+  );
+  assert.ok(seen.at(-1)?.includes("q=%EF%BF%BD"), seen.at(-1));
+});

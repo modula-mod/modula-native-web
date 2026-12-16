@@ -279,6 +279,25 @@ export function newSurfaceToken(): string {
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** JSON keeps a lone surrogate, but UTF-8 cannot encode one:
+ *  TextEncoder silently substitutes U+FFFD. Text the shell encodes
+ *  into a path or query is checked with this first, so a search is
+ *  refused rather than run against replacement text nobody asked
+ *  for. A paired surrogate and a genuine U+FFFD pass. */
+export function hasLoneSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const unit = value.charCodeAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      index += 1;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Unreserved only: "+", "&", "=", "#", "!", "," and non-ASCII in a value
  *  the iframe named never alter the path or query the shell builds
  *  (ModuleBackendRequest.queryValueAllowed). Stricter than the Swift

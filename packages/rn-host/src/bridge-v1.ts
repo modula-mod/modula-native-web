@@ -33,7 +33,14 @@
 // only what it returns, and tests execute the shared rn-bridge-v1.json
 // vectors through it, so a vector can never pass a test-only copy.
 
-import { exactKeys, isPlainObject, isPropertyName, strictEncode, validModuleID } from "./contract";
+import {
+  exactKeys,
+  hasLoneSurrogate,
+  isPlainObject,
+  isPropertyName,
+  strictEncode,
+  validModuleID,
+} from "./contract";
 import type { BackendOperation } from "./bridge";
 
 export type BridgeV1Request =
@@ -172,7 +179,7 @@ function recordsQueryOperation(
   if (params["query"] !== undefined) {
     if (typeof params["query"] !== "string") return null;
     search = params["query"].trim();
-    if ([...search].length > 200 || CONTROL.test(search)) return null;
+    if ([...search].length > 200 || CONTROL.test(search) || hasLoneSurrogate(search)) return null;
   }
   const cursor = params["cursor"];
   if (cursor !== undefined && (typeof cursor !== "string" || !/^[0-9]{1,10}$/.test(cursor))) {
