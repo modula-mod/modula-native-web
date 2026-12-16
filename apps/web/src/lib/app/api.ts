@@ -111,6 +111,35 @@ export function appErrorMessage(error: unknown): string {
   return "Something went wrong. Try again.";
 }
 
+/** A version mismatch on an optimistic-concurrency route (409). */
+export function isVersionConflict(error: unknown): boolean {
+  return error instanceof ApiError &&
+    (error.status === 409 || error.code === "REVISION_CONFLICT" || error.code === "CONFLICT");
+}
+
+/**
+ * One refetch-and-retry on a version conflict, with the person's choice
+ * preserved. Settings holds two copies of the same versioned stores (the
+ * core page's theme and per-type notification switches, the families'
+ * accessibility and delivery), so either copy goes stale the moment the
+ * other saves; the same is true of a change made in the app. The patch body
+ * is an absolute value, never a delta, so replaying it once against the
+ * fresh version saves exactly what was chosen. A second conflict, and every
+ * other error, is the caller's to show — never a silent loop.
+ */
+export async function withVersionConflictRetry<T>(
+  version: number | null | undefined,
+  attempt: (version: number | undefined) => Promise<T>,
+  freshVersion: () => Promise<number | null | undefined>,
+): Promise<T> {
+  try {
+    return await attempt(version ?? undefined);
+  } catch (e) {
+    if (!isVersionConflict(e)) throw e;
+    return attempt((await freshVersion()) ?? undefined);
+  }
+}
+
 // --- Identity -----------------------------------------------------------------
 // The API calls this a profile; the product calls it an identity, and so does
 // every type the UI touches. Presence is Focus.
@@ -140,6 +169,8 @@ export interface Identity {
   postCount: number;
   joinedAt?: string;
   focusLabel?: string;
+  /** Server focusStatus id: online / idle / invisible / offline. */
+  focusId?: string;
   focusMessage?: string;
   visibility?: string;
   /** Server-confirmed only: true exactly when followState is "following".
@@ -281,6 +312,7 @@ export function normalizeIdentity(value: unknown): Identity {
     postCount: num(r.postCount),
     joinedAt: str(r.joinedAt),
     focusLabel: str(focus.label),
+    focusId: str(focus.id),
     focusMessage: str(focus.message),
     visibility: str(r.visibility),
     // The deployed identity DTO carries only isFollowing, never a pending
@@ -605,6 +637,11 @@ export interface ActivityItem {
   title?: string;
   actor: Identity | null;
   aggregateCount?: number;
+  /** Deployed notifications list row (repository.ts): the only deep-link
+   *  facts kept. registry.ts activityDestination maps proven types only;
+   *  the native-shaped server deepLink is deliberately not read. */
+  resourceType?: string;
+  resourceId?: string;
   readAt: string | null;
   createdAt: string;
 }
@@ -618,6 +655,8 @@ export function normalizeNotification(value: unknown): ActivityItem {
     title: str(r.title),
     actor: r.actor ? normalizeIdentity(r.actor) : null,
     aggregateCount: optNum(r.aggregateCount),
+    resourceType: str(r.resourceType),
+    resourceId: str(r.resourceId),
     readAt: str(r.readAt) ?? null,
     createdAt: str(r.createdAt) ?? "",
   };
@@ -1133,9 +1172,10 @@ export function createAppApi(session: SessionLike, fetchFn: FetchFn = defaultFet
     // Appearance PATCH is flat and partial ({mode, expectedVersion?} is
     // the deployed shape; a version mismatch is a 409).
     async patchAppearance(patch: Row, expectedVersion?: number): Promise<Appearance> {
-      const body: Row = { ...patch };
-      if (expectedVersion !== undefined) body.expectedVersion = expectedVersion;
-      const r = row(await send("/v1/accounts/me/appearance", "PATCH", body));
+      const r = row(await withVersionConflictRetry(expectedVersion,
+        (version) => send("/v1/accounts/me/appearance", "PATCH",
+          version === undefined ? { ...patch } : { ...patch, expectedVersion: version }),
+        async () => optNum(row(await get("/v1/accounts/me/appearance")).version)));
       return {
         mode: str(r.mode) ?? "system",
         variant: str(r.variant) ?? "standard",
@@ -1167,9 +1207,10 @@ export function createAppApi(session: SessionLike, fetchFn: FetchFn = defaultFet
       patch: Row,
       expectedVersion?: number,
     ): Promise<NotificationPreferences> {
-      const body: Row = { ...patch };
-      if (expectedVersion !== undefined) body.expectedVersion = expectedVersion;
-      const values = row(await send("/v1/accounts/me/notification-preferences", "PATCH", body));
+      const values = row(await withVersionConflictRetry(expectedVersion,
+        (version) => send("/v1/accounts/me/notification-preferences", "PATCH",
+          version === undefined ? { ...patch } : { ...patch, expectedVersion: version }),
+        async () => optNum(row(await get("/v1/accounts/me/notification-preferences")).version)));
       return { values, version: optNum(values.version) };
     },
     async accountSessions(): Promise<AccountSession[]> {

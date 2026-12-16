@@ -1,0 +1,210 @@
+/* modula web design tokens — R0 of the native-similar design restart.
+   Source of truth: native design contract v3
+   (packages/design-contracts/tokens/design-contract.json at native main
+   cc4e921976bbd89cb420a010fd6b9c51f2709747), plus the native layout tokens
+   named in the design maps. tests/design-tokens.test.ts embeds the contract
+   values and fails on drift; this is the only app stylesheet allowed raw hex.
+
+   Material/glass is reserved for shell chrome and presentations; content
+   uses stable surfaces and the feed stays frameless. Accent #369caa marks
+   selection, focus, progress and links — it is not a blanket recolour.
+   White on accent is 3.23:1, so filled buttons use Andrei's chosen
+   shade C, #29757F (2026-12-16; white on it is 5.32:1). The accent
+   itself stays untouched for marks. */
+
+:root {
+  --accent: #369caa;
+  --accent-strong: #2b7f8c;
+  --action-fill: #29757f;
+  --on-accent: #fff;
+  --white: #fff;
+  --black: #000;
+  --lavender-mist: #f1edff;
+  --lavender: #c8bbf6;
+  --lavender-deep: #8b78e6;
+  /* Web mapping of the contract's iOS system colours, as already shipped. */
+  --success: #248a3d;
+  --warning: #b25e00;
+  --danger: #d70015;
+  /* Theme swatches name a theme, so they never follow the active theme. */
+  --swatch-light: #f6f8fa;
+  --swatch-dark: #16181d;
+  --swatch-dim: #1d242e;
+
+  --canvas: #f6f8fa;
+  --surface: #ffffff;
+  --elevated: #e9eef2;
+  --text-1: #11161b;
+  --text-2: #4e5a63;
+  --text-2-hc: #333e47;
+  --text-3: #5f6d78;
+  --separator: rgb(0 0 0 / 0.08);
+  --separator-hc: rgb(0 0 0 / 0.2);
+  --chrome: rgb(246 248 250 / 0.82);
+  --tint: rgb(54 156 170 / 0.12);
+  --lavender-stage: #f1edff;
+  --focus-ring: var(--accent);
+  --scrim: rgb(0 0 0 / 0.42);
+
+  /* Spacing, contract v3. */
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+  --space-32: 32px;
+
+  /* Type roles: contract scale off the 17px-equivalent base, rem-based so
+     browser font settings and zoom still scale the page. */
+  --type-base: 1.0625rem;
+  --type-hero: calc(var(--type-base) * 2);
+  --type-title: calc(var(--type-base) * 1.35);
+  --type-headline: var(--type-base);
+  --type-body: var(--type-base);
+  --type-callout: calc(var(--type-base) * 0.94);
+  --type-caption: calc(var(--type-base) * 0.76);
+  --type-metric: calc(var(--type-base) * 1.18);
+  --leading-body: 1.45;
+  --leading-title: 1.2;
+  --leading-caption: 1.35;
+
+  /* Radius: contract small/medium/balanced/large/xl, plus the native layout
+     control 12, tile 14, card 18 and panel 22. Balanced 17 is the native
+     interface-shape radius, a different token from the 18 layout card, so
+     both are kept and pinned separately. No shape setting exists until
+     appearance prefs really carry one. */
+  --radius-s: 10px;
+  --radius-control: 12px;
+  --radius-tile: 14px;
+  --radius-m: 16px;
+  --radius-balanced: 17px;
+  --radius-card: 18px;
+  --radius-panel: 22px;
+  --radius-l: 24px;
+  --radius-xl: 26px;
+  --radius-pill: 999px;
+
+  /* Layout geometry. Targets and row floors never scale with density. */
+  --target: 44px;
+  --inset: 18px;
+  --field-pad: 14px;
+  --row-spacing: 14px;
+  --row-icon: 28px;
+  --row-min: 48px;
+  --hero-h: 260px;
+  --hero-pad: 20px;
+  --media-unavailable-h: 212px;
+  --cta: 52px;
+  --readable: 680px;
+  --gutter: 12px;
+  --media-gutter: 2px;
+  --sheet-inset: 20px;
+  --density: 1;
+
+  /* Elevation: hairlines first; shadows only for floating chrome and sheets. */
+  --hairline-opacity: 0.07;
+  --shadow-low: 0 1px 4px rgb(0 0 0 / 0.06);
+  --shadow-medium: 0 4px 12px rgb(0 0 0 / 0.1);
+  --shadow-high: 0 10px 24px rgb(0 0 0 / 0.16);
+
+  /* Motion: contract durations. Calm for selection, standard for panels and
+     the liquid header, expressive overshoot for morphs only. */
+  --motion-instant: 0.1s;
+  --motion-calm: 0.16s;
+  --motion-standard: 0.38s;
+  --motion-expressive: 0.5s;
+  --rail-label: 2s;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-calm: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --ease-expressive: cubic-bezier(0.34, 1.3, 0.64, 1);
+
+  /* Glass and edge blur values for the R1 primitives. CSS cannot do Liquid
+     Glass refraction and R1 must not fake it: native rules, web materials.
+     Readable panels are never clear; the shell edge blur is top only, with
+     content scrolling sharp behind the floating tab capsule. */
+  --glass-blur: 20px;
+  --glass-saturate: 1.5;
+  --edge-blur-resting: 34px;
+  --edge-blur-pinned: 84px;
+  --edge-blur-panel: 28px;
+  --edge-blur-base-alpha: 94%;
+
+  --z-chrome: 20;
+  --z-panel: 40;
+  --z-menu: 60;
+  --z-dialog: 80;
+  color-scheme: light;
+}
+
+:root[data-density="compact"] { --density: 0.84; }
+:root[data-density="comfortable"] { --density: 1.18; }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --canvas: #16181d; --surface: #1e2128; --elevated: #282d36;
+    --text-1: #f2f4f7; --text-2: #b7bfc9; --text-2-hc: #d3dae2; --text-3: #929dab;
+    --separator: rgb(255 255 255 / 0.1); --separator-hc: rgb(255 255 255 / 0.26);
+    --chrome: rgb(22 24 29 / 0.82);
+    --tint: rgb(54 156 170 / 0.2); --lavender-stage: #241f3d;
+    --success: #30d158; --warning: #ff9f0a; --danger: #ff453a;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="paper"] {
+  --canvas: #faf6ee; --surface: #fffcf5; --elevated: #f0e7d8;
+  --text-1: #221c13; --text-2: #5c5140; --text-2-hc: #403727; --text-3: #6e624d;
+  --separator: rgb(0 0 0 / 0.09); --separator-hc: rgb(0 0 0 / 0.2);
+  --chrome: rgb(250 246 238 / 0.85);
+  --lavender-stage: #f1edff; color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --canvas: #16181d; --surface: #1e2128; --elevated: #282d36;
+  --text-1: #f2f4f7; --text-2: #b7bfc9; --text-2-hc: #d3dae2; --text-3: #929dab;
+  --separator: rgb(255 255 255 / 0.1); --separator-hc: rgb(255 255 255 / 0.26);
+  --chrome: rgb(22 24 29 / 0.82);
+  --tint: rgb(54 156 170 / 0.2); --lavender-stage: #241f3d;
+  --success: #30d158; --warning: #ff9f0a; --danger: #ff453a; color-scheme: dark;
+}
+:root[data-theme="dim"] {
+  --canvas: #1d242e; --surface: #26303c; --elevated: #313d4b;
+  --text-1: #eef2f6; --text-2: #c0cad5; --text-2-hc: #dce4ec; --text-3: #a2b1bf;
+  --separator: rgb(255 255 255 / 0.1); --separator-hc: rgb(255 255 255 / 0.26);
+  --chrome: rgb(29 36 46 / 0.82);
+  --tint: rgb(54 156 170 / 0.22); --lavender-stage: #2a2450;
+  --success: #30d158; --warning: #ff9f0a; --danger: #ff453a; color-scheme: dark;
+}
+:root[data-theme="oled"] {
+  --canvas: #000000; --surface: #0d0e10; --elevated: #17191d;
+  --text-1: #ffffff; --text-2: #b9bec6; --text-2-hc: #d8dce2; --text-3: #8e959f;
+  --separator: rgb(255 255 255 / 0.14); --separator-hc: rgb(255 255 255 / 0.26);
+  --chrome: rgb(0 0 0 / 0.85);
+  --tint: rgb(54 156 170 / 0.22); --lavender-stage: #17122e;
+  --success: #30d158; --warning: #ff9f0a; --danger: #ff453a; color-scheme: dark;
+}
+:root[data-theme="midnight"] {
+  --canvas: #0b1220; --surface: #121c30; --elevated: #1a2740;
+  --text-1: #eef3ff; --text-2: #b2c2e0; --text-2-hc: #d6e0f2; --text-3: #8a9cc0;
+  --separator: rgb(255 255 255 / 0.1); --separator-hc: rgb(255 255 255 / 0.26);
+  --chrome: rgb(11 18 32 / 0.82);
+  --tint: rgb(54 156 170 / 0.22); --lavender-stage: #1c1745;
+  --success: #30d158; --warning: #ff9f0a; --danger: #ff453a; color-scheme: dark;
+}
+:root[data-theme="forest"] {
+  --canvas: #0d1712; --surface: #14211a; --elevated: #1c2e23;
+  --text-1: #edf5ee; --text-2: #b1c6b5; --text-2-hc: #d7e6da; --text-3: #879d8c;
+  --separator: rgb(255 255 255 / 0.1); --separator-hc: rgb(255 255 255 / 0.26);
+  --chrome: rgb(13 23 18 / 0.82);
+  --tint: rgb(54 156 170 / 0.22); --lavender-stage: #1d1a38;
+  --success: #30d158; --warning: #ff9f0a; --danger: #ff453a; color-scheme: dark;
+}
+:root[data-theme="plum"] {
+  --canvas: #191118; --surface: #221822; --elevated: #2e2130;
+  --text-1: #f7eef4; --text-2: #cfb6c8; --text-2-hc: #e8d7e3; --text-3: #a68ba0;
+  --separator: rgb(255 255 255 / 0.1); --separator-hc: rgb(255 255 255 / 0.26);
+  --chrome: rgb(25 17 24 / 0.82);
+  --tint: rgb(54 156 170 / 0.22); --lavender-stage: #2b1e45;
+  --success: #30d158; --warning: #ff9f0a; --danger: #ff453a; color-scheme: dark;
+}

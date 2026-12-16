@@ -1,0 +1,238 @@
+<script lang="ts">
+  // Daily bonding care for the Genesis Personal (fd79f336
+  // domains/moliboo-bonding/service.ts). Feed, play and groom only: the
+  // server also accepts a "chat" care action, but no conversation exists
+  // on the web, so there is no Chat button here. A day is the server's UTC
+  // calendar day, and the copy says so instead of promising local midnight.
+  // Missing a day costs nothing, and nothing here says otherwise.
+  import { onMount } from "svelte";
+  import SectionState from "../../SectionState.svelte";
+  import { appErrorMessage } from "../../api";
+  import { createRequestSequencer } from "../../requests";
+  import {
+    WEB_CARE_ACTIONS,
+    careDoneOn,
+    careLabel,
+    utcToday,
+    type Bonding,
+    type CareEntry,
+    type MolibooApi,
+    type WebCareAction,
+  } from "./moliboo-api";
+
+  let { api, instanceId }: { api: MolibooApi; instanceId: string } = $props();
+
+  const sequencer = createRequestSequencer();
+  let loadState = $state<"loading" | "ready" | "error">("loading");
+  let error = $state("");
+  let bonding = $state<Bonding | null>(null);
+  let history = $state<CareEntry[]>([]);
+  let historyError = $state("");
+  let nextCursor = $state<string | null>(null);
+  let hasMore = $state(false);
+  let loadingMore = $state(false);
+  let busy = $state<WebCareAction | null>(null);
+  let notice = $state("");
+  let careError = $state("");
+  // Actions the server confirmed for its own UTC date this visit, so a
+  // button stays done even before history is re-read.
+  let confirmed = $state<Record<string, string>>({});
+
+  const today = utcToday();
+  const done = $derived(
+    new Set([
+      ...careDoneOn(history, today),
+      ...Object.entries(confirmed)
+        .filter(([, date]) => date === today)
+        .map(([action]) => action),
+    ]),
+  );
+
+  const verbs: Record<WebCareAction, { label: string; doneLabel: string; hint: string }> = {
+    feed: { label: "Feed", doneLabel: "Fed today", hint: "A proper meal, not a tap counter" },
+    play: { label: "Play", doneLabel: "Played today", hint: "Time together, on their terms" },
+    groom: { label: "Groom", doneLabel: "Groomed today", hint: "Brushed, tidy, themselves" },
+  };
+
+  function utcDate(date: string): string {
+    const parsed = new Date(`${date}T00:00:00.000Z`);
+    return Number.isFinite(parsed.getTime())
+      ? parsed.toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+          timeZone: "UTC",
+        })
+      : date;
+  }
+
+  async function load() {
+    const isCurrent = sequencer.begin();
+    loadState = "loading";
+    error = "";
+    historyError = "";
+    const [bond, care] = await Promise.allSettled([
+      api.bonding(instanceId),
+      api.careHistory(instanceId),
+    ]);
+    if (!isCurrent()) return;
+    if (bond.status === "rejected") {
+      loadState = "error";
+      error = appErrorMessage(bond.reason);
+      return;
+    }
+    bonding = bond.value;
+    loadState = "ready";
+    if (care.status === "fulfilled") {
+      history = care.value.actions;
+      nextCursor = care.value.nextCursor;
+      hasMore = care.value.hasMore && !!care.value.nextCursor;
+    } else {
+      // A failed history is said plainly, never rendered as no history.
+      historyError = appErrorMessage(care.reason);
+    }
+  }
+
+  async function more() {
+    if (!nextCursor || loadingMore) return;
+    const isCurrent = sequencer.capture();
+    loadingMore = true;
+    historyError = "";
+    try {
+      const page = await api.careHistory(instanceId, nextCursor);
+      if (!isCurrent()) return;
+      history = [...history, ...page.actions];
+      nextCursor = page.nextCursor;
+      hasMore = page.hasMore && !!page.nextCursor;
+    } catch (e) {
+      if (isCurrent()) historyError = appErrorMessage(e);
+    } finally {
+      loadingMore = false;
+    }
+  }
+
+  async function care(action: WebCareAction) {
+    if (busy) return;
+    busy = action;
+    notice = "";
+    careError = "";
+    try {
+      const result = await api.recordCare(instanceId, action);
+      bonding = result.bonding;
+      confirmed = { ...confirmed, [result.action]: result.performedAt };
+      notice = result.created
+        ? `${careLabel(result.action)}. That is today looked after.`
+        : `Already ${careLabel(result.action).toLowerCase()} today — once a day is enough.`;
+      if (!history.some((h) => h.action === result.action && h.performedAt === result.performedAt)) {
+        history = [
+          { action: result.action, performedAt: result.performedAt, createdAt: "" },
+          ...history,
+        ];
+      }
+    } catch (e) {
+      careError = appErrorMessage(e);
+    } finally {
+      busy = null;
+    }
+  }
+
+  onMount(() => void load());
+</script>
+
+<section class="care" aria-label="Care and bonding">
+  <h3>Together</h3>
+  {#if loadState === "loading"}
+    <SectionState kind="loading" rows={2} />
+  {:else if loadState === "error" || !bonding}
+    <SectionState kind="error" title="Care did not load" message={error} retry={() => void load()} />
+  {:else}
+    <p class="lede">
+      {#if bonding.totalCareDays === 0}
+        No care recorded yet. Whenever you are ready — there is no schedule to keep and nothing
+        to lose by starting today.
+      {:else}
+        {bonding.totalCareDays}
+        {bonding.totalCareDays === 1 ? "day" : "days"} of care so far, {bonding.totalCareActions}
+        {bonding.totalCareActions === 1 ? "moment" : "moments"} between you.
+        {#if bonding.currentStreak > 1}
+          The last {bonding.currentStreak} days in a row, too.
+        {/if}
+        Missing a day never takes anything away.
+      {/if}
+    </p>
+    <dl class="facts">
+      <div><dt>Bond</dt><dd>Level {bonding.bondLevel} of 4</dd></div>
+      <div><dt>Longest run</dt><dd>{bonding.longestStreak} {bonding.longestStreak === 1 ? "day" : "days"}</dd></div>
+      {#if bonding.lastCareDate}
+        <div><dt>Last care</dt><dd>{utcDate(bonding.lastCareDate)}</dd></div>
+      {/if}
+    </dl>
+
+    <div class="actions">
+      {#each WEB_CARE_ACTIONS as action (action)}
+        <button
+          class="action"
+          class:done={done.has(action)}
+          type="button"
+          disabled={done.has(action) || !!busy}
+          onclick={() => void care(action)}
+        >
+          <strong>{busy === action ? "One moment…" : done.has(action) ? verbs[action].doneLabel : verbs[action].label}</strong>
+          <span>{verbs[action].hint}</span>
+        </button>
+      {/each}
+    </div>
+    <p class="note">
+      Each kind of care counts once a day, and the day runs on UTC — so it can turn over at a
+      different hour than your local midnight. Talking together is not on the web yet, so there
+      is no chat button pretending otherwise.
+    </p>
+    {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+    {#if careError}<p class="inline-error" role="alert">{careError}</p>{/if}
+
+    {#if historyError && history.length === 0}
+      <SectionState kind="error" title="Care history did not load" message={historyError} retry={() => void load()} />
+    {:else if history.length}
+      <h4>Recent care</h4>
+      <ul class="history">
+        {#each history as entry, i (`${entry.performedAt}-${entry.action}-${i}`)}
+          <li><span>{careLabel(entry.action)}</span><time datetime={entry.performedAt}>{utcDate(entry.performedAt)}</time></li>
+        {/each}
+      </ul>
+      {#if historyError}<p class="inline-error" role="alert">{historyError}</p>{/if}
+      {#if hasMore}
+        <button class="button secondary small" type="button" disabled={loadingMore} onclick={() => void more()}>
+          {loadingMore ? "Loading…" : "Earlier care"}
+        </button>
+      {/if}
+    {/if}
+  {/if}
+</section>
+
+<style>
+  .care { display: grid; gap: 14px; }
+  .care h3 { margin: 0; font-size: 1.2rem; letter-spacing: -0.02em; }
+  .care h4 { margin: 6px 0 0; font-size: 0.95rem; }
+  .lede { margin: 0; color: var(--text-2); }
+  .facts { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; }
+  .facts dt { color: var(--text-3); font-size: 0.82rem; }
+  .facts dd { margin: 2px 0 0; font-weight: 600; }
+  .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .action {
+    display: grid; gap: 3px; text-align: start; min-height: 64px;
+    padding: 12px 14px; border: 1px solid var(--separator);
+    border-radius: var(--radius-m); background: var(--surface);
+  }
+  .action:hover:not(:disabled) { background: var(--tint); }
+  .action span { color: var(--text-3); font-size: 0.85rem; }
+  .action.done { background: var(--lavender-stage); border-color: transparent; cursor: default; }
+  .action:disabled { opacity: 1; }
+  .note { margin: 0; color: var(--text-3); font-size: 0.88rem; }
+  .notice { margin: 0; color: var(--success); font-weight: 600; }
+  .history { list-style: none; margin: 0; padding: 0; display: grid; }
+  .history li {
+    display: flex; justify-content: space-between; gap: 16px;
+    padding-block: 9px; border-block-end: 1px solid var(--separator);
+  }
+  .history time { color: var(--text-3); font-size: 0.9rem; }
+</style>
