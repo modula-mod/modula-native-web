@@ -198,3 +198,64 @@ export function createGubicApi(session: SessionLike) {
   };
 }
 export type GubicApi = ReturnType<typeof createGubicApi>;
+
+// --- Product relationships (modules/extension-fabric-service.ts, fd79f336) ---
+// GET /v1/registry/products/:productId/relationships — registry gate only,
+// no query, no pagination, and the id is NOT canonicalised server-side, so
+// callers send the canonical moduleId the catalogue returned. An unknown
+// product is 200 with two empty arrays, never 404: empty only means no
+// published extension-target rows matched, so the section is omitted.
+// Duplicates are real (one row per published release/target row), so rows
+// group by product and keep every distinct version/range pair rather than
+// silently picking one requirement. A target with no currently published
+// release degrades to a guessed kind, empty version, its id as the name and
+// no description — marked unlisted here, never linked as a live product.
+// requiredCapabilities is machinery and is dropped; no art, publisher,
+// trust, installability or installed state exists in this read.
+export interface RelatedProduct {
+  productId: string; productKind: string; name: string; description: string;
+  unlisted: boolean; releases: Array<{ version: string; versionRange: string }>;
+}
+export interface ProductRelationships { targets: RelatedProduct[]; extensions: RelatedProduct[] }
+
+function related(v: unknown): RelatedProduct[] {
+  const groups = new Map<string, RelatedProduct>();
+  for (const r of rows(v)) {
+    const productId = str(r.productId) ?? "";
+    if (!productId) continue;
+    const version = typeof r.version === "string" ? r.version : "";
+    let g = groups.get(productId);
+    if (!g) {
+      g = { productId, productKind: str(r.productKind) ?? "",
+        name: str(r.name) ?? productId,
+        description: typeof r.description === "string" ? r.description : "",
+        unlisted: !version, releases: [] };
+      groups.set(productId, g);
+    }
+    if (version) {
+      g.unlisted = false;
+      const versionRange = typeof r.versionRange === "string" ? r.versionRange : "";
+      if (!g.releases.some((x) => x.version === version && x.versionRange === versionRange))
+        g.releases.push({ version, versionRange });
+    }
+  }
+  // Deterministic: targets have no server order at all.
+  for (const g of groups.values())
+    g.releases.sort((a, b) => a.version.localeCompare(b.version, "en-GB")
+      || a.versionRange.localeCompare(b.versionRange, "en-GB"));
+  return [...groups.values()].sort((a, b) => a.productId.localeCompare(b.productId, "en-GB"));
+}
+export const normalizeRelationships = (v: unknown): ProductRelationships => {
+  const r = row(v);
+  return { targets: related(r.targets), extensions: related(r.extensions) };
+};
+
+/** Read-only, load on open, never polled. A 403 here (registry off) is its
+ *  own state and must never blank a detail that already loaded. */
+export function createHubDetailApi(session: SessionLike) {
+  return {
+    relationships: async (moduleId: string) => normalizeRelationships(
+      await session.authedJson<unknown>(
+        `/v1/registry/products/${enc(moduleId)}/relationships`)),
+  };
+}

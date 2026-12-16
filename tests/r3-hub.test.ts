@@ -4,9 +4,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Installed, Product } from "../apps/web/src/lib/app/api";
 import {
-  catalogueEmpty, createGubicApi, discoverSections, gubicDoorNote, gubicFilterEmpty,
-  hubRail, isVerified, libraryStats,
-  normalizeGubicLibrary, productInitial, sortProducts,
+  catalogueEmpty, createGubicApi, createHubDetailApi, discoverSections, gubicDoorNote,
+  gubicFilterEmpty, hubRail, isVerified, libraryStats,
+  normalizeGubicLibrary, normalizeRelationships, productInitial, sortProducts,
 } from "../apps/web/src/lib/app/domains/library/hub";
 
 const p = (moduleId: string, productKind = "module", installable = true, extra: Partial<Product> = {}): Product => ({
@@ -136,4 +136,47 @@ test("review 6362810245: 320 places shrink, dimmed words keep contrast, real ari
   assert.match(gubic, /play count and app\s+history are deleted; achievements are kept/);
   // Truncation note sits outside the matched branch.
   assert.ok(gubic.indexOf("Showing the first") > gubic.indexOf("Clear search and filter"));
+});
+
+test("relationships: unknown is empty, duplicates group, degraded stays unlisted", () => {
+  assert.deepEqual(normalizeRelationships({ productId: "x", targets: [], extensions: [] }),
+    { targets: [], extensions: [] });
+  const r = normalizeRelationships({ productId: "notes", targets: [
+    { productId: "gone", productKind: "module", version: "", versionRange: "^1",
+      requiredCapabilities: ["storage"], name: "gone", description: "" },
+  ], extensions: [
+    { productId: "clip", productKind: "extension", version: "2.0.0", versionRange: "^2",
+      requiredCapabilities: ["ui"], name: "Clip", description: "Clips." },
+    { productId: "clip", productKind: "extension", version: "1.0.0", versionRange: "^1",
+      requiredCapabilities: [], name: "Clip", description: "Clips." },
+    { productId: "clip", productKind: "extension", version: "2.0.0", versionRange: "^2",
+      requiredCapabilities: [], name: "Clip", description: "Clips." },
+    { version: "1" },
+  ] });
+  assert.equal(r.targets[0].unlisted, true);
+  assert.deepEqual(r.targets[0].releases, []);
+  assert.equal(r.extensions.length, 1);
+  // Disagreeing rows are all kept, exact duplicates collapse, machinery drops.
+  assert.deepEqual(r.extensions[0].releases, [
+    { version: "1.0.0", versionRange: "^1" }, { version: "2.0.0", versionRange: "^2" }]);
+  assert.ok(!JSON.stringify(r).includes("requiredCapabilities"));
+  assert.ok(!JSON.stringify(r).includes("storage"));
+});
+
+test("relationships API is one encoded read of the canonical id, nothing else", async () => {
+  const calls: string[] = [];
+  const api = createHubDetailApi({
+    authedJson: async <T>(path: string) => { calls.push(`GET ${path}`);
+      return { productId: "a b", targets: [], extensions: [] } as T; },
+    authedFetch: async () => { throw new Error("no write in this slice"); },
+  });
+  assert.deepEqual(await api.relationships("a b"), { targets: [], extensions: [] });
+  assert.deepEqual(calls, ["GET /v1/registry/products/a%20b/relationships"]);
+  const hub = readFileSync("apps/web/src/lib/app/Hub.svelte", "utf8");
+  // Own loading/error state, empty omits the section, text only, no promise.
+  assert.match(hub, /Extensions did not load: \{relationshipsError\} The product above is still real/);
+  assert.match(hub, /relationships\.value\.targets\.length \|\| relationships\.value\.extensions\.length/);
+  assert.match(hub, /not a promise it will work on the web, and nothing installs or runs here/);
+  assert.match(hub, /No published release is listed for this now/);
+  assert.doesNotMatch(hub, /relatedRows[\s\S]{0,600}<a /);
 });

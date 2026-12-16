@@ -24,12 +24,14 @@
   import ProductCell from "./domains/library/ProductCell.svelte";
   import { createLibraryApi, HUB_KINDS } from "./domains/library/library";
   import {
-    catalogueEmpty, createGubicApi, discoverSections, gubicDoorNote, hubRail,
+    catalogueEmpty, createGubicApi, createHubDetailApi, discoverSections, gubicDoorNote, hubRail,
     HUB_SORTS, kindLabel, kindPlural,
-    productInitial, sortProducts, type HubSort,
+    productInitial, sortProducts, type HubSort, type ProductRelationships,
+    type RelatedProduct,
   } from "./domains/library/hub";
   const lib = createLibraryApi(session);
   const gubicApi = createGubicApi(session);
+  const detailApi = createHubDetailApi(session);
 
   let { api, v3 }: { api: AppApi; v3: V3Api } = $props();
 
@@ -68,6 +70,12 @@
   let searchState = $state<"idle" | "loading" | "ready" | "error">("idle");
   let searchError = $state("");
   const searchRequests = createRequestSequencer();
+  // Relationships keep their own state: a failed or gated-off read never
+  // blanks a loaded detail, and an empty read omits the section entirely.
+  let relationships = $state<{ forId: string; value: ProductRelationships } | null>(null);
+  let relationshipsState = $state<"" | "loading" | "error">("");
+  let relationshipsError = $state("");
+  const relationshipRequests = createRequestSequencer();
 
   async function runSearch(event: SubmitEvent) {
     event.preventDefault();
@@ -99,6 +107,17 @@
   }
   async function openDetail(product: Product) {
     detail = null; detailError = ""; detailBusy = true;
+    relationships = null; relationshipsError = ""; relationshipsState = "loading";
+    const current = relationshipRequests.begin();
+    // The canonical moduleId the catalogue returned: this route does not
+    // canonicalise. One read on open, never polled, no retry loop.
+    void detailApi.relationships(product.moduleId).then((value) => {
+      if (!current()) return;
+      relationships = { forId: product.moduleId, value }; relationshipsState = "";
+    }).catch((e) => {
+      if (!current()) return;
+      relationshipsError = appErrorMessage(e); relationshipsState = "error";
+    });
     let stale = false;
     try {
       const result = await runLatest(detailRequests, () => v3.productDetail(product));
@@ -174,6 +193,20 @@
     <p class="note">The catalogue has more pages than the ones loaded here; counts above cover what is loaded. Search covers the whole listed catalogue.</p>
     <p class="more"><button class="button secondary" disabled={busy} onclick={moreProducts}>Load more of the catalogue</button></p>
   {/if}
+{/snippet}
+{#snippet relatedRows(items: RelatedProduct[])}
+  <ul class="plain">
+    {#each items as x (x.productId)}
+      <li><strong dir="auto">{x.name}</strong>
+        {#if x.unlisted}<small> · No published release is listed for this now.</small>
+        {:else}<small>{x.productKind ? ` · ${kindLabel(x.productKind)}` : ""}</small>{/if}
+        {#if x.description}<br /><small dir="auto">{x.description}</small>{/if}
+        {#each x.releases as r (r.version + " " + r.versionRange)}
+          <br /><small>Version {r.version}{r.versionRange ? ` · declared range ${r.versionRange}` : ""}</small>
+        {/each}
+      </li>
+    {/each}
+  </ul>
 {/snippet}
 {#snippet back(label: string)}
   <p><button class="text-link" type="button" onclick={() => { detail = null; door = ""; }}>← {label}</button></p>
@@ -266,6 +299,24 @@
             {/if}
           </section>
         </div>
+        {#if relationshipsState === "loading"}
+          <p class="note" role="status">Loading extensions…</p>
+        {:else if relationshipsState === "error"}
+          <p class="inline-error" role="alert">Extensions did not load: {relationshipsError} The product above is still real.</p>
+        {:else if relationships?.forId === detail.product.moduleId
+            && (relationships.value.targets.length || relationships.value.extensions.length)}
+          <section aria-label="Extensions">
+            {#if relationships.value.targets.length}
+              <h4>What this extends</h4>
+              {@render relatedRows(relationships.value.targets)}
+            {/if}
+            {#if relationships.value.extensions.length}
+              <h4>Published extensions for this</h4>
+              {@render relatedRows(relationships.value.extensions)}
+            {/if}
+            <p class="note">Declared relationships, in words only. A listed relationship or range is not a promise it will work on the web, and nothing installs or runs here.</p>
+          </section>
+        {/if}
         {#key detail.product.moduleId}
           <HubReviews {lib} {detail} mine={installedById.get(detail.product.moduleId)} />
         {/key}
