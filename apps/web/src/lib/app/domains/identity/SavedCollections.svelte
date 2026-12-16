@@ -96,10 +96,19 @@
       // announcement and the next tab reaches Try again. Never do this
       // if the load was staled (a newer load or unmount), a collection
       // opened, or the list no longer shows the state this load settled
-      // in. The first load and the reload after making a collection
-      // never ask for this, so neither steals focus.
+      // in. A slow retry must not pull focus back from somewhere the
+      // person deliberately moved it, so refocus only from a lost-focus
+      // state (no active element, or the body the removed Try again
+      // dropped it on) or from this heading itself; any other element,
+      // interactive or not, keeps focus. Focus is read after the tick
+      // and restored with no await in between, so it cannot move
+      // between the check and the focus. The first load and the reload
+      // after making a collection never ask for this, so neither
+      // steals focus.
       await tick();
-      if (isCurrent() && !selected && listState === settled)
+      const focused = document.activeElement;
+      if (isCurrent() && !selected && listState === settled &&
+        (focused === null || focused === document.body || focused === heading))
         heading?.focus({ preventScroll: true });
     }
   }

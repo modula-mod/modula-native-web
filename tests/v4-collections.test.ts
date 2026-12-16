@@ -329,10 +329,13 @@ test("the make form tells a refused name from a failed request", () => {
   assert.equal((surface.match(/retry=\{\(\) => void loadList\(true\)\}/g) || []).length, 1);
 });
 
-test("a collections retry returns focus whether it loads or fails again", () => {
+test("a collections retry returns lost focus, never steals moved focus", () => {
   // Reviews 6364167446 and 6364413486: Try again removed itself while
   // loading, so a list retry left focus on the body when it succeeded
-  // and still did when it failed again. Only that retry asks loadList
+  // and still did when it failed again. Review 6364471325 caveat: with
+  // no activeElement check, a slow retry settling would also pull
+  // focus back from somewhere the person deliberately moved it. Only
+  // that retry asks loadList
   // to refocus; the first load and the reload after making a collection
   // do not (making already places focus itself). Source pins only, as
   // this repo allows for components: no behavioural focus race is
@@ -361,7 +364,27 @@ test("a collections retry returns focus whether it loads or fails again", () => 
   assert.ok(at(body, 'settled = "error";') <
     at(body, "if (settled && refocusAfterRetry && !selected) {"));
   assert.match(body,
-    /if \(settled && refocusAfterRetry && !selected\) \{[\s\S]*?await tick\(\);\s*if \(isCurrent\(\) && !selected && listState === settled\)\s*heading\?\.focus\(\{ preventScroll: true \}\);\s*\}/);
+    /if \(settled && refocusAfterRetry && !selected\) \{[\s\S]*?await tick\(\);\s*const focused = document\.activeElement;\s*if \(isCurrent\(\) && !selected && listState === settled &&\s*\(focused === null \|\| focused === document\.body \|\| focused === heading\)\)\s*heading\?\.focus\(\{ preventScroll: true \}\);\s*\}/);
+  // That exact condition is the whole allowance: no active element,
+  // the body, or the Collections heading itself. The !selected
+  // recheck short-circuits before heading is compared, so the shared
+  // bind cannot mean an open collection's heading here. Any other
+  // element -- a link, button, input, iframe or any other focusable
+  // node -- fails all three and keeps focus. No broader lost-focus
+  // guess (the root element, a contains/closest walk, a tag or
+  // tabindex test) widens it, and this retry is the surface's only
+  // activeElement read, so the first load and the post-create path
+  // are untouched by it.
+  assert.equal((surface.match(/document\.activeElement/g) || []).length, 1);
+  assert.doesNotMatch(body, /documentElement|\.contains\(|\.closest\(|tagName|tabIndex/);
+  // Read after the tick, restored synchronously: between the
+  // activeElement read and the focus there is no await in which
+  // focus could move.
+  assert.ok(at(body, "await tick();") <
+    at(body, "const focused = document.activeElement;"));
+  const focusBlock = body.slice(at(body, "const focused = document.activeElement;"),
+    at(body, "heading?.focus({ preventScroll: true });"));
+  assert.doesNotMatch(focusBlock, /await/);
   // Unmount stales the list sequencer, so the recheck above is what
   // keeps a retry that lands after unmount from focusing anything.
   assert.match(surface,
