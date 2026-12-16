@@ -249,5 +249,7 @@
   }
   .history time { color: var(--text-3); font-size: 0.9rem; }
   @media (max-width: 480px) { .care { padding: 18px; } }
-  @media (prefers-reduced-motion: reduce) { .action { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .action { transition: none; } .action:active:not(:disabled) { transform: none; } }
+  :global(:root[data-reduce-motion]) .action { transition: none; }
+  :global(:root[data-reduce-motion]) .action:active:not(:disabled) { transform: none; }
 </style>

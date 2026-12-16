@@ -78,8 +78,8 @@
       <SectionState kind="empty" title="No quests right now" message="The server sent an empty quest list — nothing is being hidden here." />
     {:else}
       <p class="note">
-        These bars move in the app's game systems; the care above is your bond, and does not move
-        them.{#if quests.rules.rewardsDisclosed} Rewards are stated up front.{/if}
+        These bars move in the app's game systems; care on Home is your bond, and does not move
+        them. {#if quests.rules.rewardsDisclosed}Rewards are stated up front.{/if}
         {#if !quests.rules.streaksRequired && !quests.rules.missedDaysPenalty}
           No streak is required, and a missed day is never penalised.
         {/if}

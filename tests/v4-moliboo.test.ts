@@ -13,7 +13,7 @@ import {
   utcToday,
 } from "../apps/web/src/lib/app/domains/moliboo/moliboo-api";
 import type { SessionLike } from "../apps/web/src/lib/app/api";
-import { MOLIBOO_SCENES, sceneById } from "../apps/web/src/lib/app/domains/moliboo/scenes";
+import { MOLIBOO_SCENES, sceneById, sceneSrcset } from "../apps/web/src/lib/app/domains/moliboo/scenes";
 
 // Fixtures are the deployed fd79f336 DTOs field for field:
 // domains/moliboo-bonding/service.ts (recordCare/getBonding/listCare) and
@@ -195,6 +195,13 @@ test("R3 home: seven real native paintings, measured ground, visit-only choice",
     // a truncated copy or a renamed stock image does not pass as the art.
     assert.ok(statSync(file).size > 300_000, file);
     assert.deepEqual([...readFileSync(file).subarray(0, 3)], [0xff, 0xd8, 0xff], file);
+    // Labelled resize-only derivatives exist and are genuinely smaller.
+    for (const w of [560, 800]) {
+      const small = file.replace(".r3.jpg", `.r3w${w}.jpg`);
+      assert.ok(statSync(small).size < statSync(file).size, small);
+      assert.deepEqual([...readFileSync(small).subarray(0, 3)], [0xff, 0xd8, 0xff], small);
+    }
+    assert.match(sceneSrcset(scene), /560w, .*800w, .*1120w$/);
   }
   assert.equal(sceneById("starlit-hill").title, "Starlit hill");
   assert.equal(sceneById("nowhere").id, "meadow");
@@ -209,4 +216,20 @@ test("R3 home: seven real native paintings, measured ground, visit-only choice",
   assert.match(home, /prefers-reduced-motion/);
   assert.match(home, /data-reduce-motion/);
   assert.match(home, /min-height: var\(--target\)/);
+  // Review 6362761966: no hidden scroll or cut scene, no blank flash (the
+  // shown painting swaps only after decode), orb contact, account flags,
+  // exact certificate wording, two columns on a phone, real sections.
+  assert.match(home, /flex-wrap: wrap/);
+  assert.doesNotMatch(home, /overflow-x: auto|scene-line|Not signed yet|nobody else has this one/);
+  assert.match(home, /img\.decode\(\)/);
+  assert.match(home, /shownId = option\.id/);
+  assert.match(home, /align-items: end/);
+  assert.match(home, /transform-origin: 50% 100%/);
+  assert.match(home, /data-reduce-transparency\]\) \.scenes/);
+  assert.match(home, /"Unsigned"/);
+  assert.match(home, /repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(home, />Inventory</);
+  const care = readFileSync("apps/web/src/lib/app/domains/moliboo/MolibooCare.svelte", "utf8");
+  assert.match(care, /data-reduce-motion\]\) \.action \{ transition: none/);
+  assert.match(care, /data-reduce-motion\]\).*transform: none/s);
 });

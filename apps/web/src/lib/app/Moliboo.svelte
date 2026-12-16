@@ -24,7 +24,7 @@
   import MolibooCare from "./domains/moliboo/MolibooCare.svelte";
   import MolibooShelf from "./domains/moliboo/MolibooShelf.svelte";
   import { createMolibooApi } from "./domains/moliboo/moliboo-api";
-  import { MOLIBOO_SCENES, sceneById } from "./domains/moliboo/scenes";
+  import { MOLIBOO_SCENES, sceneById, sceneSrcset, SCENE_SIZES, type MolibooScene } from "./domains/moliboo/scenes";
 
   let {
     api,
@@ -50,7 +50,36 @@
   let nameError = $state("");
   // This visit only: no scene preference is read or saved by this client.
   let sceneId = $state(MOLIBOO_SCENES[0].id);
-  const scene = $derived(sceneById(sceneId));
+  // The painting on screen. A chosen scene replaces it only once the new
+  // painting has loaded and decoded, so the stage never flashes blank.
+  let shownId = $state(MOLIBOO_SCENES[0].id);
+  let sceneError = $state("");
+  let section = $state<"home" | "inventory">("home");
+  const scene = $derived(sceneById(shownId));
+  const preloads = new Map<string, Promise<boolean>>();
+  function preload(option: MolibooScene): Promise<boolean> {
+    let pending = preloads.get(option.id);
+    if (!pending) {
+      const img = new Image();
+      img.sizes = SCENE_SIZES;
+      img.srcset = sceneSrcset(option);
+      img.src = option.src;
+      pending = img.decode().then(() => true, () => false);
+      preloads.set(option.id, pending);
+    }
+    return pending;
+  }
+  async function choose(option: MolibooScene) {
+    sceneId = option.id;
+    sceneError = "";
+    if (await preload(option)) {
+      if (sceneId === option.id) shownId = option.id;
+    } else if (sceneId === option.id) {
+      preloads.delete(option.id);
+      sceneId = shownId;
+      sceneError = "That painting did not load, so the one above stayed.";
+    }
+  }
   let stage = $state<HTMLElement | null>(null);
   let stageNear = $state(true);
   let copied = $state("");
@@ -143,10 +172,12 @@
       bind:this={stage}
       aria-label="{scene.title}, your Moliboo's home painting"
     >
-      {#key scene.id}
         <img
           class="painting"
           src={scene.src}
+          srcset={sceneSrcset(scene)}
+          sizes={SCENE_SIZES}
+          fetchpriority="high"
           alt=""
           width="1120"
           height="2240"
@@ -154,16 +185,17 @@
           draggable="false"
           style="object-position:50% {Math.round(scene.standing * 100)}%"
         />
-      {/key}
       <span class="shade" aria-hidden="true"></span>
 
       <div class="scenes" role="group" aria-label="Home scene for this visit">
         {#each MOLIBOO_SCENES as option (option.id)}
           <button
             type="button"
-            class:on={scene.id === option.id}
-            aria-pressed={scene.id === option.id}
-            onclick={() => (sceneId = option.id)}
+            class:on={sceneId === option.id}
+            aria-pressed={sceneId === option.id}
+            onpointerenter={() => void preload(option)}
+            onfocus={() => void preload(option)}
+            onclick={() => void choose(option)}
           >{option.title}</button>
         {/each}
       </div>
@@ -183,7 +215,6 @@
         <span class="mote d"></span><span class="mote e"></span>
       </div>
 
-      <p class="scene-line">{scene.title} · {scene.line}</p>
     </section>
 
     <section class="sheet">
@@ -197,8 +228,7 @@
           <p class="lede">Not named yet · born to you</p>
         {/if}
         <p class="born">
-          Born {longDate(companion.bornAt)}, and yours alone. A bonded Moliboo is never sold,
-          and nobody else has this one.
+          Born {longDate(companion.bornAt)}. A bonded Moliboo is never sold.
         </p>
         {#if companion.dna?.aptitudes?.length}
           <p class="chip-row loves">
@@ -208,12 +238,12 @@
           </p>
         {/if}
         <p class="colours">
-          The painting is a real Moliboo home; the orb is their own colours{palette?.name
+          {scene.line}. The orb is their own colours{palette?.name
             ? ` — ${words(palette.name)}`
-            : ""}, not their likeness. Their full artwork lives in the app, and the web will not
-          dress a stranger up as your Moliboo. The scene above is for this visit only — it does
-          not change their home in the app.
+            : ""}, not their likeness; their full artwork is in the app. This scene is
+          for this visit only.
         </p>
+        {#if sceneError}<p class="inline-error" role="alert">{sceneError}</p>{/if}
       </header>
 
       {#if !companion.name}
@@ -229,6 +259,12 @@
         </form>
       {/if}
 
+      <div class="segmented sections" role="group" aria-label="Moliboo sections">
+        <button type="button" class:on={section === "home"} aria-pressed={section === "home"} onclick={() => (section = "home")}>Home</button>
+        <button type="button" class:on={section === "inventory"} aria-pressed={section === "inventory"} onclick={() => (section = "inventory")}>Inventory</button>
+      </div>
+
+      <div class="pane" hidden={section !== "home"}>
       {#if companion.instanceId}
         <MolibooCare api={molibooApi} instanceId={companion.instanceId} />
       {/if}
@@ -273,8 +309,6 @@
         </section>
       {/if}
 
-      <MolibooShelf api={molibooApi} />
-
       {#if companion.certificate}
         <section class="keepsake" aria-label="Certificate of origin">
           <div class="keepsake-in">
@@ -292,7 +326,7 @@
               {/each}
               <div>
                 <dt>Certificate</dt>
-                <dd>{companion.certificate.signatureState === "signed" ? "Signed" : "Not signed yet"}</dd>
+                <dd>{companion.certificate.signatureState === "signed" ? "Signed" : "Unsigned"}</dd>
               </div>
             </dl>
             {#if companion.certificate.hash}
@@ -308,7 +342,7 @@
       {:else}
         <section class="pending" aria-label="Birth certificate">
           <h3>Birth certificate not issued yet</h3>
-          <p>Nothing is shown in its place until the real certificate exists.</p>
+          <p>The server sent no certificate, so nothing is shown in its place.</p>
         </section>
       {/if}
 
@@ -322,6 +356,10 @@
           <span><strong>Memory and knowledge</strong> have no deployed way to be shown here yet. Nothing is summarised or invented in their place.</span>
         </p>
       </section>
+      </div>
+      <div class="pane" hidden={section !== "inventory"}>
+        <MolibooShelf api={molibooApi} />
+      </div>
     </section>
   </div>
 {/if}
@@ -332,7 +370,7 @@
      presentation chrome over art; content below stays stable surfaces. */
   .stage {
     position: relative; overflow: hidden; isolation: isolate;
-    height: clamp(420px, 62vh, 520px);
+    height: clamp(408px, 56vh, 460px);
     background: var(--lavender-stage);
   }
   .painting {
@@ -344,30 +382,40 @@
     position: absolute; inset: 0; pointer-events: none;
     background: linear-gradient(rgb(10 12 26 / 0.22), transparent 26%, transparent 78%, rgb(10 12 26 / 0.18));
   }
+  /* All seven, always: the bar wraps instead of scrolling, so no scene is
+     hidden or cut mid-word at any width. */
   .scenes {
     position: absolute; z-index: 2; top: 14px; left: 50%; translate: -50% 0;
-    display: flex; gap: 2px; max-width: calc(100% - 24px); overflow-x: auto;
-    padding: 4px; border-radius: var(--radius-pill); scrollbar-width: none;
-    background: rgb(18 23 41 / 0.72); border: 1px solid rgb(255 255 255 / 0.16);
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 2px;
+    width: max-content; max-width: calc(100% - 24px);
+    padding: 4px; border-radius: 28px;
+    background: rgb(18 23 41 / 0.66); border: 1px solid rgb(255 255 255 / 0.16);
     -webkit-backdrop-filter: blur(14px) saturate(1.5); backdrop-filter: blur(14px) saturate(1.5);
   }
-  .scenes::-webkit-scrollbar { display: none; }
   .scenes button {
-    flex: none; min-height: var(--target); padding: 0 15px; border: 0;
+    flex: none; min-height: var(--target); padding: 0 9px; border: 0; font-size: 0.84rem;
     border-radius: var(--radius-pill); background: none;
     color: rgb(255 255 255 / 0.88); font-weight: 600; white-space: nowrap;
   }
   .scenes button.on { background: var(--white); color: rgb(18 23 41); }
+  /* The box ends on the standing line and the orb rests on its bottom
+     edge; breathing scales from that contact point, never lifting it. */
   .being {
     position: absolute; left: 50%; translate: -50% -100%;
-    display: grid; place-items: center; width: 300px; height: 222px;
-    pointer-events: none;
+    display: grid; justify-items: center; align-items: end;
+    width: 300px; height: 222px; pointer-events: none;
   }
-  .being :global(.moliboo-orb) { width: 168px; height: 168px; }
-  .being :global(.moliboo-halo) { border-color: rgb(255 255 255 / 0.35); }
+  .being :global(.moliboo-orb) {
+    z-index: 1; width: 148px; height: 148px; transform-origin: 50% 100%;
+    animation: grounded 5.2s var(--ease) infinite alternate;
+  }
+  @keyframes grounded { from { transform: scale(1.008, 0.992); } to { transform: scale(0.996, 1.014); } }
+  .being :global(.moliboo-halo) { left: 50%; bottom: -34px; translate: -50% 0; width: 216px; height: 216px; border-color: rgb(255 255 255 / 0.35); }
+  .being :global(.moliboo-ring.a) { left: 50%; bottom: 28px; translate: -50% 0; width: 224px; }
+  .being :global(.moliboo-ring.b) { left: 50%; bottom: 36px; translate: -50% 0; width: 200px; }
   .ground {
-    position: absolute; bottom: -9px; width: 176px; height: 24px; border-radius: 999px;
-    background: radial-gradient(ellipse, rgb(16 12 38 / 0.42), transparent 70%);
+    position: absolute; bottom: -12px; width: 168px; height: 24px; border-radius: 999px;
+    background: radial-gradient(ellipse, rgb(16 12 38 / 0.46), transparent 70%);
   }
   .mote {
     position: absolute; width: 6px; height: 6px; border-radius: 999px;
@@ -381,13 +429,6 @@
   @keyframes drift { from { translate: -6px 5px; opacity: 0.45; } to { translate: 8px -9px; opacity: 1; } }
   .resting .mote, .resting :global(.moliboo-orb), .resting :global(.moliboo-ring),
   .resting :global(.moliboo-aurora) { animation-play-state: paused; }
-  .scene-line {
-    position: absolute; z-index: 2; left: 50%; translate: -50% 0; bottom: 44px;
-    max-width: calc(100% - 32px); margin: 0; padding: 7px 14px; text-align: center;
-    border-radius: var(--radius-pill); background: rgb(18 23 41 / 0.66);
-    color: rgb(255 255 255 / 0.92); font-size: 0.85rem; font-weight: 600;
-    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
-  }
   .sheet {
     position: relative; z-index: 1; display: grid; gap: 32px;
     max-width: 860px; margin: -32px auto 0; padding: 28px 24px 48px;
@@ -409,6 +450,9 @@
   .born { margin: 2px 0 0; max-width: 46ch; color: var(--text-2); }
   .loves { justify-content: center; margin: 6px 0 0; }
   .colours { margin: 8px 0 0; max-width: 56ch; color: var(--text-3); font-size: 0.88rem; }
+  .sections { grid-template-columns: 1fr 1fr; width: min(400px, 100%); margin-inline: auto; }
+  .pane { display: grid; gap: 32px; }
+  .pane[hidden] { display: none; }
   .who { display: grid; gap: 14px; }
   .who h3 { margin: 0; font-size: 1.25rem; letter-spacing: -0.02em; }
   .who :global(.trait-bar span) { background: linear-gradient(90deg, var(--dna-2), var(--dna-3)); }
@@ -448,7 +492,7 @@
   }
   .never { margin: 0; color: var(--text-2); font-size: 0.9rem; font-weight: 600; }
   .fields {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 14px 24px;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 24px;
     width: 100%; margin: 16px 0 4px; text-align: start;
   }
   .fields dt { color: var(--text-3); font-size: 0.7rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
@@ -469,16 +513,22 @@
   .not-yet :global(.icon) { flex: none; margin-top: 2px; color: var(--text-3); }
   @media (max-width: 480px) {
     .sheet { padding-inline: 18px; }
-    .fields { grid-template-columns: 1fr; }
+    .fields { gap: 12px 16px; }
+    .keepsake-in { padding-inline: 18px; }
     .being { width: 272px; }
     .identity h2 { font-size: 2rem; }
   }
+  @media (max-width: 18rem) { .fields { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) {
-    .painting, .mote { animation: none; }
+    .painting, .mote, .being :global(.moliboo-orb) { animation: none; }
   }
   :global(:root[data-reduce-motion]) .painting,
-  :global(:root[data-reduce-motion]) .mote { animation: none; }
+  :global(:root[data-reduce-motion]) .mote,
+  :global(:root[data-reduce-motion]) .being :global(.moliboo-orb) { animation: none; }
   @media (prefers-reduced-transparency: reduce) {
-    .scenes, .scene-line { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgb(18 23 41 / 0.94); }
+    .scenes { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgb(18 23 41); }
+  }
+  :global(:root[data-reduce-transparency]) .scenes {
+    -webkit-backdrop-filter: none; backdrop-filter: none; background: rgb(18 23 41);
   }
 </style>

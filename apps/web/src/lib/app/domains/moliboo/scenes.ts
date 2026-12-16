@@ -10,6 +10,11 @@
 // fraction of the stage, so the DNA orb's contact shadow can sit on the
 // painted ground instead of floating in front of a backdrop.
 //
+// Responsive derivatives, labelled as such: .r3w560/.r3w800 are resize-only
+// copies of the same paintings (ImageMagick, quality 82, no crop, recolour
+// or retouch), so a phone does not pay for the full 1120px original, which
+// stays byte-identical and is still what a large, dense screen gets.
+//
 // A scene is cosmetic. This client reads no scene preference from the API
 // and saves none, so the choice here is for this visit only and the copy
 // says so; nothing is owned, priced or rare.
@@ -34,4 +39,10 @@ export const MOLIBOO_SCENES: MolibooScene[] = [
 
 export function sceneById(id: string): MolibooScene {
   return MOLIBOO_SCENES.find((scene) => scene.id === id) ?? MOLIBOO_SCENES[0];
+}
+
+export const SCENE_SIZES = "(max-width: 700px) 100vw, 680px";
+export function sceneSrcset(scene: MolibooScene): string {
+  const stem = scene.src.replace(/\.r3\.jpg$/, "");
+  return `${stem}.r3w560.jpg 560w, ${stem}.r3w800.jpg 800w, ${scene.src} 1120w`;
 }
