@@ -17,7 +17,8 @@ import {
 // R0 moved the tokens out of shell.css; the audit reads the cascade shell
 // actually imports, or the combination silently measures no themes at all.
 const css = readFileSync("apps/web/src/lib/app/styles/tokens.css", "utf8")
-  + readFileSync("apps/web/src/lib/app/shell.css", "utf8");
+  + readFileSync("apps/web/src/lib/app/shell.css", "utf8")
+  + readFileSync("apps/web/src/lib/app/styles/surfaces.css", "utf8");
 const shell = readFileSync("apps/web/src/lib/app/Shell.svelte", "utf8");
 const sectionState = readFileSync("apps/web/src/lib/app/SectionState.svelte", "utf8");
 const brand = readFileSync("apps/web/src/lib/app/Brand.svelte", "utf8");
@@ -142,10 +143,11 @@ test("budgets are the design map's, not whatever the build happens to be", () =>
 test("SectionState: skeleton is announced once, motion stops, errors wrap", () => {
   assert.match(sectionState, /role="status" aria-busy="true"/);
   assert.match(sectionState, /aria-hidden="true"/);
-  assert.match(sectionState, /data-reduce-motion/);
-  assert.match(sectionState, /prefers-reduced-motion: reduce/);
-  assert.match(sectionState, /forced-colors: active/);
-  assert.match(sectionState, /overflow-wrap: anywhere/);
+  // Its styles live in styles/surfaces.css now (one CSS file, not fifteen).
+  assert.match(css, /:root\[data-reduce-motion\] \.skeleton-dot/);
+  assert.match(css, /prefers-reduced-motion: reduce/);
+  assert.match(css, /forced-colors: active/);
+  assert.match(css, /overflow-wrap: anywhere/);
   assert.match(sectionState, /dir="auto"/);
   // Error is an alert, empty is not; retry stays a real 44px button.
   assert.match(sectionState, /kind === "error" \? "alert" : "status"/);

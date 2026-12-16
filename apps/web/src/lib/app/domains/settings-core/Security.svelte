@@ -106,6 +106,8 @@
   });
 </script>
 
+<!-- Style scope only (display: contents in styles/surfaces.css): no box, no layout change. -->
+<div class="security">
 {#if notice}<p class="inline-notice" role="status">{notice}</p>{/if}
 {#if error}<p class="inline-error" role="alert">{error}</p>{/if}
 
@@ -267,15 +269,4 @@
     {/if}
   </div>
 {/if}
-
-<style>
-  .block { display: grid; gap: 10px; scroll-margin-top: 96px; }
-  .block:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-m); }
-  .domain-card { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--canvas); }
-  .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
-  .qr { justify-self: start; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface); padding: 8px; }
-  .codes { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--accent); border-radius: var(--radius-m); background: var(--tint); }
-  .codes ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
-  .codes code { font-size: 0.98rem; letter-spacing: 0.04em; overflow-wrap: anywhere; }
-  .codes .button { justify-self: start; }
-</style>
+</div>

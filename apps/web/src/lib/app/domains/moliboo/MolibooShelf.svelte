@@ -67,6 +67,8 @@
   onMount(() => void load());
 </script>
 
+<!-- Style scope only (display: contents in styles/surfaces.css): no box, no layout change. -->
+<div class="moliboo-shelf">
 {#if loading}
   <SectionState kind="loading" rows={3} />
 {:else}
@@ -195,43 +197,4 @@
     {/if}
   </section>
 {/if}
-
-<style>
-  .block { display: grid; gap: 14px; }
-  .block h3 { margin: 0; font-size: 1.2rem; letter-spacing: -0.02em; }
-  .note { margin: 0; color: var(--text-3); font-size: 0.9rem; }
-  .meta { margin: 0; color: var(--text-3); font-size: 0.88rem; }
-  .quests, .shelf, .outfits { list-style: none; margin: 0; padding: 0; }
-  .quests { display: grid; }
-  .quests li { display: grid; gap: 6px; padding-block: 13px; border-block-end: 1px solid var(--separator); }
-  .quests p { margin: 0; color: var(--text-2); }
-  .quest-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .bar { height: 8px; border-radius: 999px; background: var(--elevated); overflow: hidden; }
-  .bar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
-  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-  .filters { display: flex; flex-wrap: wrap; gap: 6px; }
-  .filter {
-    min-height: 44px; padding: 0 15px; border: 1px solid var(--separator);
-    border-radius: 999px; background: var(--surface);
-  }
-  .filter.on { background: var(--tint); border-color: transparent; font-weight: 600; }
-  .search { flex: 1 1 180px; }
-  .search input {
-    width: 100%; min-height: 44px; padding: 0 14px;
-    border: 1px solid var(--separator); border-radius: 999px; background: var(--surface);
-  }
-  .visually-hidden {
-    position: absolute; width: 1px; height: 1px; overflow: hidden;
-    clip-path: inset(50%); white-space: nowrap;
-  }
-  .shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
-  .shelf li {
-    display: grid; gap: 4px; align-content: start; padding: 14px;
-    border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface);
-  }
-  .swatches { display: flex; gap: 5px; min-height: 18px; margin-block-end: 4px; }
-  .swatches span { width: 18px; height: 18px; border-radius: 999px; border: 1px solid var(--separator); }
-  .status { font-size: 0.88rem; font-weight: 600; color: var(--accent-strong); }
-  .outfits { display: grid; }
-  .outfits li { display: grid; gap: 3px; padding-block: 11px; border-block-end: 1px solid var(--separator); }
-</style>
+</div>
