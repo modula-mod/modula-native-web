@@ -431,14 +431,15 @@
   .old { color: var(--text-2); text-decoration: line-through; }
   .grow { flex: 1; min-width: 0; }
   .indent { margin-inline-start: 43px; }
-  .reply-box { display: grid; gap: 8px; padding: 16px; margin-top: 12px;
-    border-radius: var(--radius-panel); background: var(--surface); }
+  .reply-box { display: grid; gap: 8px; padding: 0; margin-top: 12px;
+    border: 0; border-radius: 0; background: none; box-shadow: none; }
   .reply-box label, .box label { font-size: 0.9375rem; font-weight: 600; }
   .reply-box textarea { border: 0; background: none; padding: 0;
     font-size: var(--type-body); line-height: var(--leading-body); resize: vertical; }
   .reply-box textarea:focus { outline: none; }
   .reply-box:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
   .reply-box .button.primary { justify-self: start; }
+  .button.primary { background: #29757f; }
   .box textarea, .box select { border: 0; border-radius: var(--radius-tile);
     background: var(--elevated); padding: 12px 14px; min-height: var(--target); }
   .box textarea:focus, .box select:focus-visible {
@@ -446,7 +447,5 @@
   textarea, select { width: 100%; box-sizing: border-box; }
   button.text-link { min-height: var(--target); }
   @media (prefers-contrast: more) {
-    .reply-box, .poll-option { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 40%, transparent); } }
-  :global(:root[data-increase-contrast]) .reply-box {
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 40%, transparent); }
+    .poll-option { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 40%, transparent); } }
 </style>

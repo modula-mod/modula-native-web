@@ -7,19 +7,19 @@ import test from "node:test";
 // v4-post, and nothing here is visual or phone proof.
 const compose = readFileSync("apps/web/src/lib/app/domains/compose/Compose.svelte", "utf8");
 const detail = readFileSync("apps/web/src/lib/app/domains/post/PostDetail.svelte", "utf8");
+const shell = readFileSync("apps/web/src/lib/app/shell.css", "utf8");
 const style = (s: string) => s.slice(s.indexOf("<style>"));
 
-test("composer editor is borderless glass, sections are hairlines not cards", () => {
+test("composer is no-card on Home and inside, sections are hairlines", () => {
   assert.match(compose, /class="field editor"/);
-  assert.match(style(compose), /\.editor \{[^}]*border-radius: var\(--radius-panel\)/);
+  assert.match(style(compose), /\.editor \{ padding: 0; border: 0; border-radius: 0; background: none;/);
   assert.match(style(compose), /\.editor textarea \{ border: 0; background: none;/);
+  assert.match(shell, /\.composer-prompt \{[^}]*border: 0; border-radius: 0;[^}]*background: none;/);
   assert.match(style(compose), /\.domain-card \{[^}]*border-block-start: 1px solid var\(--separator\)/);
-  assert.doesNotMatch(style(compose), /border: 1px|border-color: var\(--accent\)|var\(--tint\)|#[0-9a-f]{3,6}\b/i);
-  // Prefixed first, standard last (R2 minifier lesson); opaque fallbacks.
-  const css = style(compose);
-  assert.ok(css.indexOf("-webkit-backdrop-filter") < css.indexOf("\n    backdrop-filter"));
-  assert.match(css, /prefers-reduced-transparency/);
-  assert.match(css, /data-increase-contrast/);
+  assert.doesNotMatch(style(compose), /backdrop-filter|border-color: var\(--accent\)|var\(--tint\)/);
+  assert.match(style(compose), /animation: compose-in/);
+  assert.match(style(compose), /prefers-reduced-motion: reduce/);
+  assert.match(style(compose), /\.button\.primary \{ background: #29757f; \}/);
 });
 
 test("compose keeps real posting, honest drafts and a labelled editor", () => {
@@ -35,7 +35,9 @@ test("post detail is frameless: hairlines, neutral poll, borderless reply", () =
   assert.match(style(detail), /\.replies \{[^}]*border-block-start/);
   assert.match(style(detail), /\.poll-option\[aria-pressed="true"\] \{\s*background: color-mix\(in srgb, var\(--text-1\)/);
   assert.match(style(detail), /\.reply-box textarea \{ border: 0;/);
-  assert.doesNotMatch(style(detail), /border: 1px solid var\(--separator\)|3px solid var\(--accent\)|var\(--tint\)|#[0-9a-f]{3,6}\b/i);
+  assert.match(style(detail), /\.reply-box \{[^}]*border: 0; border-radius: 0; background: none;/);
+  assert.match(style(detail), /\.button\.primary \{ background: #29757f; \}/);
+  assert.doesNotMatch(style(detail), /border: 1px solid var\(--separator\)|3px solid var\(--accent\)|var\(--tint\)/);
   // Honest states unchanged: loading is never empty, failure is said.
   assert.match(detail, /No replies yet\./);
   assert.match(detail, /Replies did not load/);

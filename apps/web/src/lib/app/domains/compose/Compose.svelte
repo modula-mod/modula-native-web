@@ -471,20 +471,22 @@
 {/if}
 
 <style>
-  /* R3: native borderless composer (map-1: glass panel radius 22, 16
-     padding, no stroke or rim; "I don't want any border"). Separation is
-     by surface luminosity and hairlines, never a card outline; increased
-     contrast is the one exception. No API or copy claim changes here. */
+  /* Andrei 2026-12-16: no card, no background, no border. The editor is
+     text directly on the canvas; later sections keep only hairlines.
+     Opening flows in from the Home prompt position instead of jumping.
+     Focus outline remains for keyboard users. No API/copy change. */
   .compose { display: grid; gap: 16px; padding: 12px var(--inset) 48px;
-    max-width: var(--readable); margin-inline: auto; box-sizing: border-box; }
+    max-width: var(--readable); margin-inline: auto; box-sizing: border-box;
+    animation: compose-in 0.28s var(--ease); }
+  @keyframes compose-in { from { opacity: 0; transform: translateY(8px); } }
+  @media (prefers-reduced-motion: reduce) { .compose { animation: none; } }
+  :global(:root[data-reduce-motion]) .compose { animation: none; }
   .who, .quiet { color: var(--text-2); font-size: 0.9375rem; line-height: 1.45; margin: 0; }
   .break { overflow-wrap: anywhere; }
   .honest-note { border: 0; border-radius: var(--radius-panel); }
   .warn { color: var(--warning); font-size: 0.9375rem; }
-  .editor { padding: 16px; border-radius: var(--radius-panel);
-    background: color-mix(in srgb, var(--surface) 84%, transparent);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)); }
+  .editor { padding: 0; border: 0; border-radius: 0; background: none;
+    box-shadow: none; }
   .editor textarea { border: 0; background: none; padding: 0; min-height: 132px;
     font-size: var(--type-body); line-height: var(--leading-body); box-shadow: none; }
   .editor textarea:focus { outline: none; box-shadow: none; }
@@ -501,6 +503,8 @@
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .spread { justify-content: space-between; }
   .publish .button.primary { min-height: var(--target); padding-inline: 24px; font-weight: 600; }
+  /* Andrei's chosen accessible filled shade; accent stays for marks. */
+  .button.primary { background: #29757f; }
   .button.secondary { border-color: transparent; background: var(--elevated); }
   .grow { flex: 1; min-width: min(200px, 100%); }
   .centred-row { display: flex; justify-content: center; }
@@ -520,14 +524,4 @@
   .item { display: grid; gap: 4px; padding: 12px 0; border-block-end: 1px solid var(--separator); }
   .item p, .domain-card p { margin: 0; overflow-wrap: anywhere; }
   small { color: var(--text-2); }
-  @media (prefers-reduced-transparency: reduce) {
-    .editor { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; } }
-  :global(:root[data-reduce-transparency]) .editor {
-    background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    .editor { background: var(--surface); } }
-  @media (prefers-contrast: more) {
-    .editor { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 40%, transparent); } }
-  :global(:root[data-increase-contrast]) .editor {
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 40%, transparent); }
 </style>
