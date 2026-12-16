@@ -1,0 +1,160 @@
+// R3 Product Hub geometry rules + the Gubic library read, from the native
+// map (ProductHubView / ProductHubSections / GubicHubView) and the deployed
+// fd79f336 handlers. Nothing here installs, runs, plays or buys: Vault Notes
+// is the only genuinely downloadable product today, no downloaded React
+// Native contribution runs on the web yet (contributions are React Native
+// with react-native-web by doctrine — that host is not proven here), and
+// Gubic has no web runtime. No Featured, Recommended, trending or paid
+// shelf is ever derived: the catalogue has no ranking signal, so sections
+// are earned by count alone and every product appears exactly once.
+import type { Installed, Product, SessionLike } from "../../api";
+import { normalizeGubicGame, type GubicGame } from "../../v3";
+import { bool, enc, num, row, rows, str } from "../contract";
+
+/** Native kind rail, stable and complete. Games are Gubic (its own place,
+ *  under the existing capability gate), so "game" is not a chip. Empty
+ *  kinds stay in the rail and say so honestly; a kind the server actually
+ *  sent that is not named here joins at the end, alphabetical. */
+export const HUB_RAIL: Array<{ kind: string; title: string; empty: string }> = [
+  { kind: "module", title: "Modules", empty: "No modules are published yet." },
+  { kind: "panel", title: "Panels", empty: "No panels are published yet." },
+  { kind: "tool", title: "Power-Ups", empty: "No power-ups are published yet." },
+  { kind: "plugin", title: "Plugins", empty: "No plugins are published yet." },
+  { kind: "extension", title: "Browser extensions", empty: "No browser extensions are published yet." },
+  { kind: "widget", title: "Widgets", empty: "No widgets are published yet." },
+  { kind: "connector", title: "Connectors", empty: "No connectors are published yet." },
+  { kind: "theme", title: "Themes", empty: "No themes are published yet." },
+  { kind: "addon", title: "Add-ons", empty: "No add-ons are published yet." },
+];
+
+const SINGULAR: Record<string, string> = {
+  module: "Module", panel: "Panel", tool: "Power-Up", plugin: "Plugin",
+  extension: "Browser extension", widget: "Widget", connector: "Connector",
+  theme: "Theme", addon: "Add-on", game: "Game", function: "Function",
+  service: "Service", engine: "Engine", integration: "Integration",
+};
+export const kindLabel = (kind: string) =>
+  SINGULAR[kind] ?? (kind ? kind.charAt(0).toUpperCase() + kind.slice(1) : "Product");
+export const kindPlural = (kind: string) =>
+  HUB_RAIL.find((k) => k.kind === kind)?.title ?? `${kindLabel(kind)}s`;
+
+/** Rail for the loaded catalogue: the named kinds always, plus any other
+ *  non-game kind the server really sent. Counts come from the same list
+ *  the sections render, and zero is never printed by the caller. */
+export function hubRail(products: Product[]) {
+  const counts = new Map<string, number>();
+  for (const p of products) if (p.productKind !== "game")
+    counts.set(p.productKind, (counts.get(p.productKind) ?? 0) + 1);
+  const named = HUB_RAIL.map((k) => ({ ...k, count: counts.get(k.kind) ?? 0 }));
+  const extra = [...counts.keys()]
+    .filter((k) => !HUB_RAIL.some((n) => n.kind === k)).sort()
+    .map((kind) => ({ kind, title: kindPlural(kind),
+      empty: `No ${kindPlural(kind).toLowerCase()} are published yet.`,
+      count: counts.get(kind) ?? 0 }));
+  return [...named, ...extra];
+}
+
+export type HubSort = "name" | "yours" | "publisher";
+export const HUB_SORTS: Array<{ id: HubSort; title: string }> = [
+  { id: "name", title: "Name" },
+  { id: "yours", title: "Yours first" },
+  { id: "publisher", title: "Publisher" },
+];
+/** No "best" or "trending": no ranking signal exists to sort by. */
+export function sortProducts(list: Product[], sort: HubSort, mine: Map<string, Installed>) {
+  const byName = (a: Product, b: Product) => a.name.localeCompare(b.name, "en-GB");
+  return [...list].sort((a, b) =>
+    sort === "yours"
+      ? Number(mine.has(b.moduleId)) - Number(mine.has(a.moduleId)) || byName(a, b)
+      : sort === "publisher"
+        ? (a.publisherName || "￿").localeCompare(b.publisherName || "￿", "en-GB") || byName(a, b)
+        : byName(a, b));
+}
+
+export interface HubSection { id: string; title: string; note?: string; items: Product[] }
+export const SHELF_THRESHOLD = 9;
+/** Browsable = the registry says installable (in the app), or it is already
+ *  yours. Everything else is a real record you cannot install yet, kept
+ *  last and labelled, never dressed up and never dropped. */
+export const isBrowsable = (p: Product, mine: Map<string, Installed>) =>
+  p.installable || mine.has(p.moduleId);
+
+/** Discover sections. Under the threshold one honest list; at or over it,
+ *  kind shelves in rail order, non-empty only. "Not available yet" always
+ *  last. Games never appear here — Gubic is their place. */
+export function discoverSections(
+  products: Product[], mine: Map<string, Installed>, sort: HubSort, kind = "all",
+): HubSection[] {
+  const pool = products.filter((p) => p.productKind !== "game"
+    && (kind === "all" || p.productKind === kind));
+  const open = sortProducts(pool.filter((p) => isBrowsable(p, mine)), sort, mine);
+  const shut = sortProducts(pool.filter((p) => !isBrowsable(p, mine)), sort, mine);
+  const sections: HubSection[] = [];
+  if (kind !== "all") {
+    if (open.length) sections.push({ id: kind, title: kindPlural(kind), items: open });
+  } else if (open.length < SHELF_THRESHOLD) {
+    if (open.length) sections.push({ id: "hub", title: "In the Hub", items: open });
+  } else {
+    for (const rail of hubRail(open)) {
+      const items = open.filter((p) => p.productKind === rail.kind);
+      if (items.length) sections.push({ id: rail.kind, title: rail.title, items });
+    }
+  }
+  if (shut.length) sections.push({ id: "not-yet", title: "Not available yet",
+    note: "Real records you cannot install yet — labelled, not dressed up.", items: shut });
+  return sections;
+}
+
+/** The neutral initial tile native uses when the registry sends no icon.
+ *  The web catalogue DTO carries no artwork field at all, so this is the
+ *  honest art for every product here — never invented product art. */
+export const productInitial = (name: string) =>
+  ([...name.trim()][0] ?? "?").toLocaleUpperCase("en-GB");
+
+/** Verified seal only for firstParty / verifiedPublisher, as native. */
+export const isVerified = (trustLevel: string) =>
+  trustLevel === "firstParty" || trustLevel === "verifiedPublisher";
+
+// --- Gubic library (gubic/play-service.ts, fd79f336) --------------------------
+// {items:[{gameId,addedAt,hidden,favourite,lastPlayedAt|null,playCount,
+// totalPlaySeconds,achievementsUnlocked,game|null}]} — game is null when no
+// longer published; the row is kept honestly, never dropped. PUT body is
+// {favourite?,hidden?} booleans only and requires a published game, so the
+// web only favourites/hides rows already in the library; DELETE keeps
+// achievements. Play counts are app history, labelled as such.
+export interface GubicLibraryRow {
+  gameId: string; addedAt: string; hidden: boolean; favourite: boolean;
+  lastPlayedAt: string | null; playCount: number; totalPlaySeconds: number;
+  achievementsUnlocked: number; game: GubicGame | null;
+}
+export const normalizeGubicLibrary = (v: unknown): GubicLibraryRow[] =>
+  rows(row(v).items).map((r) => ({
+    gameId: str(r.gameId) ?? "", addedAt: str(r.addedAt) ?? "",
+    hidden: bool(r.hidden), favourite: bool(r.favourite),
+    lastPlayedAt: str(r.lastPlayedAt) ?? null, playCount: num(r.playCount),
+    totalPlaySeconds: num(r.totalPlaySeconds),
+    achievementsUnlocked: num(r.achievementsUnlocked),
+    game: r.game && typeof r.game === "object" ? normalizeGubicGame(r.game) : null,
+  })).filter((x) => x.gameId);
+
+/** App history in words, only the facts the server sent. */
+export function libraryStats(r: GubicLibraryRow): string {
+  const parts: string[] = [];
+  if (r.playCount > 0) parts.push(`Played ${r.playCount} ${r.playCount === 1 ? "time" : "times"} in the app`);
+  if (r.achievementsUnlocked > 0)
+    parts.push(`${r.achievementsUnlocked} ${r.achievementsUnlocked === 1 ? "achievement" : "achievements"}`);
+  if (r.hidden) parts.push("Hidden");
+  return parts.join(" · ") || "In your library";
+}
+
+export function createGubicApi(session: SessionLike) {
+  const send = (p: string, method: string, body?: unknown) =>
+    session.authedFetch(p, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  return {
+    library: async () => normalizeGubicLibrary(await session.authedJson<unknown>("/v1/gubic/library")),
+    setLibrary: (gameId: string, patch: { favourite?: boolean; hidden?: boolean }) =>
+      send(`/v1/gubic/library/${enc(gameId)}`, "PUT", patch),
+    removeFromLibrary: (gameId: string) => send(`/v1/gubic/library/${enc(gameId)}`, "DELETE"),
+  };
+}
+export type GubicApi = ReturnType<typeof createGubicApi>;

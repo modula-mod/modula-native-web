@@ -1,0 +1,196 @@
+<script lang="ts">
+  // Gubic on the web: Discover and Library, native rows, and nothing that
+  // pretends a game runs here. No Play, no install, no lobby, no session,
+  // no price, no bundled sample (that is native code, not a web runtime),
+  // and no Create tab — creating and submitting games is not on the web.
+  // Entry stays under the existing gubic_play capability gate in Hub.
+  import { onMount } from "svelte";
+  import Icon from "../../Icon.svelte";
+  import SectionState from "../../SectionState.svelte";
+  import { appErrorMessage } from "../../api";
+  import { createRequestSequencer } from "../../requests";
+  import type { Gubic } from "../../v3";
+  import { libraryStats, type GubicApi, type GubicLibraryRow } from "./hub";
+
+  let { gubic, api }: { gubic: Gubic; api: GubicApi } = $props();
+  let tab = $state<"discover" | "library">("discover");
+  let category = $state("");
+  let query = $state("");
+  let library = $state<GubicLibraryRow[] | null>(null);
+  let libraryError = $state("");
+  let actionError = $state("");
+  let busy = $state("");
+  const requests = createRequestSequencer();
+
+  const shown = $derived(gubic.games.filter((g) =>
+    (!category || g.categories.includes(category))
+    && (!query.trim() || `${g.title} ${g.genre} ${g.publisherName}`
+      .toLocaleLowerCase("en-GB").includes(query.trim().toLocaleLowerCase("en-GB")))));
+
+  async function loadLibrary() {
+    const current = requests.begin(); libraryError = "";
+    try { const rows = await api.library(); if (current()) library = rows; }
+    catch (e) { if (current()) libraryError = appErrorMessage(e); }
+  }
+  function openLibrary() { tab = "library"; if (library === null && !libraryError) void loadLibrary(); }
+
+  async function act(row: GubicLibraryRow, run: () => Promise<unknown>, after: () => void) {
+    if (busy) return; busy = row.gameId; actionError = "";
+    try { await run(); after(); }
+    catch (e) { actionError = appErrorMessage(e); }
+    finally { busy = ""; }
+  }
+  const patch = (row: GubicLibraryRow, p: { favourite?: boolean; hidden?: boolean }) =>
+    act(row, () => api.setLibrary(row.gameId, p),
+      () => (library = (library ?? []).map((x) => x.gameId === row.gameId ? { ...x, ...p } : x)));
+  onMount(() => () => { requests.begin(); });
+</script>
+
+<section class="gubic" aria-label="Gubic">
+  <header class="head">
+    <span class="mark" aria-hidden="true"><Icon name="spark" size={30} /></span>
+    <div>
+      <h3>Gubic</h3>
+      <p>Games inside modula. Your games and achievements become part of your modula identity —
+        in the app. Games do not install or run in this browser yet.</p>
+    </div>
+  </header>
+
+  <div class="places" role="tablist" aria-label="Gubic">
+    <button type="button" role="tab" aria-selected={tab === "discover"} class:on={tab === "discover"}
+      onclick={() => (tab = "discover")}>Discover</button>
+    <button type="button" role="tab" aria-selected={tab === "library"} class:on={tab === "library"}
+      onclick={openLibrary}>Library</button>
+  </div>
+
+  {#if tab === "discover"}
+    {#if gubic.gamesError}
+      <SectionState kind="error" title="Gubic games did not load" message={appErrorMessage(gubic.gamesError)} />
+    {:else if !gubic.games.length}
+      <SectionState kind="empty" title="No games are published yet"
+        message="The first ones will live here, inside the Hub. There is no sample game on the web and nothing to play in this browser." />
+    {:else}
+      <div class="search-field">
+        <Icon name="search" size={18} />
+        <label class="visually-hidden" for="gubic-query">Search games</label>
+        <input id="gubic-query" type="search" placeholder="Search games" bind:value={query} />
+      </div>
+      {#if gubic.categoriesError}
+        <p class="inline-error" role="alert">Categories did not load: {appErrorMessage(gubic.categoriesError)}</p>
+      {:else if gubic.categories.length}
+        <div class="chips" aria-label="Game categories">
+          {#each gubic.categories as c (c.category)}
+            <button type="button" class:on={category === c.category} aria-pressed={category === c.category}
+              onclick={() => (category = category === c.category ? "" : c.category)}>
+              {c.category} · {c.gameCount}
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#if !shown.length}
+        <SectionState kind="empty" title="Nothing matches this search or filter"
+          message="Only games really listed in Gubic are shown here." />
+        <p><button class="button secondary" type="button" onclick={() => { category = ""; query = ""; }}>Clear search and filter</button></p>
+      {:else}
+        <ul class="rows">
+          {#each shown as g (g.gameId)}
+            <li class="row">
+              <span class="art" aria-hidden="true"><Icon name="spark" size={24} /></span>
+              <span class="words">
+                <strong dir="auto">{g.title}</strong>
+                <small>{[g.genre, g.publisherName].filter(Boolean).join(" · ") || "Game"}</small>
+                {#if g.availability || g.version}<small>{[g.availability, g.version ? `version ${g.version}` : ""].filter(Boolean).join(" · ")}</small>{/if}
+              </span>
+            </li>
+          {/each}
+        </ul>
+        {#if gubic.gamesNextCursor}
+          <p class="note">Showing the first {gubic.games.length} games the server sent; search and
+            categories here cover those games only.</p>
+        {/if}
+      {/if}
+    {/if}
+    <p class="note">Making a game? Creating and submitting games is not on the web yet.</p>
+  {:else}
+    {#if actionError}<p class="inline-error" role="alert">{actionError}</p>{/if}
+    {#if libraryError}
+      <SectionState kind="error" title="Your library did not load" message={libraryError} retry={loadLibrary} />
+    {:else if library === null}
+      <SectionState kind="loading" rows={3} loadingLabel="Loading your library" />
+    {:else if !library.length}
+      <SectionState kind="empty" title="Your library is empty"
+        message="Games you add in the app will live here, with their app history. Nothing plays in this browser yet." />
+    {:else}
+      <ul class="rows">
+        {#each library as r (r.gameId)}
+          <li class="row">
+            <span class="art" aria-hidden="true"><Icon name="spark" size={24} /></span>
+            <span class="words">
+              <strong dir="auto">{r.game?.title ?? "A game no longer listed"}</strong>
+              <small>{libraryStats(r)}</small>
+            </span>
+            <span class="actions">
+              {#if r.game}
+                <button type="button" class="quiet" disabled={!!busy} aria-pressed={r.favourite}
+                  aria-label="{r.favourite ? "Remove favourite" : "Favourite"} {r.game.title}"
+                  onclick={() => patch(r, { favourite: !r.favourite })}>
+                  <Icon name="heart" size={19} filled={r.favourite} />
+                </button>
+                <button type="button" class="quiet" disabled={!!busy}
+                  onclick={() => patch(r, { hidden: !r.hidden })}>{r.hidden ? "Unhide" : "Hide"}</button>
+              {/if}
+              <button type="button" class="quiet" disabled={!!busy}
+                onclick={() => act(r, () => api.removeFromLibrary(r.gameId),
+                  () => (library = (library ?? []).filter((x) => x.gameId !== r.gameId)))}>Remove</button>
+            </span>
+          </li>
+        {/each}
+      </ul>
+      <p class="note">Play counts are app history. Removing a game keeps its achievements.</p>
+    {/if}
+  {/if}
+</section>
+
+<style>
+  .gubic { display: grid; gap: 20px; }
+  .head { display: flex; gap: 16px; align-items: flex-start; }
+  .head h3 { font-size: 1.4rem; }
+  .head p { color: var(--text-2); margin-top: 4px; max-width: 62ch; }
+  .mark {
+    flex: none; display: grid; place-items: center; width: 64px; height: 64px;
+    border-radius: 14px; border: 1px solid var(--separator);
+    background: linear-gradient(150deg, var(--lavender-stage), var(--tint));
+    color: var(--lavender-deep);
+  }
+  .places {
+    display: flex; gap: 4px; padding: 4px; width: fit-content; max-width: 100%;
+    border: 1px solid var(--separator); border-radius: var(--radius-pill);
+    background: var(--chrome);
+  }
+  .places button, .chips button, .quiet {
+    min-height: var(--target); padding: 8px 18px; border: 0; cursor: pointer;
+    border-radius: var(--radius-pill); background: none; color: var(--text-2);
+    font: inherit; font-weight: 640;
+  }
+  .places button.on { background: var(--surface); color: var(--text-1);
+    box-shadow: var(--shadow-low); }
+  .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+  .chips button { flex: none; border: 1px solid var(--separator);
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+  .chips button.on { background: var(--tint); color: var(--text-1);
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--separator)); }
+  .rows { display: grid; gap: 4px; list-style: none; padding: 0; margin: 0; }
+  @media (min-width: 900px) { .rows { grid-template-columns: 1fr 1fr; column-gap: 28px; } }
+  .row { display: flex; gap: 14px; align-items: center; padding: 8px 0;
+    border-bottom: 1px solid var(--separator); min-width: 0; }
+  .art { flex: none; display: grid; place-items: center; width: 56px; height: 56px;
+    border-radius: 13px; background: var(--elevated); color: var(--text-2); }
+  .words { flex: 1; min-width: 0; display: grid; gap: 2px; }
+  .words strong { overflow-wrap: anywhere; }
+  .words small { color: var(--text-2); }
+  .actions { display: flex; flex-wrap: wrap; gap: 2px; justify-content: flex-end; }
+  .quiet { padding: 8px 10px; display: inline-flex; align-items: center; }
+  .quiet:hover { background: var(--elevated); color: var(--text-1); }
+  .note { color: var(--text-2); }
+  @media (max-width: 420px) { .row { flex-wrap: wrap; } .actions { width: 100%; justify-content: flex-start; } }
+</style>
