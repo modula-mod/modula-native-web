@@ -185,10 +185,11 @@ export function mountContribution(container: HTMLElement, options: MountOptions)
   iframe.addEventListener("load", () => {
     // The context (and its surface token) goes only to this frame, only
     // at the contribution's exact origin, and only while the surface is
-    // live: a load after revocation, the ready watchdog or teardown is
-    // a dead surface, and it is handed no token again. A reload of a
-    // live surface still gets its context.
-    if (torn || options.session.revoked) return;
+    // live: a load after revocation, an account change, idle expiry,
+    // the ready watchdog or teardown is a dead surface, and it is
+    // handed no token again. The check does not renew the idle clock.
+    // A reload of a live surface still gets its context.
+    if (torn || !options.session.isLive()) return;
     iframe.contentWindow?.postMessage(
       { type: CONTEXT_MESSAGE, context: options.session.context() },
       url.origin,

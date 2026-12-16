@@ -447,10 +447,13 @@ export class BridgeSession {
     this.revokedFlag = true;
   }
 
-  /** Read-only, for the mounter: a dead session must not be handed its
-   *  token context again by a late frame load. */
-  get revoked(): boolean {
-    return this.revokedFlag;
+  /** For the mounter: the same liveness handle() enforces -- explicit
+   *  revocation, an account no longer current, and idle expiry, a
+   *  missing clock reading included -- checked without renewing the
+   *  idle clock, so a frame load can neither hand a dead session its
+   *  token context again nor keep a live one alive by reloading. */
+  isLive(): boolean {
+    return this.live(false) === "ok";
   }
 
   private live(renew: boolean): "ok" | "expired" | "revoked" {

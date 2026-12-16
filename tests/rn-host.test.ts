@@ -1994,6 +1994,50 @@ test("mounted surface never re-sends its token context after revocation", async 
     load();
     assert.equal(sent.length, 2);
     late.teardown();
+
+    // Explicit revocation is not the only dead state handle() enforces:
+    // an account that is no longer current is revoked in the session's
+    // own live check, so a reload after the account changed must not be
+    // handed the token context again either.
+    let current = true;
+    const switchedSession = makeSession({
+      handlers: { isAccountCurrent: () => current },
+    }).session;
+    const switched = mount(switchedSession);
+    load();
+    assert.equal(sent.length, 3);
+    current = false;
+    load();
+    assert.equal(sent.length, 3);
+    assert.equal(
+      await code(switchedSession.handle(wire("diagnostics.ready"))),
+      "SESSION_REVOKED",
+    );
+    switched.teardown();
+
+    // An idle-expired session is just as dead, and the load check must
+    // not renew the idle clock: a load one millisecond before expiry
+    // still gets its context, yet the session expires on the original
+    // clock and the next load gets nothing.
+    let clock = 0;
+    const idleSession = makeSession({
+      now: () => clock,
+      limits: { sessionIdleMs: 1_000 },
+    }).session;
+    const idle = mount(idleSession);
+    load();
+    assert.equal(sent.length, 4);
+    clock = 999;
+    load();
+    assert.equal(sent.length, 5);
+    clock = 1_000;
+    load();
+    assert.equal(sent.length, 5);
+    assert.equal(
+      await code(idleSession.handle(wire("diagnostics.ready"))),
+      "SESSION_EXPIRED",
+    );
+    idle.teardown();
   } finally {
     for (const name of ["location", "document", "window"]) {
       Reflect.deleteProperty(globalThis, name);
