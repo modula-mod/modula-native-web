@@ -20,6 +20,7 @@ import {
   replyWire,
   strictEncode,
   validID,
+  validModuleID,
   type HostErrorCode,
   type HostRoute,
   type ModuleContext,
@@ -113,8 +114,8 @@ export function parseRecordsRequest(
 ): BackendOperation | null {
   const collection = params["collection"];
   if (typeof collection !== "string" || !collections.includes(collection)) return null;
-  if (!validID(collection) || !validID(moduleID)) return null;
-  const base = `/v1/modules/${moduleID}/records/${collection}`;
+  if (!validID(collection) || !validModuleID(moduleID)) return null;
+  const base = `/v1/modules/${strictEncode(moduleID)}/records/${collection}`;
   const recordPath = (): string | null =>
     validID(params["recordID"]) ? `${base}/${params["recordID"]}` : null;
   const data = (): Record<string, unknown> | null =>

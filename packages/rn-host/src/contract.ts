@@ -228,6 +228,17 @@ export function validID(value: unknown): value is string {
   );
 }
 
+/** iOS GreenfieldClient.modulePath's module-id rule, exact: a lowercase
+ *  letter, then 1-127 lowercase letters, digits, dots or hyphens (2-128
+ *  characters in all). This is only for shell-built RN host paths, where
+ *  the id is the shell-resolved session module — BridgeSession refuses an
+ *  envelope naming any other module before dispatch, so iframe JavaScript
+ *  cannot choose or widen it. Record, collection, user and post ids keep
+ *  validID above. */
+export function validModuleID(value: unknown): value is string {
+  return typeof value === "string" && /^[a-z][a-z0-9.-]{1,127}$/.test(value);
+}
+
 /** iOS ProductUIFunctionInvokeContract.isPropertyName, unchanged: one
  *  top-level property, never a prototype-polluting name. */
 export function isPropertyName(value: string): boolean {

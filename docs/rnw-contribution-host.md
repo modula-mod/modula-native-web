@@ -82,7 +82,13 @@ discard replies that arrive after revocation or an account change.
 null when nothing will resize; `share.host` is text alone to the shell's
 own sheet (`webShareHandler`: `navigator.share` where it exists, false
 where it does not or refuses, a cancelled sheet was still presented);
-`diagnostics.log` is a bounded code, never free text.
+`diagnostics.log` is a bounded code, never free text. Every shell-built
+module path (`backend.records.*`, `records.query`, `function.invoke`)
+checks the shell-resolved module id with iOS `GreenfieldClient.modulePath`'s
+exact rule, `^[a-z][a-z0-9.-]{1,127}$` (2-128 characters), then strictly
+percent-encodes it; the envelope must name that same session module before
+dispatch, so iframe JavaScript cannot choose it. Record, collection, user
+and post ids keep their existing rule.
 
 Honest limits. Server main checked 2026-12-16: the function invoke
 endpoint is real, and records filters/sort/limit/cursor are real, but the

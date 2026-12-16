@@ -33,7 +33,7 @@
 // only what it returns, and tests execute the shared rn-bridge-v1.json
 // vectors through it, so a vector can never pass a test-only copy.
 
-import { exactKeys, isPlainObject, isPropertyName, strictEncode, validID } from "./contract";
+import { exactKeys, isPlainObject, isPropertyName, strictEncode, validModuleID } from "./contract";
 import type { BackendOperation } from "./bridge";
 
 export type BridgeV1Request =
@@ -82,7 +82,7 @@ function recordsQueryOperation(
     typeof collection !== "string" ||
     !context.collections.includes(collection) ||
     !RECORD_TYPE.test(collection) ||
-    !validID(context.moduleID)
+    !validModuleID(context.moduleID)
   ) {
     return null;
   }
@@ -264,7 +264,7 @@ function functionInvokeOperation(
     !isPlainObject(input) ||
     Object.keys(input).length > 24 ||
     !Object.keys(input).every(isPropertyName) ||
-    !validID(context.moduleID)
+    !validModuleID(context.moduleID)
   ) {
     return null;
   }

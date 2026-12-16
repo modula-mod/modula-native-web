@@ -349,6 +349,56 @@ const v1Session = (overrides: Partial<ConstructorParameters<typeof BridgeSession
     ...overrides,
   });
 
+test("module id paths use the exact iOS modulePath rule, shell-resolved only", async () => {
+  const paths = (moduleID: string) => {
+    const query = parseBridgeV1Request("records.query", { collection: "note" }, { ...v1Context, moduleID });
+    const invoke = parseBridgeV1Request(
+      "function.invoke",
+      { functionId: "create-daily", functionVersion: "1.0.0", input: {} },
+      { ...v1Context, moduleID },
+    );
+    return [
+      parseRecordsRequest("backend.records.list", { collection: "note" }, moduleID, ["note"])?.path,
+      query?.action === "records.query" ? query.operation.path : undefined,
+      invoke?.action === "function.invoke" ? invoke.operation.path : undefined,
+    ];
+  };
+  // 2 is the regex minimum; 121 and 128 are the manifest ids the old
+  // 120-character validID refused although iOS accepts them. The accepted
+  // charset is unreserved, so strict percent-encoding keeps it exact.
+  for (const length of [2, 121, 128]) {
+    const moduleID = length === 2 ? "a1" : `a.${"b".repeat(length - 4)}-1`;
+    assert.equal(moduleID.length, length);
+    const built = paths(moduleID);
+    assert.ok(built.every((path) => path?.startsWith(`/v1/modules/${moduleID}/`)), `${length}: ${built}`);
+  }
+  for (const moduleID of [
+    "a",
+    `a${"b".repeat(128)}`,
+    "Digital.modula.notes",
+    "digital.modula_notes",
+    "digital:modula.notes",
+    "1digital.modula.notes",
+    ".",
+    "..",
+    ".digital.modula.notes",
+    "-digital.modula.notes",
+    "digital/../notes",
+    "digital%2fnotes",
+  ]) {
+    assert.deepEqual(paths(moduleID), [undefined, undefined, undefined], moduleID);
+  }
+  // The longer allowance is not iframe-reachable: a session resolved for
+  // one 128-character module refuses an envelope naming another valid one
+  // before any backend path is built.
+  const own = `a.${"b".repeat(124)}-1`;
+  const other = `a.${"c".repeat(124)}-1`;
+  const { session, seen } = v1Session({ moduleID: own });
+  assert.equal(JSON.parse(await session.handle(wire("records.query", { collection: "note" }, { moduleID: own }))).ok, true);
+  assert.equal(await code(session.handle(wire("records.query", { collection: "note" }, { moduleID: other }))), "REQUEST_DENIED");
+  assert.equal(seen.length, 1);
+});
+
 test("shared rn-bridge-v1 vectors run through the real TypeScript validator", () => {
   const vectors = JSON.parse(
     readFileSync(new URL("../packages/rn-host/test-vectors/rn-bridge-v1.json", import.meta.url), "utf8"),
