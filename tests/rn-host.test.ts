@@ -2532,3 +2532,67 @@ test("client request params JSON cannot carry reject locally, never a paramsless
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("a mount the container refuses leaves no listener or watchdog behind", async () => {
+  // The message listener and ready watchdog are registered before the
+  // frame is appended, so a container that refuses the append used to
+  // throw with both still live: the watchdog then revoked a session
+  // that was never mounted and reported it unready, and the listener
+  // stayed on the window. A failed mount cleans up after itself, the
+  // original error still reaches the caller, and the same session can
+  // be mounted properly afterwards.
+  let listener: ((event: unknown) => void) | undefined;
+  let watchdogs = 0;
+  const iframe = {
+    title: "",
+    referrerPolicy: "",
+    src: "",
+    style: { cssText: "" },
+    contentWindow: { postMessage: () => {} },
+    setAttribute: () => {},
+    addEventListener: () => {},
+    remove: () => {},
+  };
+  for (const [name, value] of [
+    ["location", { origin: "https://app.modula.digital" }],
+    ["document", { createElement: () => iframe }],
+    ["window", {
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    }],
+  ] as const) {
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+  try {
+    const { session } = makeSession();
+    assert.throws(
+      () => mountContribution(
+        { appendChild: () => { throw new Error("container refused"); } } as unknown as HTMLElement,
+        {
+          url: "https://modules.modula.digital/x",
+          session,
+          title: "Diagnostic",
+          readyWatchdogMs: 1,
+          onWatchdog: () => void (watchdogs += 1),
+        },
+      ),
+      /container refused/,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(listener, undefined);
+    assert.equal(watchdogs, 0);
+    assert.equal(session.isLive(), true);
+
+    const mounted = mountContribution(
+      { appendChild: () => {} } as unknown as HTMLElement,
+      { url: "https://modules.modula.digital/x", session, title: "Diagnostic" },
+    );
+    assert.notEqual(listener, undefined);
+    mounted.teardown();
+    assert.equal(listener, undefined);
+  } finally {
+    for (const name of ["location", "document", "window"]) {
+      Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});

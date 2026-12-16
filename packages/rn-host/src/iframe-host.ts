@@ -230,8 +230,20 @@ export function mountContribution(container: HTMLElement, options: MountOptions)
     }
   }, options.readyWatchdogMs ?? LIMITS.readyWatchdogMs);
 
-  iframe.src = url.href;
-  container.appendChild(iframe);
+  try {
+    iframe.src = url.href;
+    container.appendChild(iframe);
+  } catch (error) {
+    // A mount that never happened leaves nothing behind: without this
+    // the watchdog would revoke the unmounted session and report it
+    // unready, and the message listener would stay on the window. The
+    // session itself is untouched, so the caller can mount it properly,
+    // and the original error still reaches them.
+    torn = true;
+    clearTimeout(watchdog);
+    window.removeEventListener("message", onMessage);
+    throw error;
+  }
 
   return {
     iframe,
