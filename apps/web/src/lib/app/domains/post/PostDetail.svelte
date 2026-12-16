@@ -311,7 +311,7 @@
       </section>
     {/if}
 
-    <section aria-label="Replies">
+    <section aria-label="Replies" class="replies">
       <h3>Replies</h3>
       {#if commentsState === "loading"}
         <SectionState kind="loading" rows={3} />
@@ -339,7 +339,7 @@
       {/if}
 
       {#if commentsState === "ready" && replyTo}
-        <form class="box" onsubmit={(e) => { e.preventDefault(); void run("reply", async () => {
+        <form class="reply-box" onsubmit={(e) => { e.preventDefault(); void run("reply", async () => {
           await postApi.addReply(replyTo!.commentId, replyDraft);
           const root = replyTo!.rootId; replyTo = null; replyDraft = "";
           await loadReplies(root); await refreshComments(); }); }}>
@@ -352,10 +352,10 @@
         </form>
       {/if}
       {#if commentsState === "ready"}
-      <form class="box" onsubmit={(e) => { e.preventDefault(); void run("comment", async () => {
+      <form class="reply-box" onsubmit={(e) => { e.preventDefault(); void run("comment", async () => {
         await postApi.addComment(id, draft); draft = ""; await refreshComments(); }); }}>
         <label for="new-reply">Reply to this post</label>
-        <textarea id="new-reply" bind:value={draft} rows="3" maxlength="5000"></textarea>
+        <textarea id="new-reply" bind:value={draft} rows="3" maxlength="5000" placeholder="Write a reply"></textarea>
         <button class="button primary small" type="submit" disabled={!draft.trim() || busy === "comment"}>Reply</button>
       </form>
       {/if}
@@ -402,22 +402,51 @@
 {/snippet}
 
 <style>
-  .detail { padding: 14px 18px 40px; display: grid; gap: 16px; }
-  .meta { color: var(--text-3); font-size: 0.9rem; }
+  /* R3: frameless detail. The post row is chrome-owned and untouched;
+     everything under it is text on canvas with hairlines — no cards, no
+     accent bars, neutral selection. Poll/note/edit surfaces keep their
+     real states, only the outline goes. */
+  .detail { padding: 8px var(--inset) 48px; display: grid; gap: 16px;
+    max-width: var(--readable); margin-inline: auto; box-sizing: border-box; }
+  .detail > p { margin: 0; }
+  .meta { color: var(--text-2); font-size: 0.8125rem; line-height: 1.4; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .box { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--separator);
-    border-radius: var(--radius-m); background: var(--surface); }
-  .poll-option { display: flex; justify-content: space-between; gap: 12px; min-height: 44px;
-    padding: 10px 14px; border: 1px solid var(--separator); border-radius: var(--radius-s);
-    background: var(--canvas); color: var(--text-1); text-align: start; cursor: pointer; }
-  .poll-option[aria-pressed="true"] { border-color: var(--accent); background: var(--tint); }
-  .article { display: grid; gap: 12px; line-height: 1.6; }
+  .button.secondary {
+    border-color: transparent; background: var(--elevated); }
+  .box, .replies { display: grid; gap: 10px; }
+  .replies { padding-top: 16px; border-block-start: 1px solid var(--separator); }
+  .detail h3 { margin: 0; font-size: var(--type-headline); font-weight: 600; }
+  .box p { margin: 0; overflow-wrap: anywhere; }
+  .poll-option { display: flex; justify-content: space-between; gap: 12px;
+    min-height: var(--target); padding: 10px 14px; border: 0;
+    border-radius: var(--radius-tile); background: var(--elevated);
+    color: var(--text-1); text-align: start; cursor: pointer; }
+  .poll-option[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--text-1) 12%, var(--canvas)); font-weight: 600; }
+  .article { display: grid; gap: 12px; line-height: 1.6; font-size: var(--type-body); }
   .article img { max-width: 100%; border-radius: var(--radius-m); }
   .article pre { overflow-x: auto; padding: 12px; background: var(--elevated); border-radius: var(--radius-s); }
-  .quote { border-inline-start: 3px solid var(--accent); padding-inline-start: 12px; color: var(--text-2); }
-  .old { color: var(--text-3); text-decoration: line-through; }
+  .quote { border-inline-start: 1px solid color-mix(in srgb, var(--text-1) 14%, transparent);
+    padding-inline-start: 12px; color: var(--text-2); }
+  .old { color: var(--text-2); text-decoration: line-through; }
   .grow { flex: 1; min-width: 0; }
   .indent { margin-inline-start: 43px; }
+  .reply-box { display: grid; gap: 8px; padding: 16px; margin-top: 12px;
+    border-radius: var(--radius-panel); background: var(--surface); }
+  .reply-box label, .box label { font-size: 0.9375rem; font-weight: 600; }
+  .reply-box textarea { border: 0; background: none; padding: 0;
+    font-size: var(--type-body); line-height: var(--leading-body); resize: vertical; }
+  .reply-box textarea:focus { outline: none; }
+  .reply-box:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  .reply-box .button.primary { justify-self: start; }
+  .box textarea, .box select { border: 0; border-radius: var(--radius-tile);
+    background: var(--elevated); padding: 12px 14px; min-height: var(--target); }
+  .box textarea:focus, .box select:focus-visible {
+    outline: 2px solid var(--focus-ring); outline-offset: 1px; }
   textarea, select { width: 100%; box-sizing: border-box; }
-  button.text-link { min-height: 44px; }
+  button.text-link { min-height: var(--target); }
+  @media (prefers-contrast: more) {
+    .reply-box, .poll-option { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 40%, transparent); } }
+  :global(:root[data-increase-contrast]) .reply-box {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 40%, transparent); }
 </style>
