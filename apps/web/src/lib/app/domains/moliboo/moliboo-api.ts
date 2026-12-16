@@ -22,6 +22,23 @@ import { bool, enc, num, qs, row, rows, str, strings } from "../contract";
 export type WebCareAction = "feed" | "play" | "groom";
 export const WEB_CARE_ACTIONS: WebCareAction[] = ["feed", "play", "groom"];
 
+/** The contract set (file header): the three web actions plus the
+ *  app-recorded "chat" the server also accepts. A whitespace-padded known
+ *  action canonicalises to itself; an unknown one is returned verbatim,
+ *  because trimming " feedx " or " dance " must not manufacture a match. */
+function canonicalCareAction(action: string): string {
+  const trimmed = action.trim();
+  switch (trimmed) {
+    case "feed":
+    case "play":
+    case "groom":
+    case "chat":
+      return trimmed;
+    default:
+      return action;
+  }
+}
+
 export interface Bonding {
   currentStreak: number;
   longestStreak: number;
@@ -54,6 +71,10 @@ export interface CarePage {
 }
 
 export interface CareResult {
+  /** Canonicalised at the POST boundary only for a known contract action
+   *  (feed, play, groom, chat): surrounding whitespace is removed, and
+   *  trimming can do no more than that. Anything else is kept as sent, so
+   *  an unknown string can never be turned into a web button. */
   action: string;
   /** Canonicalised once at the POST boundary (validCareDate): a strictly
    *  valid UTC calendar date with any surrounding whitespace removed, or
@@ -152,7 +173,7 @@ export function normalizeCareEntry(v: unknown): CareEntry {
   if (typeof v !== "object" || v === null || Array.isArray(v))
     return { action: "", performedAt: null, createdAt: "", unreadable: true };
   const a = row(v);
-  const action = str(a.action) ?? "";
+  const action = canonicalCareAction(str(a.action) ?? "");
   const performedAt = validCareDate(a.performedAt);
   return {
     action,
@@ -172,16 +193,36 @@ export function normalizeCareEntry(v: unknown): CareEntry {
  *  POST date appended another synthetic "Date unreadable" row on every
  *  re-tap, and a whitespace-padded date never matched its own row).
  *
+ *  `today` is the very UTC day the component derives its done buttons
+ *  from, passed in rather than re-read here, so the notice and the button
+ *  can never disagree about which day this page is showing.
+ *
  *  The null choice, deliberate: a date that cannot be read proves no day,
  *  so nothing is marked done, no history row is invented, and the notice
  *  says so instead of claiming today is looked after. The button stays
  *  available and a re-tap repeats the server's once-a-day POST, which can
  *  accumulate nothing here; the bonding totals the server sent are shown
- *  as sent either way, and a reload shows what the server actually holds. */
+ *  as sent either way, and a reload shows what the server actually holds.
+ *
+ *  A strictly valid date that is not that day (review 6364281752 caveat:
+ *  9999-12-31 was inserted while the notice still said today) gets the
+ *  same restraint, with no invented plausibility range or timezone rule
+ *  the contract does not state — yesterday, tomorrow and 9999-12-31 are
+ *  all simply not the day on screen. No local row is invented for it: the
+ *  loaded history is one cursor page of a server read, so a synthetic
+ *  non-today row at the front would invent its position and page
+ *  membership and could duplicate the real row when an earlier page
+ *  loads, whereas a reload re-reads exactly what the server holds. The
+ *  notice names the server's own date and claims no day on screen.
+ *
+ *  An action outside the three web buttons — unknown, or an app-only
+ *  one answering here — likewise marks and adds nothing, however often
+ *  it is re-tapped. */
 export function applyCareResult(
   history: CareEntry[],
   confirmed: Record<string, string>,
   result: CareResult,
+  today: string,
 ): { history: CareEntry[]; confirmed: Record<string, string>; notice: string } {
   const performedAt = result.performedAt;
   if (performedAt === null)
@@ -190,6 +231,21 @@ export function applyCareResult(
       confirmed,
       notice:
         "The care date modula sent back could not be read, so nothing is marked done here and no history row was added. Reload to see what the server holds.",
+    };
+  if (!WEB_CARE_ACTIONS.includes(result.action as WebCareAction))
+    return {
+      history,
+      confirmed,
+      notice:
+        "modula sent back a care action this page cannot match to Feed, Play or Groom, so nothing is marked done here and no history row was added. Reload to see what the server holds.",
+    };
+  if (performedAt !== today)
+    return {
+      history,
+      confirmed,
+      notice: result.created
+        ? `modula recorded this care for ${careDateLabel(performedAt)}, not the day this page is showing, so nothing is marked done here and no history row was added. Reload to see what the server holds.`
+        : `modula says this care was already recorded for ${careDateLabel(performedAt)}, not the day this page is showing, so nothing is marked done here and no history row was added. Reload to see what the server holds.`,
     };
   return {
     confirmed: { ...confirmed, [result.action]: performedAt },
@@ -365,7 +421,7 @@ export function createMolibooApi(session: SessionLike) {
         }),
       );
       return {
-        action: str(r.action) ?? action,
+        action: canonicalCareAction(str(r.action) ?? action),
         // The one canonicalisation of the POST date (see CareResult).
         performedAt: validCareDate(r.performedAt),
         created: bool(r.created),

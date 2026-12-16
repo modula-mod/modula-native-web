@@ -432,7 +432,7 @@ test("care POST path: one canonical date, malformed re-taps add and mark nothing
       assert.equal(result.performedAt, null, String(bad));
       // The server totals still arrive as sent; only the day is unproven.
       assert.equal(result.bonding.totalCareActions, 27);
-      state = applyCareResult(state.history, state.confirmed, result);
+      state = applyCareResult(state.history, state.confirmed, result, "2026-12-15");
     }
     assert.equal(f.calls.length, 3);
     assert.ok(f.calls.every((c) => c.method === "POST"));
@@ -446,7 +446,7 @@ test("care POST path: one canonical date, malformed re-taps add and mark nothing
   }
   // An unreadable date on an already-recorded answer is no more proven.
   const stale = post("garbage", false);
-  const staleState = applyCareResult([older], {}, await createMolibooApi(stale.session).recordCare(ID, "feed"));
+  const staleState = applyCareResult([older], {}, await createMolibooApi(stale.session).recordCare(ID, "feed"), "2026-12-15");
   assert.deepEqual(staleState.history, [older]);
   assert.deepEqual(staleState.confirmed, {});
 
@@ -459,7 +459,7 @@ test("care POST path: one canonical date, malformed re-taps add and mark nothing
   for (let tap = 0; tap < 3; tap++) {
     const result = await api.recordCare(ID, "feed");
     assert.equal(result.performedAt, "2026-12-15");
-    state = applyCareResult(state.history, state.confirmed, result);
+    state = applyCareResult(state.history, state.confirmed, result, "2026-12-15");
   }
   assert.deepEqual(state.history, [
     { action: "feed", performedAt: "2026-12-15", createdAt: "", unreadable: false },
@@ -473,7 +473,7 @@ test("care POST path: one canonical date, malformed re-taps add and mark nothing
   // already-recorded answer keeps its own honest notice.
   const again = post("2026-12-15", false);
   const againState = applyCareResult(
-    state.history, {}, await createMolibooApi(again.session).recordCare(ID, "feed"),
+    state.history, {}, await createMolibooApi(again.session).recordCare(ID, "feed"), "2026-12-15",
   );
   assert.deepEqual(againState.history, state.history);
   assert.deepEqual(againState.confirmed, { feed: "2026-12-15" });
@@ -482,6 +482,107 @@ test("care POST path: one canonical date, malformed re-taps add and mark nothing
   // Wiring: the component applies this transition and never touches the
   // POST date itself, so no call site can reintroduce the raw string.
   const care = readFileSync("apps/web/src/lib/app/domains/moliboo/MolibooCare.svelte", "utf8");
-  assert.match(care, /applyCareResult\(history, confirmed, result\)/);
+  assert.match(care, /applyCareResult\(history, confirmed, result, today\)/);
   assert.doesNotMatch(care, /result\.performedAt/);
+});
+
+test("care POST honesty: another valid day, padded and unknown actions claim nothing", async () => {
+  // Review 6364281752 caveats, through recordCare and the component's
+  // transition: a strictly valid 9999-12-31 was inserted while the notice
+  // said today, and a padded action matched no button. No plausibility
+  // range is invented here — a date either is the UTC day the page derives
+  // done from, or it is not.
+  const TODAY = "2026-12-15";
+  const older: CareEntry = { action: "play", performedAt: "2026-12-14", createdAt: "2026-12-14T08:00:00.000Z", unreadable: false };
+  const post = (performedAt: unknown, created = true, action: unknown = "feed") =>
+    fake({ [`POST /v1/me/moliboos/${ID}/care`]: { instanceId: ID, action, performedAt, created, bonding } });
+  const tapThrice = async (f: ReturnType<typeof fake>) => {
+    const api = createMolibooApi(f.session);
+    let state = { history: [older], confirmed: {} as Record<string, string>, notice: "" };
+    const totals: number[] = [];
+    for (let tap = 0; tap < 3; tap++) {
+      const result = await api.recordCare(ID, "feed");
+      totals.push(result.bonding.totalCareActions, result.bonding.totalCareDays);
+      state = applyCareResult(state.history, state.confirmed, result, TODAY);
+    }
+    assert.equal(f.calls.length, 3);
+    // The server totals arrive as sent on every answer, whatever the day.
+    assert.deepEqual(totals, [27, 12, 27, 12, 27, 12]);
+    return state;
+  };
+
+  // Yesterday, tomorrow and the far future, created and already-recorded:
+  // the notice names the server's date, never the day on screen, and three
+  // taps insert no local row (the loaded page is the server's cursor read;
+  // a reload shows the real row in its real place) and confirm nothing.
+  for (const [date, label, created] of [
+    ["2026-12-14", "14 December 2026", true],
+    ["2026-12-16", "16 December 2026", true],
+    ["9999-12-31", "31 December 9999", true],
+    ["9999-12-31", "31 December 9999", false],
+    ["2026-12-14", "14 December 2026", false],
+  ] as const) {
+    const state = await tapThrice(post(date, created));
+    assert.deepEqual(state.history, [older], date);
+    assert.deepEqual(state.confirmed, {}, date);
+    assert.deepEqual([...careDoneOn(state.history, TODAY)], [], date);
+    assert.ok(state.notice.includes(label), state.notice);
+    assert.match(state.notice, /not the day this page is showing/);
+    assert.match(state.notice, created ? /recorded this care for/ : /already recorded for/);
+    assert.doesNotMatch(state.notice, /today/i);
+  }
+
+  // The day on screen still works exactly as before, padded action and
+  // all: one canonical row over three taps, button done, honest notice.
+  const padded = await tapThrice(post(TODAY, true, "  feed  "));
+  assert.deepEqual(padded.history, [
+    { action: "feed", performedAt: TODAY, createdAt: "", unreadable: false },
+    older,
+  ]);
+  assert.deepEqual(padded.confirmed, { feed: TODAY });
+  assert.deepEqual([...careDoneOn(padded.history, TODAY)], ["feed"]);
+  assert.equal(padded.notice, "Fed. That is today looked after.");
+  const already = applyCareResult(
+    padded.history, {}, await createMolibooApi(post(TODAY, false, " feed ").session).recordCare(ID, "feed"), TODAY,
+  );
+  assert.deepEqual(already.history, padded.history);
+  assert.match(already.notice, /Already fed today — once a day is enough/);
+
+  // Trimming manufactures no match: unknown, near-miss, prototype-shaped
+  // and app-only chat answers to a web POST mark no button and accumulate
+  // nothing over three taps, even dated the day on screen.
+  for (const action of ["dance", "  dance  ", " feedx ", "Feed", "__proto__", "toString", "chat", " chat "]) {
+    const state = await tapThrice(post(TODAY, true, action));
+    assert.deepEqual(state.history, [older], action);
+    assert.deepEqual(state.confirmed, {}, action);
+    assert.deepEqual([...careDoneOn(state.history, TODAY)], [], action);
+    assert.match(state.notice, /cannot match to Feed, Play or Groom/);
+    assert.doesNotMatch(state.notice, /today/i);
+  }
+
+  // The read boundary canonicalises the same known set, so a padded loaded
+  // row marks its button done while an unknown row stays verbatim.
+  const read = fake({
+    [`/v1/me/moliboos/${ID}/care?limit=20`]: {
+      instanceId: ID,
+      actions: [
+        { action: " groom ", performedAt: TODAY, createdAt: "" },
+        { action: " dance ", performedAt: TODAY, createdAt: "" },
+        { action: " chat ", performedAt: TODAY, createdAt: "" },
+      ],
+      nextCursor: "cursor-9", hasMore: true,
+    },
+  });
+  const page = await createMolibooApi(read.session).careHistory(ID);
+  assert.deepEqual(page.actions.map((a) => a.action), ["groom", " dance ", "chat"]);
+  assert.equal(page.nextCursor, "cursor-9");
+
+  // Wiring: the care path assigns the server totals, passes the same today
+  // the done buttons derive from, and never touches the history cursor.
+  const care = readFileSync("apps/web/src/lib/app/domains/moliboo/MolibooCare.svelte", "utf8");
+  const careFn = care.slice(care.indexOf("async function care("), care.indexOf("onMount("));
+  assert.match(careFn, /bonding = result\.bonding;/);
+  assert.match(careFn, /applyCareResult\(history, confirmed, result, today\)/);
+  assert.doesNotMatch(careFn, /nextCursor|hasMore/);
+  assert.match(care, /careDoneOn\(history, today\)/);
 });

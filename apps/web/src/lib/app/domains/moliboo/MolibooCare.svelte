@@ -110,8 +110,12 @@
       const result = await api.recordCare(instanceId, action);
       bonding = result.bonding;
       // One canonical POST date for confirmed, the duplicate check and
-      // any inserted row; an unreadable date marks and adds nothing.
-      const applied = applyCareResult(history, confirmed, result);
+      // any inserted row, judged against the same UTC today the done
+      // buttons above derive from; an unreadable date, a valid date for
+      // another day, or an unmatched action marks and adds nothing.
+      // Totals above are the server's as sent; the history cursor is
+      // not this path's to touch.
+      const applied = applyCareResult(history, confirmed, result, today);
       history = applied.history;
       confirmed = applied.confirmed;
       notice = applied.notice;
