@@ -137,6 +137,8 @@
   {#if errors[key]}<p class="inline-error" role="alert">{errors[key]}</p>{/if}
 {/snippet}
 
+<!-- Style scope only (display: contents in styles/surfaces.css): no box, no layout change. -->
+<div class="settings-families">
 {#if actionError}<p class="inline-error" role="alert">{actionError}</p>{/if}
 {#if notice}<p class="inline-notice" role="status">{notice}</p>{/if}
 
@@ -322,22 +324,4 @@
   {/if}
 </section>
 {/if}
-
-<style>
-  .setting-anchor { scroll-margin-top: 96px; }
-  .setting-anchor:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-m); }
-  select, input[type="time"] {
-    min-height: 44px; max-width: 100%; padding-inline: 10px;
-    color: var(--text-1); background: var(--surface);
-    border: 1px solid var(--separator); border-radius: 12px; font: inherit;
-  }
-  .times { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .read {
-    min-height: 44px; min-width: 44px; padding-inline: 14px; font: inherit;
-    color: var(--text-1); background: var(--surface);
-    border: 1px solid var(--separator); border-radius: 999px; cursor: pointer;
-  }
-  .policy { padding-block: 8px; color: var(--text-2); overflow-wrap: anywhere; }
-  .policy h4 { color: var(--text-1); margin-block: 14px 6px; }
-  .policy p { margin-block: 6px; white-space: pre-line; }
-</style>
+</div>

@@ -116,6 +116,8 @@
   }
 </script>
 
+<!-- Style scope only (display: contents in styles/surfaces.css): no box, no layout change. -->
+<div class="in-mail">
 {#if params.id}
   <button class="button secondary small" type="button" onclick={() => go("in-mail")}>Back to In-Mail</button>
   {#if detailError && !detail}
@@ -343,27 +345,4 @@
     {/if}
   {/if}
 {/if}
-
-<style>
-  .mail, .msg { display: grid; gap: 12px; }
-  .mail { margin-top: 14px; }
-  .msg { background: var(--surface); border: 1px solid var(--separator); border-radius: var(--radius-m); padding: 14px; margin-top: 10px; overflow-wrap: anywhere; }
-  .msg header { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
-  .body { white-space: pre-wrap; margin: 0; color: var(--text-1); }
-  .clamp { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-  .meta, .note { color: var(--text-2); font-size: .9rem; margin: 0; }
-  .err { color: var(--danger); }
-  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-block: 10px; }
-  .grow { flex: 1 1 200px; }
-  .field { display: grid; gap: 6px; font-weight: 600; }
-  input, textarea, select { min-height: 44px; padding: 10px 12px; border: 1px solid var(--separator); border-radius: var(--radius-s); background: var(--surface); color: var(--text-1); font: inherit; box-sizing: border-box; max-width: 100%; }
-  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 10px; }
-  .tabs button { min-height: 44px; padding: 0 14px; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); color: var(--text-1); font: inherit; cursor: pointer; }
-  .tabs button.on { background: var(--tint); border-color: var(--accent); font-weight: 700; }
-  .thread { display: grid; gap: 4px; width: 100%; text-align: start; min-height: 44px; padding: 14px; margin-top: 8px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface); color: var(--text-1); font: inherit; cursor: pointer; box-sizing: border-box; overflow-wrap: anywhere; }
-  .thread:hover { background: var(--elevated); }
-  .thread .unread { font-weight: 800; }
-  .preview { color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .who { border: 0; background: none; color: var(--accent-strong); font: inherit; font-weight: 700; padding: 0; cursor: pointer; min-height: 44px; }
-  summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
-</style>
+</div>

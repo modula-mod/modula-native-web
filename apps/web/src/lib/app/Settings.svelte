@@ -533,16 +533,3 @@
   <button class="button danger-outline" type="button" onclick={onSignOut}>Sign out</button>
 </div>
 
-<style>
-  .setting-results { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-  .setting-results button {
-    display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: space-between;
-    width: 100%; min-height: 48px; padding: 10px 16px; text-align: start;
-    border: 1px solid var(--separator); border-radius: var(--radius-m);
-    background: var(--surface); color: var(--text-1); font-weight: 620;
-  }
-  .setting-results button:hover { border-color: var(--accent); }
-  .setting-results small { color: var(--text-3); font-weight: 500; }
-  .setting-anchor { scroll-margin-top: 96px; }
-  .setting-anchor:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-m); }
-</style>

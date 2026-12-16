@@ -470,31 +470,3 @@
   </section>
 {/if}
 
-<style>
-  .compose { display: grid; gap: 18px; padding: 20px 18px 48px; max-width: 720px; margin-inline: auto; }
-  .who, .quiet { color: var(--text-2); font-size: 0.94rem; line-height: 1.45; }
-  .break { overflow-wrap: anywhere; }
-  .warn { color: var(--warning); font-size: 0.94rem; }
-  .domain-card { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--separator);
-    border-radius: var(--radius-l); background: var(--surface); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
-  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-  .spread { justify-content: space-between; }
-  .grow { flex: 1; min-width: 200px; }
-  .centred-row { display: flex; justify-content: center; }
-  .check { display: flex; gap: 10px; align-items: center; min-height: 44px; font-weight: 650; }
-  .check input { width: 20px; height: 20px; accent-color: var(--accent); }
-  .chip-button { min-height: 44px; padding: 0 14px; border: 1px solid var(--separator);
-    border-radius: 999px; background: var(--surface); color: var(--text-1); font-weight: 650; }
-  .chip-button.on { background: var(--tint); border-color: var(--accent); }
-  .file { position: relative; cursor: pointer; justify-self: start; }
-  .file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-  .file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .preview { max-width: 100%; max-height: 360px; object-fit: contain;
-    border-radius: var(--radius-m); justify-self: start; }
-  .scheduled { display: grid; gap: 12px; }
-  .scheduled h3 { margin: 0; }
-  .item { display: grid; gap: 6px; padding: 14px 0; border-block-end: 1px solid var(--separator); }
-  .item p, .domain-card p { margin: 0; overflow-wrap: anywhere; }
-  small { color: var(--text-3); }
-</style>
