@@ -400,3 +400,62 @@ test("game achievements API is one encoded read; surface stays honest", async ()
   assert.doesNotMatch(gubic, />\s*(Play|Continue|Resume|Install|Download|Join|Open game)\s*</);
   assert.doesNotMatch(gubic, /setInterval|setTimeout/);
 });
+
+test("game detail API: mismatched gameId is an isolated error, never the opened game", async () => {
+  const calls: string[] = [];
+  const make = (record: unknown) => createGubicApi({
+    authedJson: async <T>(path: string) => { calls.push(path); return record as T; },
+    authedFetch: async () => { throw new Error("no write in this slice"); },
+  });
+  // The listing that opened the door, as the place holds it.
+  const listing = [{ gameId: "a b", title: "A B" }, { gameId: "other", title: "Other" }];
+  // An exact raw match resolves verbatim; only the path is encoded.
+  const detail = await make({ gameId: "a b", title: "A B", genre: "Puzzle" }).game("a b");
+  assert.equal(detail.gameId, "a b");
+  assert.equal(detail.title, "A B");
+  assert.deepEqual(calls, ["/v1/gubic/games/a%20b"]);
+  // Another game, a case-only difference, a padded id either way, the
+  // encoded form instead of the raw id, and an empty, blank, missing or
+  // non-string id are all unreadable here: each must reject into the
+  // isolated detail error, never resolve as the opened game or as empty.
+  for (const record of [
+    { gameId: "other", title: "Other" },
+    { gameId: "A b", title: "A B" },
+    { gameId: " a b ", title: "A B" },
+    { gameId: "a b ", title: "A B" },
+    { gameId: "a%20b", title: "A B" },
+    { gameId: "", title: "A B" },
+    { gameId: "   ", title: "A B" },
+    { title: "A B" },
+    { gameId: 7, title: "A B" },
+    null, [], "a b",
+  ])
+    await assert.rejects(() => make(record).game("a b"),
+      /game record this page could not read/, JSON.stringify(record));
+  // A padded id opened is not trimmed into a match either.
+  await assert.rejects(() => make({ gameId: "a b", title: "A B" }).game(" a b "),
+    /game record this page could not read/);
+  // Nothing was refetched or written, and the listing is untouched.
+  assert.ok(calls.every((c) => c.startsWith("/v1/gubic/games/")));
+  assert.deepEqual(listing,
+    [{ gameId: "a b", title: "A B" }, { gameId: "other", title: "Other" }]);
+  // No DOM harness exists in this repo, so the place transition is pinned
+  // in source: a failed detail sets only its own error, assigns neither
+  // the games nor the library nor the achievements behind it, and the
+  // error branch (with retry) comes before loading or any rendered game.
+  const gubic = readFileSync("apps/web/src/lib/app/domains/library/GubicPlace.svelte", "utf8");
+  const load = gubic.slice(gubic.indexOf("async function loadDetail(gameId"),
+    gubic.indexOf("function closeDetail()"));
+  assert.match(load, /detailAchievementRequests\.begin\(\);/);
+  assert.match(load, /const current = detailRequests\.begin\(\);/);
+  assert.match(load, /catch \(e\) \{ if \(current\(\)\) detailError = appErrorMessage\(e\); \}/);
+  assert.doesNotMatch(load, /\b(gubic|library|achievements|tab|category|query)\s*=[^=]/);
+  const close = gubic.slice(gubic.indexOf("function closeDetail()"),
+    gubic.indexOf("onMount("));
+  assert.match(close, /detailRequests\.begin\(\); detailAchievementRequests\.begin\(\);/);
+  assert.match(gubic,
+    /onMount\(\(\) => \(\) => \{[^}]*detailRequests\.begin\(\); detailAchievementRequests\.begin\(\);/);
+  assert.ok(gubic.indexOf("This game did not load")
+    < gubic.indexOf('loadingLabel="Loading this game"'));
+  assert.match(gubic, /retry=\{\(\) => loadDetail\(detailId\)\}/);
+});

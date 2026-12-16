@@ -336,11 +336,21 @@ export function createGubicApi(session: SessionLike) {
     achievements: async () => normalizeGubicAchievements(
       await session.authedJson<unknown>("/v1/gubic/me/achievements")),
     // Read fresh on open, never polled; a record this page cannot read is
-    // an error, never an empty game.
+    // an error, never an empty game. The response gameId must be exactly
+    // the id opened, raw against raw: the path alone is encoded, and the
+    // contract str helper rejects blanks but returns the value untrimmed,
+    // so a case or whitespace difference is a mismatch, never silently
+    // made equal. Doors only open an id the server itself listed, so an
+    // exact check rejects no legitimately canonicalised listing. A record
+    // for another game is unreadable here, so it lands in the isolated
+    // detail error with retry rather than rendering as the opened game or
+    // as an empty one, and the listing behind it stays intact. The
+    // sequencer in the place still guards races between requests.
     game: async (gameId: string): Promise<GubicGameDetail> => {
       const detail = normalizeGubicGameDetail(
         await session.authedJson<unknown>(`/v1/gubic/games/${enc(gameId)}`));
-      if (!detail) throw new Error("modula sent a game record this page could not read.");
+      if (!detail || detail.gameId !== gameId)
+        throw new Error("modula sent a game record this page could not read.");
       return detail;
     },
     // Load on open beside a loaded listing, never polled; a record this
