@@ -36,7 +36,10 @@ const who = (m: ChatMessage) => m.isOwn ? "you" : m.sender.id || m.sender.handle
 /** A run is consecutive messages from one sender on one day, each within
  *  five minutes of the one before; the joined corners tighten to 8, the
  *  avatar and meta sit on its last bubble. A longer pause starts a new
- *  run, so an earlier time is never hidden behind a whole day of bubbles. */
+ *  run, so an earlier time is never hidden behind a whole day of bubbles.
+ *  The five minutes are between neighbours, honestly: a steady chain
+ *  (10:00, 10:04, 10:08) stays one run spanning longer, meta on its
+ *  last bubble. Midnight always breaks a run, even within five. */
 export const joins = (a?: ChatMessage, b?: ChatMessage) => {
   const x = a && at(a.sentAt), y = b && at(b.sentAt);
   if (!a || !b || !x || !y || who(a) !== who(b)) return false;

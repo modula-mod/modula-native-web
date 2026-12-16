@@ -63,3 +63,28 @@ test("R3 unread is read aloud, targets are 44px, mail reply stays in flow", () =
   assert.ok(!/\.reply \{[^}]*position: (sticky|fixed)/.test(mail));
   assert.ok(mail.includes("await api.reply(t.id, replyBody, key)"));
 });
+
+test("R3 midnight breaks a run even within five minutes", () => {
+  // Local wall-clock times, so the day boundary is real in any timezone.
+  const local = (day: number, h: number, m: number) =>
+    new Date(2026, 11, day, h, m).toISOString();
+  assert.equal(joins(msg({ sentAt: local(16, 23, 58) }),
+    msg({ sentAt: local(17, 0, 2) })), false);
+  assert.equal(joins(msg({ sentAt: local(16, 23, 55) }),
+    msg({ sentAt: local(16, 23, 59) })), true);
+});
+test("R3 chain semantics: neighbours within five minutes can span longer", () => {
+  const local = (m: number) => new Date(2026, 11, 16, 10, m).toISOString();
+  const chain = [0, 4, 8, 12].map((m, i) => msg({ id: `c${i}`, sentAt: local(m) }));
+  // Each neighbour pair joins, so this is one 12-minute run whose meta
+  // sits on the last bubble; first-to-last alone would not join.
+  for (let i = 1; i < chain.length; i++) assert.equal(joins(chain[i - 1], chain[i]), true);
+  assert.equal(joins(chain[0], chain[3]), false);
+});
+test("R3 chats grid shrinks to the viewport and unread time is text-1", () => {
+  const chats = readFileSync("apps/web/src/lib/app/domains/chats/Chats.svelte", "utf8");
+  assert.match(chats, /\.chats \{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  // accent-strong time was 4.37:1 light / 3.82:1 dark on canvas;
+  // existing text-1 measures 17.09:1 / 16.12:1, no new colour.
+  assert.match(chats, /\.row\.unread \.when \{[^}]*color: var\(--text-1\)/);
+});

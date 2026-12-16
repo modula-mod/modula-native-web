@@ -742,7 +742,9 @@
   .row-top strong { font-weight: 500; overflow-wrap: anywhere; }
   .row.unread .row-title, .row.unread strong { font-weight: 700; }
   .when { margin-inline-start: auto; flex: none; color: var(--text-3); font-size: 0.75rem; }
-  .row.unread .when { color: var(--accent-strong); font-weight: 700; }
+  /* Unread time in text-1, not accent-strong (4.37:1 light / 3.82:1
+     dark on canvas): bold plus the accent badge still mark unread. */
+  .row.unread .when { color: var(--text-1); font-weight: 700; }
   .mark { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--text-1) 8%, transparent); color: var(--text-2); font-size: 0.6875rem; font-weight: 650; }
   .preview { margin: 1px 0 0; color: var(--text-2); font-size: 0.9375rem; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .row.unread .preview { color: var(--text-1); }
