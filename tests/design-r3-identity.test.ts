@@ -96,3 +96,38 @@ test("no fakes, lowercase modula, identity not profile on screen", () => {
   assert.match(page, /resolveMedia\(uri/); // real cover, authed loader
   assert.ok(!extra.includes("border: 1px solid var(--separator);\n    border-radius: var(--radius-m)"));
 });
+
+test("review 6362749609: blur pinned-only, safety in block, measured bio", () => {
+  // No wash at rest; the fade and filter exist only on the pinned shelf,
+  // which out-stacks the chrome head fade (z-chrome 20) below its row.
+  assert.ok(!/\.shelf::before/.test(page));
+  assert.match(page, /\.shelf\.pinned::before/);
+  assert.match(page, /z-index: 21/);
+  assert.match(page, /border-block-end: 0\.5px solid var\(--separator\)/);
+  assert.match(page, /getBoundingClientRect\(\)\.top <= top \+ 0\.5/);
+  // Extra (Block/Mute, kind, links, owner doors) sits in the block,
+  // before the shelf and the post list, with a real retry.
+  assert.ok(page.indexOf("IdentityExtra.svelte") < page.indexOf('class="shelf"'));
+  assert.ok(page.indexOf("IdentityExtra.svelte") < page.indexOf("Identity content"));
+  assert.match(page, /retry=\{\(\) => \(extraAttempt \+= 1\)\}/);
+  assert.match(extra, /Focus, pages and safety/);
+  // Bio More is measured, Edit never reseeds unsaved work.
+  assert.ok(!page.includes("bio.length > 220"));
+  assert.match(page, /scrollHeight > el\.clientHeight \+ 1/);
+  assert.match(page, /ResizeObserver/);
+  assert.match(page, /if \(!editing\) onEdit\(\)/);
+});
+
+test("review 6362749609: 44px floors, reduced motion, dialog close", () => {
+  assert.match(page, /min-inline-size: 44px/);
+  assert.match(page, /\.meta a \{[^}]*min-block-size: 44px/);
+  assert.ok(!page.includes('behavior: "smooth"'));
+  assert.match(page, /data-reduce-motion/);
+  assert.match(page, /prefers-reduced-motion: reduce/);
+  assert.match(page, /viewSheet\?\.close\(\)\}>Close</);
+  assert.match(page, /shelfEl\?\.scrollIntoView/); // metric door
+  assert.match(page, /personRow\.isVerified/);
+  assert.match(page, /surface\.go\("moliboo"\)/);
+  assert.match(page, /metric static/);
+  assert.ok(!page.includes('label.split(" · ")'));
+});

@@ -76,6 +76,11 @@
 
   let wide = $state(false);
   let bioOpen = $state(false);
+  let bioOverflow = $state(false);
+  let bioEl = $state<HTMLElement | null>(null);
+  let shelfEl = $state<HTMLElement | null>(null);
+  let shelfPinned = $state(false);
+  let extraAttempt = $state(0);
   let copied = $state(false);
   let coverSrc = $state<string | null>(null);
   let viewSheet = $state<HTMLDialogElement | null>(null);
@@ -85,12 +90,44 @@
     const apply = () => (wide = query.matches);
     apply();
     query.addEventListener("change", apply);
-    return () => query.removeEventListener("change", apply);
+    // The progressive edge exists only once the shelf is actually pinned:
+    // at rest a hairline stands and nothing washes the first post. Sticky
+    // top is read from the computed style, so safe-area stays honest.
+    let queued = false;
+    const checkPinned = () => {
+      queued = false;
+      if (!shelfEl) return;
+      const top = Number.parseFloat(getComputedStyle(shelfEl).top) || 0;
+      shelfPinned = shelfEl.getBoundingClientRect().top <= top + 0.5;
+    };
+    const queue = () => { if (!queued) { queued = true; requestAnimationFrame(checkPinned); } };
+    checkPinned();
+    addEventListener("scroll", queue, { passive: true });
+    addEventListener("resize", queue);
+    return () => {
+      query.removeEventListener("change", apply);
+      removeEventListener("scroll", queue);
+      removeEventListener("resize", queue);
+    };
+  });
+
+  // More stands exactly when the clamp hides something — measured, never
+  // guessed from character count (a short bio still clamps at 320px).
+  $effect(() => {
+    const el = bioEl;
+    if (!el || !identity.bio) { bioOverflow = false; return; }
+    if (bioOpen) return;
+    const measure = () => (bioOverflow = el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
   });
 
   // The real cover, authed like every other image; a failed cover keeps the
   // identity's own aurora rather than an error banner over the hero.
   $effect(() => {
+    void identity.handle; // a new identity reseeds cover and bio state
     const uri = identity.coverUri;
     coverSrc = null;
     bioOpen = false;
@@ -116,10 +153,23 @@
     } catch { /* clipboard refused: the handle is still right there */ }
   }
 
+  // JS scrolling honours both the OS setting and modula's own.
+  const motion = (): ScrollBehavior =>
+    matchMedia("(prefers-reduced-motion: reduce)").matches ||
+    document.documentElement.hasAttribute("data-reduce-motion") ? "auto" : "smooth";
+
   function pickTab(id: string, event: Event) {
     onTab(id);
     (event.currentTarget as HTMLElement)
-      .scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+      .scrollIntoView({ inline: "center", block: "nearest", behavior: motion() });
+  }
+
+  // A metric is a door to its shelf: bring the shelf itself into view,
+  // never centre the number that was tapped.
+  function pickMetric(id: string) {
+    onTab(id);
+    requestAnimationFrame(() =>
+      shelfEl?.scrollIntoView({ block: "start", behavior: motion() }));
   }
 
   function chooseView(nextView: string, nextSort: string) {
@@ -128,10 +178,12 @@
   }
 
   function startEdit() {
-    onEdit();
+    // Already editing: only travel to the form. Reseeding here silently
+    // threw away typed, unsaved changes.
+    if (!editing) onEdit();
     requestAnimationFrame(() =>
       document.getElementById("identity-edit-form")
-        ?.scrollIntoView({ block: "center", behavior: "smooth" }));
+        ?.scrollIntoView({ block: "center", behavior: motion() }));
   }
 </script>
 
@@ -196,8 +248,8 @@
       </p>
     {/if}
     {#if identity.bio}
-      <p class="bio" class:open={bioOpen} dir="auto">{identity.bio}</p>
-      {#if identity.bio.length > 220}
+      <p class="bio" class:open={bioOpen} dir="auto" bind:this={bioEl}>{identity.bio}</p>
+      {#if bioOverflow || bioOpen}
         <button class="more" type="button" aria-expanded={bioOpen} onclick={() => (bioOpen = !bioOpen)}>
           {bioOpen ? "Less" : "More"}
         </button>
@@ -218,17 +270,33 @@
       <section class="affiliations" aria-label="Affiliated with">
         <h3>Affiliated with</h3>
         {#each identity.affiliations as label (label)}
-          {@const [name, ...rest] = label.split(" · ")}
+          <!-- The normaliser keeps one gated label string; splitting it on
+               the separator mangles a name that contains it, and there is
+               no handle here to tap to (integrator: api.ts). -->
           <p class="affiliation">
-            <span class="mark" aria-hidden="true">{name.charAt(0).toUpperCase()}</span>
-            <span class="affiliation-copy">
-              <strong><bdi>{name}</bdi></strong>
-              {#if rest.length}<small><bdi>{rest.join(" · ")}</bdi></small>{/if}
-            </span>
+            <span class="mark" aria-hidden="true">{label.charAt(0).toUpperCase()}</span>
+            <span class="affiliation-copy"><strong><bdi>{label}</bdi></strong></span>
           </p>
         {/each}
       </section>
     {/if}
+
+    <!-- Kind, links, about, safety and the owner's doors live in the
+         identity block itself — never after the post list, where Block
+         and Mute were effectively unreachable on a busy identity. -->
+    {#key extraAttempt}
+      {#await import("./IdentityExtra.svelte") then module}
+        {@const IdentityExtra = module.default}
+        <IdentityExtra {...surface} handle={identity.handle} {own} />
+      {:catch}
+        <SectionState
+          kind="error"
+          title="Part of this identity did not load"
+          message="Safety and about could not be fetched. The rest of this identity still works."
+          retry={() => (extraAttempt += 1)}
+        />
+      {/await}
+    {/key}
 
     <div class="metrics" style="--cells:{metrics.length}">
       {#each metrics as metric (metric.id)}
@@ -236,18 +304,24 @@
           <button
             class="metric" class:on={tab === metric.tab} type="button"
             aria-label="{metric.value.toLocaleString('en-GB')} {metric.label} — open {metric.label}"
-            onclick={(e) => pickTab(metric.tab ?? "posts", e)}
+            onclick={() => pickMetric(metric.tab ?? "posts")}
           >
             <strong>{metric.value.toLocaleString("en-GB")}</strong><small>{metric.label}</small>
             {#if tab === metric.tab}<span class="tick" aria-hidden="true"></span>{/if}
           </button>
         {:else}
-          <span class="metric">
+          <span class="metric static">
             <strong>{metric.value.toLocaleString("en-GB")}</strong><small>{metric.label}</small>
           </span>
         {/if}
       {/each}
     </div>
+
+    {#if own}
+      <button class="door" type="button" onclick={() => surface.go("moliboo")}>
+        <span>Your Moliboo</span><span aria-hidden="true">›</span>
+      </button>
+    {/if}
 
     {#if own && owned.length > 1}
       <details class="owned">
@@ -299,7 +373,7 @@
     {/if}
   </div>
 
-  <div class="shelf">
+  <div class="shelf" class:pinned={shelfPinned} bind:this={shelfEl}>
     <div class="tabs" role="tablist" aria-label="Identity">
       {#each shelves as shelf (shelf.id)}
         <button
@@ -326,6 +400,10 @@
     class="sheet" bind:this={viewSheet} aria-label="View"
     onclick={(e) => { if (e.target === viewSheet) viewSheet?.close(); }}
   >
+    <div class="sheet-head">
+      <h3>View</h3>
+      <button class="glass" type="button" onclick={() => viewSheet?.close()}>Close</button>
+    </div>
     <div class="sheet-rows">
       <h3>Show</h3>
       {#each IDENTITY_VIEWS as option (option.id)}
@@ -356,7 +434,7 @@
               onclick={() => personRow.handle && surface.onIdentity(personRow.handle)}>
               <Avatar identity={personRow} size={44} />
               <span class="person-copy">
-                <strong><bdi>{personRow.displayName}</bdi></strong>
+                <strong class="person-name"><bdi>{personRow.displayName}</bdi>{#if personRow.isVerified}<span class="verified small" role="img" aria-label="Verified"><Icon name="check" size={11} /></span>{/if}</strong>
                 <small>@{personRow.handle}{personRow.affiliations.length ? ` · ${personRow.affiliations[0]}` : ""}</small>
                 {#if personRow.bio}<small class="person-bio"><bdi>{personRow.bio}</bdi></small>{/if}
               </span>
@@ -403,18 +481,6 @@
     {/if}
   </section>
 
-  <div class="extra-slot">
-    {#await import("./IdentityExtra.svelte") then module}
-      {@const IdentityExtra = module.default}
-      <IdentityExtra {...surface} handle={identity.handle} {own} />
-    {:catch}
-      <SectionState
-        kind="error"
-        title="Part of this identity did not load"
-        message="That extra section could not be fetched. The rest of this identity still works."
-      />
-    {/await}
-  </div>
 </section>
 
 <style>
@@ -519,15 +585,15 @@
   }
   .bio.open { display: block; }
   .more {
-    min-block-size: 44px; padding: 0; border: 0; background: none; cursor: pointer;
+    min-block-size: 44px; min-inline-size: 44px; padding: 0; border: 0; background: none; cursor: pointer;
     font: inherit; font-size: 0.9375rem; font-weight: 600; color: var(--accent-strong);
   }
   .meta {
     display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 8px 0 0;
     color: var(--text-2); font-size: 0.9375rem;
   }
-  .meta span { display: inline-flex; gap: 6px; align-items: center; min-block-size: 32px; }
-  .meta a { color: var(--accent-strong); font-weight: 600; overflow-wrap: anywhere; }
+  .meta span { display: inline-flex; gap: 6px; align-items: center; min-block-size: 44px; }
+  .meta a { display: inline-flex; align-items: center; min-block-size: 44px; color: var(--accent-strong); font-weight: 600; overflow-wrap: anywhere; }
   .badges { margin: 8px 0 0; color: var(--text-2); font-size: 0.8125rem; font-weight: 600; }
   .affiliations { margin-block-start: 18px; }
   .affiliations h3 {
@@ -541,7 +607,6 @@
   }
   .affiliation-copy { display: grid; min-inline-size: 0; }
   .affiliation-copy strong { font-size: 0.9375rem; }
-  .affiliation-copy small { color: var(--text-2); font-size: 0.75rem; }
   .metrics {
     display: grid; grid-template-columns: repeat(var(--cells), minmax(0, 1fr));
     margin-block-start: 16px;
@@ -552,6 +617,16 @@
     font: inherit; color: var(--text-1); text-align: start;
   }
   button.metric { cursor: pointer; }
+  /* Modules has no shelf to open, so it never dresses as a door. */
+  .metric.static strong { color: var(--text-2); font-weight: 600; }
+  .door {
+    display: flex; align-items: center; justify-content: space-between;
+    inline-size: 100%; min-block-size: 52px; padding: 0 4px; margin-block-start: 6px;
+    border: 0; border-block-end: 0.5px solid var(--separator); background: none;
+    font: inherit; font-size: 0.9375rem; font-weight: 600; color: var(--text-1); cursor: pointer;
+  }
+  .verified.small { inline-size: 17px; block-size: 17px; flex: none; }
+  .person-name { display: inline-flex; align-items: center; gap: 6px; min-inline-size: 0; }
   .metric strong { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.01em; }
   .metric small { font-size: 0.6875rem; color: var(--text-2); }
   .tick {
@@ -585,24 +660,30 @@
   .error { color: var(--danger); font-weight: 600; }
   .padded { padding-inline: var(--inset); }
 
-  /* One quiet row of words, pinned under the chrome head. The backdrop
-     holds through the row, then a 56px progressive fade is the edge —
-     no hard line, and never a filter over View/Edit. */
+  /* One quiet row of words. At rest: canvas and a 0.5 hairline, no wash
+     over the first post. Pinned only: the backdrop holds full strength
+     through the row, then a 56px progressive fade is the edge. The shelf
+     sticks below the chrome row and out-stacks its 34px fade (z-chrome
+     20), so the head can never wash the tabs or View/Edit; the filter is
+     behind the row, never over the capsules. */
   .shelf {
-    position: sticky; top: calc(56px + env(safe-area-inset-top)); z-index: 10;
+    position: sticky; top: calc(56px + env(safe-area-inset-top)); z-index: 21;
+    scroll-margin-top: calc(56px + env(safe-area-inset-top));
     display: flex; align-items: center; gap: 8px;
     margin-block-start: 14px; padding-inline: var(--inset) 12px;
+    background: var(--canvas); border-block-end: 0.5px solid var(--separator);
   }
-  .shelf::before {
+  .shelf.pinned { background: none; border-block-end-color: transparent; }
+  .shelf.pinned::before {
     content: ""; position: absolute; inset: 0 0 -56px; z-index: -1; pointer-events: none;
     background: linear-gradient(
-      color-mix(in srgb, var(--canvas) 94%, transparent) 44%,
-      color-mix(in srgb, var(--canvas) 72%, transparent) 68%,
-      color-mix(in srgb, var(--canvas) 35%, transparent) 86%, transparent);
+      color-mix(in srgb, var(--canvas) 94%, transparent) calc(100% - 56px),
+      color-mix(in srgb, var(--canvas) 72%, transparent) calc(100% - 34px),
+      color-mix(in srgb, var(--canvas) 35%, transparent) calc(100% - 14px), transparent);
     -webkit-backdrop-filter: blur(14px) saturate(var(--glass-saturate));
     backdrop-filter: blur(14px) saturate(var(--glass-saturate));
-    mask-image: linear-gradient(var(--black) 48%, transparent);
-    -webkit-mask-image: linear-gradient(var(--black) 48%, transparent);
+    mask-image: linear-gradient(var(--black) calc(100% - 56px), transparent);
+    -webkit-mask-image: linear-gradient(var(--black) calc(100% - 56px), transparent);
   }
   .tabs {
     display: flex; gap: 18px; flex: 1; min-inline-size: 0; overflow-x: auto;
@@ -610,7 +691,8 @@
   }
   .tabs::-webkit-scrollbar { display: none; }
   .tabs button {
-    flex: none; display: flex; align-items: center; min-block-size: 44px;
+    flex: none; display: flex; align-items: center; justify-content: center;
+    min-block-size: 44px; min-inline-size: 44px;
     padding: 0; border: 0; background: none; cursor: pointer; font: inherit;
     font-size: 0.9375rem; font-weight: 500; color: var(--text-2);
   }
@@ -630,7 +712,13 @@
     background: var(--surface); color: var(--text-1); box-shadow: var(--shadow-high);
   }
   .sheet::backdrop { background: var(--scrim); }
-  .sheet-rows { overflow-y: auto; max-block-size: inherit; padding: 18px 16px 22px; display: grid; }
+  .sheet[open] { display: flex; flex-direction: column; }
+  .sheet-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 16px 4px;
+  }
+  .sheet-head h3 { margin: 0; font-size: 1.0625rem; }
+  .sheet-rows { overflow-y: auto; min-block-size: 0; padding: 8px 16px 22px; display: grid; }
   .sheet-rows h3 {
     margin: 14px 0 4px; font-size: 0.75rem; font-weight: 600;
     letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-2);
@@ -656,7 +744,6 @@
   .person-copy small { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .follow.small { padding-inline: 16px; }
   .load-more { display: grid; justify-items: center; padding-block: 18px; }
-  .extra-slot { padding-inline: var(--inset); border-block-start: 0.5px solid var(--separator); margin-block-start: 12px; }
 
   @media (min-width: 700px) {
     .cover:not(.masthead) { block-size: 300px; }
@@ -668,23 +755,23 @@
     .glass, .follow { padding-inline: 11px; }
   }
   @media (prefers-reduced-transparency: reduce) {
-    .glass, .follow:not(.prominent), .shelf::before {
+    .glass, .follow:not(.prominent), .shelf.pinned::before {
       background: var(--surface);
       -webkit-backdrop-filter: none; backdrop-filter: none; mask-image: none;
     }
-    .shelf::before { background: var(--canvas); inset-block-end: 0; }
+    .shelf.pinned::before { background: var(--canvas); inset-block-end: 0; }
   }
   :root[data-reduce-transparency] .glass,
   :root[data-reduce-transparency] .follow:not(.prominent) {
     background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
   }
-  :root[data-reduce-transparency] .shelf::before {
+  :root[data-reduce-transparency] .shelf.pinned::before {
     background: var(--canvas); -webkit-backdrop-filter: none; backdrop-filter: none;
     mask-image: none; inset-block-end: 0;
   }
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .glass, .follow:not(.prominent) { background: var(--surface); }
-    .shelf::before { background: var(--canvas); inset-block-end: 0; mask-image: none; }
+    .shelf.pinned::before { background: var(--canvas); inset-block-end: 0; mask-image: none; }
   }
   @media (prefers-reduced-motion: reduce) {
     .tabs { scroll-behavior: auto; }
