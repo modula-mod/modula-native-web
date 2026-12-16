@@ -552,11 +552,19 @@
   .kind, .links, .safety, .panels, .row-actions {
     display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0;
   }
-  .chip {
-    padding: 0.25rem 0.65rem; border: 1px solid var(--separator);
-    border-radius: 999px; background: var(--elevated); color: var(--text-2);
-    font-size: 0.85rem; font-weight: 600;
+  /* R3: kind is a quiet line, doors are settings rows, nothing here is a
+     bordered card or a pill stack (map-3 delta 6). */
+  .chip { color: var(--text-2); font-size: 0.8125rem; font-weight: 600; }
+  .chip + .chip::before { content: "· "; }
+  .panels { display: grid; gap: 0; }
+  .panels .act {
+    display: flex; align-items: center; justify-content: space-between;
+    min-block-size: 52px; padding: 0 4px; border: 0; border-radius: 0;
+    border-block-end: 0.5px solid var(--separator); background: none;
+    font-size: 0.9375rem; text-align: start;
   }
+  .panels .act::after { content: "›"; color: var(--text-3); font-size: 1.25rem; }
+  .panels .act.on { background: none; color: var(--accent-strong); }
   .page-about { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
   .links { list-style: none; padding: 0; }
   .links a {
@@ -581,10 +589,8 @@
     outline: 3px solid var(--accent); outline-offset: 2px;
   }
   .text-act { padding: 0; border: 0; background: none; color: var(--accent-strong); }
-  .about, .domain-card {
-    border: 1px solid var(--separator); border-radius: var(--radius-m);
-    background: var(--surface); padding: 0.75rem 1rem;
-  }
+  .about { border-block-end: 0.5px solid var(--separator); }
+  .domain-card { padding-block: 0.75rem 1rem; }
   summary { min-block-size: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
   dl { display: grid; gap: 0.6rem; margin: 0.5rem 0 0; }
   dl div { display: grid; grid-template-columns: minmax(7rem, 10rem) 1fr; gap: 0.75rem; }

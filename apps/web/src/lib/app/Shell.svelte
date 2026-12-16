@@ -30,11 +30,8 @@
     appErrorMessage,
     createAppApi,
     followButtonLabel,
-    identityFieldVisible,
-    longDate,
     relativeTime,
     savedFeedMode,
-    safeWebUrl,
     themeFromAppearance,
     unreadCount,
     withFollowResult,
@@ -1127,180 +1124,36 @@
         />
       {:else}
         {@const ownIdentity = identity.handle === myHandle}
-        {@const showLocation = identityFieldVisible(identity.locationVisibility, ownIdentity, identity.isFollowing)}
-        {@const website = identityFieldVisible(identity.websiteVisibility, ownIdentity, identity.isFollowing) ? safeWebUrl(identity.website) : null}
-        <section class="identity">
-          <div class="identity-cover" aria-hidden="true"></div>
-          <div class="identity-head">
-            <span class="identity-avatar"><Avatar {identity} size={88} /></span>
-            <div class="identity-actions">
-              {#if identity.handle === myHandle}
-                <button class="button secondary small" type="button" onclick={() => go("moliboo")}>
-                  <Icon name="moliboo" size={17} /> Moliboo
-                </button>
-                <button class="button secondary small" type="button" onclick={() => go("settings")}>
-                  <Icon name="settings" size={17} /> Settings
-                </button>
-                <button class="button secondary small" type="button" aria-pressed={!editing} onclick={() => (editing=false)}>View</button>
-                <button class="button primary small" type="button" aria-pressed={editing} onclick={startEditing}>Edit</button>
-              {:else if identity.id}
-                <button
-                  class="button small"
-                  class:primary={identity.followState === "none"}
-                  class:secondary={identity.followState !== "none"}
-                  type="button"
-                  aria-pressed={identity.followState !== "none"}
-                  aria-label={identity.followState === "pending"
-                    ? `Requested — cancel the follow request to ${identity.displayName}`
-                    : undefined}
-                  disabled={followBusy === identity.id}
-                  onclick={() => identity && toggleFollow(identity)}
-                >
-                  {followButtonLabel(identity.followState)}
-                </button>
-              {/if}
-            </div>
-          </div>
-
-          <h2>
-            {identity.displayName}
-            {#if identity.isVerified}<span class="verified large"><Icon name="check" size={14} /></span>{/if}
-          </h2>
-          <p class="identity-handle">
-            @{identity.handle}
-            {#if identity.pronouns} · {identity.pronouns}{/if}
-            {#if identity.focusLabel}
-              · <span class="focus-dot" data-focus={identity.focusId} aria-hidden="true"></span> {identity.focusLabel}
-              {#if identity.focusMessage} — {identity.focusMessage}{/if}
-            {/if}
-          </p>
-          {#if identity.affiliations.length || identity.badges.length}
-            <p class="byline-affiliations">
-              {#each identity.affiliations as name (name)}<span class="chip affiliation">{name}</span>{/each}
-              {#each identity.badges as badge (badge)}<span class="chip">{badge}</span>{/each}
-            </p>
-          {/if}
-          {#if identity.bio}<p class="identity-bio">{identity.bio}</p>{/if}
-          <p class="identity-meta">
-            {#if identity.location && showLocation}<span><Icon name="place" size={15} /> {identity.location}</span>{/if}
-            {#if website}<span><Icon name="link" size={15} /> <a href={website} target="_blank" rel="noopener noreferrer">{identity.website}</a></span>{/if}
-            {#if identity.joinedAt}<span><Icon name="clock" size={15} /> Joined {longDate(identity.joinedAt)}</span>{/if}
-          </p>
-          <p class="identity-counts">
-            <span><strong>{identity.followingCount.toLocaleString("en-GB")}</strong> Following</span>
-            <span><strong>{identity.followerCount.toLocaleString("en-GB")}</strong> Followers</span>
-            <span><strong>{identity.postCount.toLocaleString("en-GB")}</strong> Posts</span>
-            <span><strong>{identity.moduleCount.toLocaleString("en-GB")}</strong> Modules</span>
-          </p>
-
-          {#if editing}
-            <form class="identity-edit" onsubmit={saveIdentity}>
-              <h3>Edit your identity</h3>
-              <div class="field">
-                <label for="edit-name">Display name</label>
-                <input id="edit-name" maxlength="50" bind:value={edit.displayName} required />
-              </div>
-              <div class="field">
-                <label for="edit-bio">Bio <small>{edit.bio.length} / 160</small></label>
-                <textarea id="edit-bio" rows="3" maxlength="160" bind:value={edit.bio}></textarea>
-              </div>
-              <div class="field-grid">
-                <div class="field">
-                  <label for="edit-location">Location</label>
-                  <input id="edit-location" bind:value={edit.location} />
-                </div>
-                <div class="field">
-                  <label for="edit-website">Website</label>
-                  <input id="edit-website" inputmode="url" placeholder="example.com" bind:value={edit.website} />
-                </div>
-              </div>
-              {#if editError}<p class="inline-error" role="alert">{editError}</p>{/if}
-              <div class="form-row">
-                <button class="button secondary" type="button" onclick={() => (editing = false)}>Cancel</button>
-                <button class="button primary" type="submit" disabled={editBusy || !edit.displayName.trim()}>
-                  {editBusy ? "Saving…" : "Save identity"}
-                </button>
-              </div>
-            </form>
-          {/if}
-
-          {#if identity.handle === myHandle && owned.length > 1}
-            <section class="owned-identities" aria-label="Your identities">
-              <h3>Your identities</h3>
-              {#each owned as item (item.actorId || item.handle)}
-                <div class="settings-row">
-                  <span>
-                    <strong>{item.displayName}</strong>
-                    <small> @{item.handle} · {item.kind}</small>
-                  </span>
-                  {#if item.isPrimary}<span class="chip">Acting as {item.displayName}</span>{/if}
-                </div>
-              {/each}
-              <p class="settings-note">
-                The web acts as your primary identity. Switching to a company or secondary
-                identity is in the app for now — this list will not pretend otherwise.
-              </p>
-            </section>
-          {/if}
-        </section>
-
-        {#await import("./domains/identity/IdentityExtra.svelte") then module}
-          {@const IdentityExtra = module.default}
-          <IdentityExtra {...surface()} handle={identity.handle} own={ownIdentity} />
+        {#await import("./domains/identity/IdentityPage.svelte")}
+          <SectionState kind="loading" rows={4} />
+        {:then module}
+          {@const IdentityPage = module.default}
+          <IdentityPage
+            {identity} own={ownIdentity} {owned} surface={surface()}
+            {editing} {edit} {editBusy} {editError} {followBusy}
+            tab={identityTab} view={identityView} sort={identitySort}
+            posts={identityPosts} people={identityPeople} tabState={identityTabState}
+            tabNotice={identityTabNotice} postsError={identityPostsError}
+            cursor={identityCursor} moreBusy={identityMoreBusy}
+            onTab={(id) => void loadIdentityTab(id)}
+            onView={(nextView, nextSort) => {
+              identityView = nextView; identitySort = nextSort;
+              void loadIdentityTab("posts");
+            }}
+            onMore={() => void loadMoreIdentityTab()}
+            onFollow={(person) => void toggleFollow(person)}
+            onEdit={startEditing}
+            onCancelEdit={() => (editing = false)}
+            onSaveEdit={saveIdentity}
+            onRemoved={(id) => (identityPosts = identityPosts.filter((x) => x.id !== id))}
+          />
         {:catch}
           <SectionState
             kind="error"
-            title="Part of this identity did not load"
-            message="That extra section could not be fetched. The rest of this identity still works."
+            title="This identity did not load"
+            message="That part of modula could not be fetched. Try opening it again from navigation."
           />
         {/await}
-        <section aria-label="Identity content">
-          <div class="text-tabs identity-tabs" role="tablist" aria-label="Identity">
-            {#each [["posts","Posts"],["replies","Replies"],["likes","Likes"],...(ownIdentity?[["saved","Saved"]]:[]),["followers","Followers"],["following","Following"]] as [id,label]}
-              <button type="button" role="tab" aria-selected={identityTab===id} class:on={identityTab===id} onclick={() => loadIdentityTab(id)}>{label}</button>
-            {/each}
-          </div>
-          {#if identityTab==="posts"}
-            <div class="identity-view-row">
-              <label>View <select bind:value={identityView} onchange={() => loadIdentityTab("posts")}>
-                <option value="all">All</option><option value="text">Text</option><option value="media">Media</option><option value="photos">Photos</option><option value="videos">Videos</option>
-              </select></label>
-              <label>Sort <select bind:value={identitySort} onchange={() => loadIdentityTab("posts")}>
-                <option value="recent">Recent</option><option value="most-liked">Most liked</option>
-              </select></label>
-            </div>
-          {/if}
-          {#if identityTabState==="loading"}<SectionState kind="loading" rows={3} />
-          {:else if identityTab==="followers" || identityTab==="following"}
-            {#if identityPeople.length}{#each identityPeople as person}{@render personRow(person)}{/each}
-            {:else if !identityPostsError}<SectionState kind="empty" title="Nobody here yet" message="The server returned nobody for this list." />{/if}
-          {/if}
-          {#if identityTabNotice}
-            <SectionState kind="empty" title="Private likes" message={identityTabNotice} />
-          {:else if identityPostsError && !identityPosts.length && !identityPeople.length}
-            <p class="inline-error padded" role="alert">{identityPostsError}</p>
-          {:else if identityTabState==="loading" || identityTab==="followers" || identityTab==="following"}<span></span>
-          {:else if identityPosts.length === 0}
-            <SectionState kind="empty" title="Nothing here yet" message="Only real server results live here. Private likes stay private." />
-          {:else}
-            {#each identityPosts as post (post.id)}
-              <PostRow
-                {post}
-                {api}
-                {myHandle}
-                onIdentity={openIdentity}
-                onOpen={openPost}
-                onRemoved={(id) => (identityPosts = identityPosts.filter((p) => p.id !== id))}
-              />
-            {/each}
-          {/if}
-          {#if identityPostsError && (identityPosts.length || identityPeople.length)}
-            <p class="inline-error padded" role="alert">{identityPostsError}</p>
-          {/if}
-          {#if identityCursor && identityTabState !== "loading"}
-            <p class="load-more"><button class="button secondary" disabled={identityMoreBusy} onclick={loadMoreIdentityTab}>Load more</button></p>
-          {/if}
-        </section>
       {/if}
 
     {:else if SURFACE_VIEWS.includes(view)}
