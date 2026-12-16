@@ -206,11 +206,14 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
             // silently drops a function, a symbol, or a value whose
             // toJSON returns one of those, which would post an
             // envelope carrying no params at all -- not the exact
-            // wire this client speaks. The encoded wire itself is
-            // checked, so toJSON runs only once, and a dropped field
-            // fails the same way an unencodable value already does.
+            // wire this client speaks. Presence alone is not that
+            // shape either: a toJSON returning null, an array or a
+            // scalar leaves a params field the host could only deny.
+            // The encoded wire itself is checked, so toJSON runs
+            // only once, and a dropped or reshaped field fails the
+            // same way an unencodable value already does.
             const encoded: unknown = JSON.parse(wire);
-            if (!isPlainObject(encoded) || !Object.hasOwn(encoded, "params")) {
+            if (!isPlainObject(encoded) || !isPlainObject(encoded["params"])) {
               throw new Error("The host request could not be encoded");
             }
           } catch {

@@ -2794,3 +2794,71 @@ test("legacy records list refuses an explicit null sort or direction", async () 
     assert.ok(seen.at(-1)?.includes(ordering), seen.at(-1));
   }
 });
+
+test("client request params that encode to a non-object reject locally, never a deniable wire", async () => {
+  // A params field JSON dropped entirely already rejects locally, but
+  // presence alone is not the wire shape: a typed params object whose
+  // toJSON returns null, an array, a string, a number or a boolean
+  // encoded to an envelope whose params is not the plain object the
+  // bridge speaks, so the client posted a wire the host could only
+  // answer REQUEST_DENIED instead of the stable local ENCODING_FAILED
+  // every other unencodable request gets. Nothing is posted to the
+  // shell, and params that encode to a plain object are unchanged.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: { type: "modula.host.context", context: makeSession().session.context() },
+    });
+    const host = await connecting;
+
+    const reshaped: Record<string, unknown>[] = [
+      { toJSON: () => null },
+      { toJSON: () => ["get"] },
+      { toJSON: () => "get" },
+      { toJSON: () => 42 },
+      { toJSON: () => true },
+    ];
+    for (const params of reshaped) {
+      await assert.rejects(
+        host.request("settings.own", params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    assert.equal(await host.request("settings.own", { toJSON: () => ({ operation: "get" }) }), null);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params, { operation: "get" });
+    assert.equal(await host.request("diagnostics.ready"), null);
+    assert.equal(sent.length, 2);
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
