@@ -101,3 +101,36 @@ test("collections live once, owner-only, inside Saved, with honest states", () =
   assert.doesNotMatch(surface, /Create collection|Rename|Delete collection|links/i);
   assert.doesNotMatch(surface + api, /\bModula\b|\bProfile\b/);
 });
+
+test("a staled load-more cannot leave Load more stuck busy", () => {
+  // The race: open a collection with a cursor, tap Load more on a slow
+  // connection, go back before it lands (back stales the token, so the
+  // load-more finally rightly does not clear the busy flag), then open a
+  // collection again. The fresh load must clear the flag itself, before
+  // its first await, or the button renders disabled for the rest of the
+  // component life. The list path carries the same reset for symmetry.
+  const surface = readFileSync("apps/web/src/lib/app/domains/identity/SavedCollections.svelte", "utf8");
+  const body = (name: string, next: string) => {
+    const start = surface.indexOf(`async function ${name}`);
+    const end = surface.indexOf(next, start);
+    assert.ok(start >= 0 && end > start, name);
+    return surface.slice(start, end);
+  };
+  const loadItems = body("loadItems", "async function moreItems");
+  const loadList = body("loadList", "async function moreList");
+  const moreItems = body("moreItems", "async function open");
+  const moreList = body("moreList", "async function loadItems");
+  const back = body("back", "function removed");
+  // Back stales the in-flight load-more, and its finally only clears the
+  // flag while current -- exactly why the fresh load owes the reset.
+  assert.match(back, /itemRequests\.begin\(\)/);
+  assert.match(moreItems, /itemMoreBusy = true/);
+  assert.match(moreItems, /finally \{\s*if \(isCurrent\(\)\) itemMoreBusy = false;/);
+  assert.match(moreList, /finally \{\s*if \(isCurrent\(\)\) listMoreBusy = false;/);
+  for (const [load, flag] of [[loadItems, "itemMoreBusy"], [loadList, "listMoreBusy"]] as const) {
+    const reset = load.indexOf(`${flag} = false`);
+    assert.ok(reset >= 0, `${flag} reset on fresh load`);
+    assert.ok(reset < load.indexOf("await api."), `${flag} reset before the first await`);
+    assert.ok(load.indexOf(".begin()") < reset, `${flag} reset after staling the old load`);
+  }
+});

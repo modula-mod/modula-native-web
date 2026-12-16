@@ -56,7 +56,7 @@
 
   async function loadList() {
     const isCurrent = listRequests.begin();
-    listState = "loading"; listError = ""; listMoreError = "";
+    listState = "loading"; listError = ""; listMoreError = ""; listMoreBusy = false;
     try {
       const page = await api.list();
       if (!isCurrent()) return;
@@ -84,9 +84,12 @@
     }
   }
 
+  // A fresh load also clears the load-more busy flag: going back stales
+  // a slow load-more, whose finally then rightly leaves the flag alone,
+  // so without this reset Load more would stay disabled for good.
   async function loadItems(collection: SavedCollection) {
     const isCurrent = itemRequests.begin();
-    itemState = "loading"; itemError = ""; itemMoreError = "";
+    itemState = "loading"; itemError = ""; itemMoreError = ""; itemMoreBusy = false;
     items = []; itemCursor = null;
     try {
       const page = await api.items(collection.id);
