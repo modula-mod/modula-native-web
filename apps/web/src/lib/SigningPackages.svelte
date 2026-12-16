@@ -3,6 +3,7 @@
   import { session } from "./session.svelte";
   import { guide, link } from "./studio.svelte";
   import { inspectPair, verifiedDownload, type Installation } from "./signing-packages";
+  import SigningInstallPlan from "./SigningInstallPlan.svelte";
   import Icon from "./StudioIcon.svelte";
 
   let packs = $state<FileList>();
@@ -24,6 +25,12 @@
     try { await operation(); }
     catch (e) { error = e instanceof Error ? e.message : "The package check could not finish."; }
     finally { active = ""; }
+  }
+
+  function clearFiles() {
+    packs = new DataTransfer().files;
+    proofs = new DataTransfer().files;
+    reset();
   }
 
   function inspect() {
@@ -68,6 +75,9 @@
   </div>
   <div class="row-wrap">
     <button class="button-primary button-inline" type="button" disabled={!!active || !packs?.length || !proofs?.length} onclick={inspect}><Icon name="check"/>Check files</button>
+    {#if packs?.length || proofs?.length}
+      <button class="button-secondary" type="button" disabled={!!active} onclick={clearFiles}>Clear files</button>
+    {/if}
     <a href={link("publishing")}>Load a product manifest</a>
   </div>
   {#if pair}
@@ -80,6 +90,8 @@
 
 {#if error}<p class="banner banner-error" role="alert">{error}</p>{/if}
 {#if message}<p class="banner banner-success" role="status">{message}</p>{/if}
+
+{#key pair}<SigningInstallPlan {pair}/>{/key}
 
 <section class="card stack" aria-label="Installed downloads">
   <div class="row-between">
