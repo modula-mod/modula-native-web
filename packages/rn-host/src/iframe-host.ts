@@ -156,8 +156,12 @@ export function mountContribution(container: HTMLElement, options: MountOptions)
     // Exact origin, exact window, one transferred port, one wire string.
     // Anything else is not this surface talking.
     if (torn || event.origin !== url.origin || event.source !== iframe.contentWindow) return;
+    if (event.ports.length !== 1 || typeof event.data !== "string") {
+      for (const port of event.ports) port.close();
+      return;
+    }
     const port = event.ports[0];
-    if (!port || typeof event.data !== "string") return;
+    if (!port) return;
     void options.session
       .handle(event.data)
       .then((wire) => {

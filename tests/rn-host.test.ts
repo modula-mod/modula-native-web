@@ -13,6 +13,7 @@ import { parseBridgeV1Request, sanitizedForJavaScript } from "../packages/rn-hos
 import {
   SANDBOX,
   contributionContentSecurityPolicy,
+  mountContribution,
   validateContributionUrl,
   webShareHandler,
 } from "../packages/rn-host/src/iframe-host";
@@ -1826,4 +1827,79 @@ test("shell backend token source fails closed unless it confirms a string token"
   const backend = createShellBackend({ fetchFn, getAccessToken: async () => "token", apiOrigin: "https://api.example" });
   assert.deepEqual(await backend(operation), { items: [] });
   assert.deepEqual(urls, ["https://api.example" + operation.path]);
+});
+
+test("mounted surface answers only a message carrying exactly one reply port", async () => {
+  // The handler promises exact origin, exact window, one transferred
+  // port and one wire string, but it only looked at ports[0]: an
+  // untrusted surface could transfer extra ports alongside a request
+  // and still be answered on the first, leaving the rest unclosed.
+  // The client transfers exactly one fresh port per request, so any
+  // other count is not this surface speaking the bridge.
+  let listener: ((event: unknown) => void) | undefined;
+  const frameWindow = { postMessage: () => {} };
+  const iframe = {
+    title: "",
+    referrerPolicy: "",
+    src: "",
+    style: { cssText: "" },
+    contentWindow: frameWindow,
+    setAttribute: () => {},
+    addEventListener: () => {},
+    remove: () => {},
+  };
+  for (const [name, value] of [
+    ["location", { origin: "https://app.modula.digital" }],
+    ["document", { createElement: () => iframe }],
+    ["window", {
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    }],
+  ] as const) {
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+  try {
+    const { session } = makeSession();
+    const mounted = mountContribution(
+      { appendChild: () => {} } as unknown as HTMLElement,
+      { url: "https://modules.modula.digital/x", session, title: "Diagnostic" },
+    );
+    if (!listener) throw new Error("host never listened for surface messages");
+    const deliver = listener;
+    const makePort = () => {
+      const port = {
+        replies: [] as unknown[],
+        closed: false,
+        postMessage: (value: unknown) => void port.replies.push(value),
+        close: () => void (port.closed = true),
+      };
+      return port;
+    };
+    const send = async (ports: ReturnType<typeof makePort>[]) => {
+      deliver({
+        origin: "https://modules.modula.digital",
+        source: frameWindow,
+        data: wire("diagnostics.ready"),
+        ports,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    const extra = [makePort(), makePort()];
+    await send(extra);
+    assert.deepEqual(extra.map((port) => port.replies), [[], []]);
+    assert.deepEqual(extra.map((port) => port.closed), [true, true]);
+    assert.equal(session.ready, false);
+
+    const single = makePort();
+    await send([single]);
+    assert.deepEqual(single.replies, [replyWire()]);
+    assert.equal(single.closed, true);
+    assert.equal(session.ready, true);
+    mounted.teardown();
+  } finally {
+    for (const name of ["location", "document", "window"]) {
+      Reflect.deleteProperty(globalThis, name);
+    }
+  }
 });
