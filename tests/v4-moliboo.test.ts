@@ -283,3 +283,43 @@ test("malformed labels: prototype keys cannot escape the unknown fallback", () =
   assert.equal(careLabel("dance"), "dance");
   assert.equal(inventoryStatusLabel(""), "On the shelf");
 });
+
+test("empty care row: dated history stays, labelled only as care recorded", async () => {
+  // Review 6364040289 residual: str() folds an empty, whitespace or
+  // non-string action to "", and the row rendered a blank label beside
+  // its date. The row is not filtered — the server counted that care in
+  // the bonding totals, so dropping it would silently understate the
+  // history and could empty a cursor page that still has more.
+  assert.equal(careLabel(""), "Care recorded");
+  assert.equal(careLabel("   "), "Care recorded");
+  assert.equal(careLabel("\t\n"), "Care recorded");
+  // Known and ordinary unknown words are unchanged, whitespace and all,
+  // and the prototype guard still holds beside the empty case.
+  assert.equal(careLabel("feed"), "Fed");
+  assert.equal(careLabel(" dance "), " dance ");
+  assert.equal(careLabel("toString"), "toString");
+  const f = fake({
+    [`/v1/me/moliboos/${ID}/care?limit=20`]: {
+      instanceId: ID,
+      actions: [
+        { action: "", performedAt: "2026-12-15", createdAt: "2026-12-15T09:00:00.000Z" },
+        { action: "  ", performedAt: "2026-12-14", createdAt: "2026-12-14T09:00:00.000Z" },
+        { action: 42, performedAt: "2026-12-13", createdAt: "2026-12-13T09:00:00.000Z" },
+        { action: "play", performedAt: "2026-12-12", createdAt: "2026-12-12T09:00:00.000Z" },
+      ],
+      nextCursor: "cursor-2", hasMore: true,
+    },
+  });
+  const page = await createMolibooApi(f.session).careHistory(ID);
+  assert.equal(page.actions.length, 4);
+  assert.deepEqual(
+    page.actions.map((a) => [careLabel(a.action), a.performedAt]),
+    [
+      ["Care recorded", "2026-12-15"],
+      ["Care recorded", "2026-12-14"],
+      ["Care recorded", "2026-12-13"],
+      ["Played", "2026-12-12"],
+    ],
+  );
+  assert.equal(page.hasMore, true);
+});

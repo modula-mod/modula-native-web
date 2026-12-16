@@ -84,7 +84,12 @@ export function careLabel(action: string): string {
     case "play": return "Played";
     case "groom": return "Groomed";
     case "chat": return "Chatted";
-    default: return action;
+    // A dated history row whose action arrived empty, whitespace or
+    // non-string (str() folds all three to "") stays in the list: the
+    // server counted that care, so filtering it would silently understate
+    // the history against the bonding totals and could empty a cursor
+    // page that still has more. Name only what the row proves.
+    default: return action.trim() ? action : "Care recorded";
   }
 }
 
