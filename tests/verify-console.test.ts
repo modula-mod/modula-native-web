@@ -33,6 +33,7 @@ import {
   nextState,
   parseApplicationView,
   parseQueuePage,
+  queueEmptyMessage,
   sessionExpiry,
   sessionExpiryMessage,
   signOutMessage,
@@ -186,6 +187,25 @@ test("labels stay honest about types, handles and appeal history", () => {
   assert.equal(displayHandle("@fixture.person"), "@fixture.person");
   assert.equal(historyLabel("appeal_created"), "Appeal submitted");
   assert.equal(historyLabel("review_resume"), "Resumed — verification granted");
+});
+
+test("an empty later queue page never claims the whole queue is empty", () => {
+  assert.equal(
+    queueEmptyMessage("pending", 0),
+    "No pending applications. That is the server's answer, not a placeholder.",
+  );
+  assert.equal(
+    queueEmptyMessage("all", 0),
+    "No applications. That is the server's answer, not a placeholder.",
+  );
+  // After the last application on a later page leaves the filter, reloading
+  // that page can return empty while earlier pages still hold applications.
+  const later = queueEmptyMessage("pending", 1);
+  assert.match(later, /No pending applications on this page\./);
+  assert.match(later, /Earlier pages may still have some/);
+  assert.match(later, /use Previous to check/);
+  assert.doesNotMatch(later, /No pending applications\. That is/);
+  assert.match(queueEmptyMessage("all", 2), /No applications on this page\./);
 });
 
 test("the console clock: 10 idle minutes, 60 absolute, 15 to decide", () => {

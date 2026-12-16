@@ -67,6 +67,18 @@ export const STATE_LABELS: Record<VerificationState, string> = {
   revoked: "Revoked",
 };
 
+/** Empty-queue copy for the page actually answered. Cursor pagination can
+ *  legitimately return an empty later page after its last application
+ *  leaves the filter, while earlier pages still hold applications, so only
+ *  the first page may say there are none at all. */
+export function queueEmptyMessage(filter: VerificationState | "all", pageIndex: number): string {
+  const kind = filter === "all" ? "" : `${STATE_LABELS[filter].toLowerCase()} `;
+  if (pageIndex > 0) {
+    return `No ${kind}applications on this page. Earlier pages may still have some — use Previous to check. That is the server's answer for this page, not a placeholder.`;
+  }
+  return `No ${kind}applications. That is the server's answer, not a placeholder.`;
+}
+
 /** Verification types the server accepts today (VERIFICATION_TYPES). An
  *  unknown future type still displays, humanised, rather than blank. */
 const TYPE_LABELS: Record<string, string> = {

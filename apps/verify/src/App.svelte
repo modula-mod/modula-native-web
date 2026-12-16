@@ -28,6 +28,7 @@
     formatDate,
     formatDateTime,
     historyLabel,
+    queueEmptyMessage,
     signInProblem,
     stateName,
     transitionProblem,
@@ -665,10 +666,7 @@
         {:else if queueLoading && items.length === 0}
           <p class="empty" role="status">Loading the queue…</p>
         {:else if items.length === 0}
-          <p class="empty">
-            No {filter === "all" ? "" : `${STATE_LABELS[filter].toLowerCase()} `}applications. That is the
-            server's answer, not a placeholder.
-          </p>
+          <p class="empty">{queueEmptyMessage(filter, pageIndex)}</p>
         {:else}
           <ul class="applications">
             {#each items as item (item.applicationId)}
