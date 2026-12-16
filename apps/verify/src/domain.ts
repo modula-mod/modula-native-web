@@ -257,10 +257,25 @@ export function decisionWindowRemainingMs(clock: SessionClock, now: number): num
   return Math.max(0, DECISION_WINDOW_MS - (now - clock.recentAuthenticationAt));
 }
 
-export function sessionExpiryMessage(reason: "idle" | "absolute"): string {
-  return reason === "idle"
-    ? "Signed out after 10 minutes without activity. Everything the console held has been cleared; sign in again to continue."
-    : "Signed out at the end of the 60-minute console session. Everything the console held has been cleared; sign in again to continue.";
+/** The one warning an expired console owes a reviewer whose decision
+ *  outcome was never established. The transition may have been applied
+ *  before the clock ran out, so this never claims it was not applied,
+ *  that nothing changed, or that it succeeded — only a re-read after
+ *  signing in again establishes the truth. */
+const DECISION_UNSETTLED_AT_EXPIRY =
+  "The session ended before a decision outcome could be established, so whether the decision was applied is unknown. " +
+  "Sign in again and check the application's latest state and history before deciding anything. " +
+  "Do not simply confirm it again.";
+
+export function sessionExpiryMessage(
+  reason: "idle" | "absolute",
+  decisionOutcomeUnsettled = false,
+): string {
+  const ended =
+    reason === "idle"
+      ? "Signed out after 10 minutes without activity. Everything the console held has been cleared; sign in again to continue."
+      : "Signed out at the end of the 60-minute console session. Everything the console held has been cleared; sign in again to continue.";
+  return decisionOutcomeUnsettled ? `${ended} ${DECISION_UNSETTLED_AT_EXPIRY}` : ended;
 }
 
 // --- Contract shapes and parsers -------------------------------------------
@@ -591,9 +606,13 @@ export function classifyError(error: unknown): VerifyError {
 
 /** A decision failure, with the one fact classifyError cannot know:
  *  whether the server definitively refused it. Only the known 4xx
- *  answers prove nothing was applied — step-up, forbidden,
+ *  answers prove nothing was applied — step-up, forbidden, a server
  *  unauthenticated, conflict, not found, validation, rate limited and
- *  the step-up credential answers. A network failure, a 5xx, an unknown
+ *  the step-up credential answers. The console's own clock is not one
+ *  of them: SESSION_EXPIRED can mean the transition was applied while
+ *  the idle or absolute limit passed in flight and the answer was
+ *  refused unread, so it is outcome unknown with the screen cleared.
+ *  A network failure, a 5xx, an unknown
  *  answer, or a decision result this console could not read (a 200 whose
  *  body failed the contract, where the decision very likely WAS applied)
  *  are outcome unknown: the screen must reload the application and its
@@ -617,6 +636,20 @@ const DEFINITIVELY_REFUSED: ReadonlySet<VerifyErrorKind> = new Set([
 
 export function classifyTransitionError(error: unknown): TransitionError {
   const classified = classifyError(error);
+  // Only the console clock raises SESSION_EXPIRED, and it can raise it
+  // after the server applied the transition — or, over-cautiously, when
+  // a pre-send refresh outlived the clock and nothing was sent at all.
+  // Either way the outcome is unestablished, never "not applied", and
+  // the session still wipes exactly as classifyError said.
+  if (error instanceof ApiError && error.code === "SESSION_EXPIRED") {
+    return {
+      ...classified,
+      outcomeUnknown: true,
+      message:
+        "Your console session ended. Everything the console held has been cleared. " +
+        DECISION_UNSETTLED_AT_EXPIRY,
+    };
+  }
   if (DEFINITIVELY_REFUSED.has(classified.kind)) {
     return { ...classified, outcomeUnknown: false };
   }

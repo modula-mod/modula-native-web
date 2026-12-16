@@ -29,6 +29,7 @@ import {
   parseApplicationView,
   parseQueuePage,
   sessionExpiry,
+  sessionExpiryMessage,
   transitionProblem,
   typeLabel,
 } from "../apps/verify/src/domain";
@@ -695,6 +696,68 @@ test("the screen disables selection in flight and reloads an unknown outcome", (
   assert.match(app, /isStaleSessionError\(error\)/);
   // The old statement leaves the screen while a detail loads.
   assert.match(app, /view = null;\n    detailLoading = true;/);
+});
+
+test("a decision applied while the clock ran out is outcome unknown, with a check-the-application warning", async () => {
+  // The real client, held open: the server answers the transition with a
+  // success, but the idle limit passed in flight, so the answer is refused
+  // unread as SESSION_EXPIRED. The copy the screen clears with must say
+  // the outcome is unknown — never not applied, nothing changed, or done.
+  const held = gate();
+  const h = raceHarness(async (call) => {
+    if (call.url.includes("/transitions")) await held.promise;
+    return undefined;
+  });
+  await h.client.signIn("b@example.invalid", "fixture-password");
+  const deciding = h.client.transition({
+    applicationId: "application-fixture-1",
+    action: "start_review",
+    expectedRevision: 1,
+    reason: "",
+  });
+  h.advance(IDLE_TIMEOUT_MS + 1000); // No timer fired: the tab was asleep.
+  held.release();
+  const error = await deciding.then(() => null, (caught: unknown) => caught);
+  assert.ok(error instanceof ApiError && error.code === "SESSION_EXPIRED");
+  assert.equal(h.client.signedIn, false, "the session still wipes");
+  const classified = classifyTransitionError(error);
+  assert.equal(classified.outcomeUnknown, true);
+  assert.equal(classified.wipesSession, true);
+  assert.match(classified.message, /whether the decision was applied is unknown/);
+  assert.match(classified.message, /check the application's latest state and history/);
+  assert.match(classified.message, /Do not simply confirm it again/);
+  assert.doesNotMatch(classified.message, /nothing was (changed|applied)|was not applied|applied\./i);
+
+  // The same clock answer on a plain read keeps the plain session copy,
+  // and a server unauthenticated still proves the decision was refused.
+  assert.doesNotMatch(classifyError(error).message, /decision/);
+  assert.equal(classifyTransitionError(new ApiError(401, "UNAUTHENTICATED", "no")).outcomeUnknown, false);
+  // Over-cautious stays over-cautious: a pre-send refresh failure is still
+  // outcome unknown, never weakened into a safety claim.
+  assert.equal(classifyTransitionError(new ApiError(0, "NETWORK_ERROR", "offline")).outcomeUnknown, true);
+});
+
+test("the expiry screen warns only when a decision outcome was unsettled", () => {
+  for (const reason of ["idle", "absolute"] as const) {
+    const plain = sessionExpiryMessage(reason);
+    assert.doesNotMatch(plain, /decision/, reason);
+    const unsettled = sessionExpiryMessage(reason, true);
+    assert.ok(unsettled.startsWith(plain), reason);
+    assert.match(unsettled, /whether the decision was applied is unknown/);
+    assert.match(unsettled, /check the application's latest state and history/);
+    assert.doesNotMatch(unsettled, /nothing was (changed|applied)|was not applied/i);
+  }
+  // The component half has no mounted-component seam in this suite, so it
+  // stays source-level, stated honestly: the flag is set when a decision
+  // is sent, settled by a readable success or a definitive refusal, and
+  // read by both expiry paths before the clear resets it.
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const app = readFileSync(join(root, "apps", "verify", "src", "App.svelte"), "utf8");
+  assert.match(app, /clearScreen\(sessionExpiryMessage\(reason, decisionOutcomeUnsettled\)\);/);
+  assert.match(app, /transition\?\.outcomeUnknown \? transition\.message : classified\.message/);
+  assert.match(app, /deciding = true;\n    decisionOutcomeUnsettled = true;/);
+  assert.match(app, /if \(seq === decisionSeq\) decisionOutcomeUnsettled = false;/);
+  assert.match(app, /if \(!classified\.outcomeUnknown && seq === decisionSeq\) decisionOutcomeUnsettled = false;/);
 });
 
 test("the build assertion refuses a widened connect-src, not just a missing one", () => {

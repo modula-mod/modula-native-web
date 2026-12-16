@@ -93,6 +93,13 @@
   let decisionSeq = 0;
   let stepUpSeq = 0;
   let signInSeq = 0;
+  // True from the moment a decision is sent until its outcome is known:
+  // a readable success or a definitive refusal settles it at once, an
+  // ambiguous failure keeps it unsettled through the reload that is
+  // meant to establish the truth. If the console clock ends the session
+  // anywhere in that window, the cleared screen must say the outcome is
+  // unknown and to check the application — never that nothing applied.
+  let decisionOutcomeUnsettled = false;
 
   let windowMs = $derived.by(() => {
     const clock = client.sessionClock;
@@ -144,6 +151,7 @@
     detailError = "";
     notice = "";
     deciding = false;
+    decisionOutcomeUnsettled = false;
     steppingUp = false;
     clearDecision();
   }
@@ -166,15 +174,23 @@
   function report(error: unknown) {
     const classified = classifyError(error);
     if (classified.wipesSession) {
+      // A reload under an unsettled decision can be the request that
+      // meets the expired clock. That is the one wiping error
+      // classifyTransitionError calls outcome unknown, and its copy —
+      // check the application — is what the cleared screen owes.
+      const transition = decisionOutcomeUnsettled ? classifyTransitionError(error) : null;
       client.wipe();
-      clearScreen(classified.message);
+      clearScreen(transition?.outcomeUnknown ? transition.message : classified.message);
     }
     return classified;
   }
 
   function endSessionForExpiry(reason: "idle" | "absolute") {
     if (!reviewer) return;
-    clearScreen(sessionExpiryMessage(reason));
+    // Captured before the clear resets it: a decision in flight when the
+    // timer or the first input after sleep ends the session may already
+    // have been applied, and its late answer will paint nothing here.
+    clearScreen(sessionExpiryMessage(reason, decisionOutcomeUnsettled));
     void client.signOut();
   }
 
@@ -382,6 +398,7 @@
     const detail = detailSeq;
     const seq = ++decisionSeq;
     deciding = true;
+    decisionOutcomeUnsettled = true;
     decisionError = "";
     try {
       const updated = await client.transition({
@@ -391,6 +408,9 @@
         reason,
         reverificationDueAt: dueIso(),
       });
+      // A readable success settles the outcome before any reload, so an
+      // expiry while re-reading never relabels a known decision unknown.
+      if (seq === decisionSeq) decisionOutcomeUnsettled = false;
       // The client already refused a dead session; a cleared screen or a
       // different application means this answer paints nothing here.
       if (session !== sessionSeq || detail !== detailSeq || !reviewer) return;
@@ -402,6 +422,10 @@
     } catch (error) {
       if (isStaleSessionError(error) || session !== sessionSeq) return;
       const classified = classifyTransitionError(error);
+      // A definitive refusal settles it too. An ambiguous failure stays
+      // unsettled through the reload below, and a wiping expiry carries
+      // the unknown-outcome copy onto the cleared screen itself.
+      if (!classified.outcomeUnknown && seq === decisionSeq) decisionOutcomeUnsettled = false;
       if (classified.wipesSession) {
         client.wipe();
         clearScreen(classified.message);
@@ -441,7 +465,10 @@
         decisionError = classified.message;
       }
     } finally {
-      if (seq === decisionSeq) deciding = false;
+      if (seq === decisionSeq) {
+        deciding = false;
+        decisionOutcomeUnsettled = false;
+      }
     }
   }
 
