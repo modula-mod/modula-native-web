@@ -28,6 +28,16 @@ const item = {
   addedAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
 };
 
+// indexOf answers -1 for a missing line, which can make a bare ordering
+// comparison pass on code that is not there (review 6364167446). Every
+// ordering pin goes through this, so the line must exist before its
+// place means anything.
+const at = (source: string, needle: string, from = 0) => {
+  const index = source.indexOf(needle, from);
+  assert.ok(index >= 0, `missing: ${needle}`);
+  return index;
+};
+
 test("collections keep the server count, version and opaque cursor", () => {
   const page = normalizeSavedCollections({
     items: [collection], nextCursor: "2026-12-02T00:00:00.000Z|abc", hasMore: true,
@@ -134,8 +144,8 @@ test("a staled load-more cannot leave Load more stuck busy", () => {
   for (const [load, flag] of [[loadItems, "itemMoreBusy"], [loadList, "listMoreBusy"]] as const) {
     const reset = load.indexOf(`${flag} = false`);
     assert.ok(reset >= 0, `${flag} reset on fresh load`);
-    assert.ok(reset < load.indexOf("await api."), `${flag} reset before the first await`);
-    assert.ok(load.indexOf(".begin()") < reset, `${flag} reset after staling the old load`);
+    assert.ok(reset < at(load, "await api."), `${flag} reset before the first await`);
+    assert.ok(at(load, ".begin()") < reset, `${flag} reset after staling the old load`);
   }
 });
 
@@ -191,7 +201,7 @@ test("the make form guards double submits and re-fetches page 1", () => {
   const body = surface.slice(start, surface.indexOf("onMount(", start));
   assert.ok(start >= 0);
   assert.match(body, /if \(createBusy\) return;/);
-  assert.ok(body.indexOf("createBusy = true") < body.indexOf("await api.create"));
+  assert.ok(at(body, "createBusy = true") < at(body, "await api.create"));
   // One key per name, so a lost answer replays and a new name cannot 409
   // on the old key.
   assert.match(body, /createKeyName !== name/);
@@ -201,7 +211,7 @@ test("the make form guards double submits and re-fetches page 1", () => {
   assert.doesNotMatch(surface, /crypto\.randomUUID/);
   // Refresh is page 1 through loadList, after the write, with no cursor
   // stitching and no automatic retry on failure.
-  assert.ok(body.indexOf("await api.create") < body.indexOf("await loadList()"));
+  assert.ok(at(body, "await api.create") < at(body, "await loadList()"));
   assert.doesNotMatch(body, /listCursor|setTimeout|moreList/);
   assert.match(body, /writeRequests\.begin\(\)/);
   assert.match(surface, /writeRequests\.begin\(\); \};/);
@@ -277,7 +287,8 @@ test("the make form tells a refused name from a failed request", () => {
   const coded = (code: string) => Object.assign(new Error(code), { code });
   assert.equal(createCollectionNameRefused(coded("VALIDATION_FAILED")), true);
   for (const code of ["CONFLICT", "CAPABILITY_DISABLED", "RATE_LIMITED",
-    "NETWORK_ERROR", "SERVER_ERROR", "FORBIDDEN"])
+    "NETWORK_ERROR", "SERVER_ERROR", "FORBIDDEN", "UNAUTHENTICATED",
+    "REQUEST_FAILED", "SOME_FUTURE_CODE"])
     assert.equal(createCollectionNameRefused(coded(code)), false, code);
   assert.equal(createCollectionNameRefused(new Error("lost")), false);
   assert.equal(createCollectionNameRefused(null), false);
@@ -287,7 +298,7 @@ test("the make form tells a refused name from a failed request", () => {
   const body = surface.slice(start, surface.indexOf("onMount(", start));
   assert.ok(start >= 0);
   // The local refusal is invalid; the request branch asks the helper.
-  assert.ok(body.indexOf("createErrorInvalid = true") < body.indexOf("await api.create"));
+  assert.ok(at(body, "createErrorInvalid = true") < at(body, "await api.create"));
   assert.match(body, /createErrorInvalid = createCollectionNameRefused\(e\);/);
   // A server error refocuses the input only after the busy flag is
   // cleared (a disabled input cannot take focus), and only while this
@@ -304,13 +315,51 @@ test("the make form tells a refused name from a failed request", () => {
   // state; only a successful reload clears it, and the list's own
   // retry stays the one door.
   assert.match(body, /const made = await api\.create\(name, createKey\);/);
-  assert.ok(body.indexOf("await loadList()") <
-    body.indexOf('if (isCurrent() && listState === "error") madeName = made.name;'));
-  const listStart = surface.indexOf("async function loadList()");
+  assert.ok(at(body, "await loadList()") <
+    at(body, 'if (isCurrent() && listState === "error") madeName = made.name;'));
+  const listStart = at(surface, "async function loadList(");
   const loadList = surface.slice(listStart, surface.indexOf("async function moreList", listStart));
-  assert.ok(loadList.indexOf('listState = "ready"') < loadList.indexOf('madeName = "";'));
+  assert.ok(at(loadList, 'listState = "ready"') < at(loadList, 'madeName = "";'));
   assert.equal((loadList.match(/madeName = "";/g) || []).length, 1);
   assert.match(surface, /\{#if madeName\}[\s\S]*?was made\. Your collections did not reload,/);
-  assert.ok(surface.indexOf('listState === "error"') < surface.indexOf("{#if madeName}"));
-  assert.equal((surface.match(/retry=\{loadList\}/g) || []).length, 1);
+  // The markup error branch itself, not the script's first
+  // listState error string (review 6364167446).
+  const markup = surface.slice(at(surface, "</script>"));
+  assert.ok(at(markup, '{:else if listState === "error"}') < at(markup, "{#if madeName}"));
+  assert.equal((surface.match(/retry=\{\(\) => void loadList\(true\)\}/g) || []).length, 1);
+});
+
+test("a successful collections retry returns focus to the heading", () => {
+  // Review 6364167446: Try again removed itself while loading, so a
+  // successful list retry left focus on the body. Only that retry asks
+  // loadList to refocus; the first load and the reload after making a
+  // collection do not (making already places focus itself).
+  const surface = readFileSync("apps/web/src/lib/app/domains/identity/SavedCollections.svelte", "utf8");
+  const start = at(surface, "async function loadList(");
+  const body = surface.slice(start, at(surface, "async function moreList", start));
+  assert.match(body, /async function loadList\(refocusOnSuccess = false\) \{/);
+  // loaded is set once, only for a still-current load that reached
+  // ready, so a staled or failed retry can never refocus.
+  assert.ok(at(body, "if (!isCurrent()) return;") < at(body, 'listState = "ready"'));
+  assert.ok(at(body, 'listState = "ready"') < at(body, "loaded = true;"));
+  assert.equal((body.match(/loaded = true;/g) || []).length, 1);
+  // Focus sits after the try/catch (a tick failure cannot error a list
+  // that loaded) and is rechecked after the tick: still current, no
+  // collection open over the list, and the list still ready.
+  assert.ok(at(body, 'listState = "error";') <
+    at(body, "if (loaded && refocusOnSuccess && !selected) {"));
+  assert.match(body,
+    /if \(loaded && refocusOnSuccess && !selected\) \{[\s\S]*?await tick\(\);\s*if \(isCurrent\(\) && !selected && listState === "ready"\)\s*heading\?\.focus\(\{ preventScroll: true \}\);\s*\}/);
+  // Unmount stales the list sequencer, so the recheck above is what
+  // keeps a retry that lands after unmount from focusing anything.
+  assert.match(surface,
+    /return \(\) => \{ listRequests\.begin\(\); itemRequests\.begin\(\); writeRequests\.begin\(\); \};/);
+  // One refocusing caller, the list's own retry; the heading it names
+  // is the existing Collections heading, already focusable.
+  assert.equal((surface.match(/loadList\(true\)/g) || []).length, 1);
+  assert.match(surface, /retry=\{\(\) => void loadList\(true\)\}/);
+  assert.match(surface, /void loadList\(\);/);
+  assert.match(surface, /await loadList\(\);/);
+  assert.match(surface,
+    /<h3 class="section-title" tabindex="-1" bind:this=\{heading\}>Collections<\/h3>/);
 });

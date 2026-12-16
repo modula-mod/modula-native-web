@@ -73,17 +73,30 @@
     return [...held, ...next.filter((entry) => !seen.has(entry.id))];
   };
 
-  async function loadList() {
+  async function loadList(refocusOnSuccess = false) {
     const isCurrent = listRequests.begin();
     listState = "loading"; listError = ""; listMoreError = ""; listMoreBusy = false;
+    let loaded = false;
     try {
       const page = await api.list();
       if (!isCurrent()) return;
       collections = page.items; listCursor = page.nextCursor; listState = "ready";
       madeName = ""; // the list itself is the confirmation now
+      loaded = true;
     } catch (e) {
       if (!isCurrent()) return;
       listError = appErrorMessage(e); listState = "error";
+    }
+    if (loaded && refocusOnSuccess && !selected) {
+      // Try again removed itself while loading, so a successful retry
+      // would otherwise leave focus on the body. Put it on the existing
+      // Collections heading, unless this load was staled (a newer load
+      // or unmount), a collection opened, or the list is no longer ready.
+      // The first load and the reload after making a collection never
+      // ask for this, so neither steals focus.
+      await tick();
+      if (isCurrent() && !selected && listState === "ready")
+        heading?.focus({ preventScroll: true });
     }
   }
 
@@ -296,7 +309,7 @@
       {/if}
       <SectionState
         kind="error" title="Your collections did not load" message={listError}
-        retry={loadList}
+        retry={() => void loadList(true)}
       />
     {:else}
       <p class="padded-row">
