@@ -953,6 +953,30 @@ test("the detail region keeps its accessible name while an application loads", (
   assert.equal((app.match(/id="detail-title"/g) ?? []).length, 3);
 });
 
+test("the signed-in console has one top-level heading above its panels", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const app = readFileSync(join(root, "apps", "verify", "src", "App.svelte"), "utf8");
+  const css = readFileSync(join(root, "apps", "verify", "src", "verify.css"), "utf8");
+  // The door has an h1, but the signed-in title was a plain span, so
+  // heading navigation in the console itself began at the queue's h2
+  // ("Oldest first") with no heading naming the page. No
+  // mounted-component seam exists in this repo, so this pins the branch
+  // structure in source rather than a rendered tree.
+  const signedInAt = app.indexOf('<header class="topbar">');
+  assert.ok(signedInAt > 0, "the signed-in branch is present");
+  const door = app.slice(0, signedInAt);
+  const signedIn = app.slice(signedInAt);
+  assert.equal((door.match(/<h1[ >]/g) ?? []).length, 1);
+  assert.equal((signedIn.match(/<h1[ >]/g) ?? []).length, 1);
+  assert.match(signedIn, /<h1 class="topbar-title">Verification review<\/h1>/);
+  assert.ok(
+    signedIn.indexOf('<h1 class="topbar-title">') < signedIn.indexOf('<h2 id="queue-title">'),
+    "the page heading comes before the panel headings",
+  );
+  // A heading, not a visual change: it keeps the size the span inherited.
+  assert.match(css, /\.topbar-title \{ font-size: inherit;/);
+});
+
 test("a decision applied while the clock ran out is outcome unknown, with a check-the-application warning", async () => {
   // The real client, held open: the server answers the transition with a
   // success, but the idle limit passed in flight, so the answer is refused

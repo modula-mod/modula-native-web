@@ -616,7 +616,7 @@
   <header class="topbar">
     <div class="topbar-brand">
       <Brand flower={34} />
-      <span class="topbar-title">Verification review</span>
+      <h1 class="topbar-title">Verification review</h1>
     </div>
     <div class="topbar-meta">
       <span class="window" class:closed={windowMs <= 0}>{windowLabel}</span>
