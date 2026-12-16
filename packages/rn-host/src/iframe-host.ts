@@ -40,7 +40,14 @@ export function contributionContentSecurityPolicy(shellOrigin: string): string {
   } catch {
     throw new Error("Shell origin must be one valid origin");
   }
+  // URL parsing alone is not enough: it accepts an asterisk or a quote in
+  // a hostname, and an asterisk in a CSP host-source is a wildcard
+  // matching many hosts, not this one shell. The canonical hostname must
+  // be CSP host characters (punycode included) or a bracketed IP literal.
+  const hostnameOk =
+    /^[a-z0-9-]+(\.[a-z0-9-]+)*$/i.test(shell.hostname) || /^\[[0-9a-f:.]+\]$/i.test(shell.hostname);
   if (
+    !hostnameOk ||
     shell.username ||
     shell.password ||
     shell.pathname !== "/" ||

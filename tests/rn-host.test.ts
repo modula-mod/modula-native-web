@@ -279,8 +279,25 @@ test("origin isolation: same origin and plain http refuse, CSP closes the networ
       "frame-ancestors http://localhost:5173",
     ),
   );
+  // Hostname validation keeps legitimate canonical forms: punycode and a
+  // bracketed loopback literal with its port.
+  assert.ok(
+    contributionContentSecurityPolicy("https://bücher.example").endsWith(
+      "frame-ancestors https://xn--bcher-kva.example",
+    ),
+  );
+  assert.ok(
+    contributionContentSecurityPolicy("http://[::1]:5173").endsWith("frame-ancestors http://[::1]:5173"),
+  );
   for (const bad of [
     "*",
+    // A wildcard inside an otherwise valid https URL: URL parsing accepts
+    // the asterisk, but in CSP it would match many hosts, not one shell.
+    "https://*.modula.digital",
+    "https://app.*.digital",
+    "https://*",
+    "https://app'.modula.digital",
+    'https://app".modula.digital',
     "'self'",
     "https:",
     "https://app.modula.digital https://evil.example",
