@@ -36,8 +36,6 @@
     border: 1px solid var(--separator); background: var(--canvas);
   }
   .auth-card :global(.entry-new .button) { margin-top: 8px; }
-  :global(.auth-check) { display: flex; gap: 10px; align-items: flex-start; font-size: 0.94rem; line-height: 1.4; min-height: 44px; }
-  :global(.auth-check input) { inline-size: 20px; block-size: 20px; margin-top: 1px; flex: none; }
   :global(.auth-hint) { color: var(--text-2); font-size: 0.9rem; line-height: 1.4; }
   @media (max-width: 420px) {
     .auth-page { place-items: start center; padding-top: calc(16px + env(safe-area-inset-top)); }

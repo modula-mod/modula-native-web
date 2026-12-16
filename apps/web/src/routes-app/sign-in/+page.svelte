@@ -17,7 +17,7 @@
   <SignIn />
   <div class="entry-new">
     <strong>New to modula?</strong>
-    <p>Create your account here, when registration is open.</p>
-    <button class="button secondary" type="button" onclick={() => goto("/register")}>Create account</button>
+    <p>modula on the web is for accounts that already exist. Registration isn't open here yet.</p>
+    <button type="button" class="text-link" onclick={() => goto("/legal")}>Draft terms and privacy — not yet in effect</button>
   </div>
 </AuthPage>

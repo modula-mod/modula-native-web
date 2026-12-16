@@ -100,12 +100,12 @@
       Forgot your password?
     </button>
     ·
-    <button type="button" class="text-link" onclick={() => goto("/verify")}>Verify your email</button>
+    <button type="button" class="text-link" onclick={() => goto("/verify")}>Already waiting to verify your email?</button>
   </p>
   <p class="auth-note">
     <Icon name="shield" size={16} />
     <span>This session lives in this tab's memory only, so reloading signs you out.
-    Your password and tokens are never stored in the browser.</span>
+    Your password and tokens are not kept in browser storage; layout preferences may be.</span>
   </p>
 </form>
 

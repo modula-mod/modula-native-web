@@ -1,0 +1,118 @@
+<script lang="ts">
+  // Draft terms and privacy, readable without an account. The texts come
+  // from the public legal contract exactly as the server states them —
+  // plain text, never an HTML sink — and while no version is in effect
+  // this page says so instead of dressing a draft up as terms.
+  import { goto } from "$app/navigation";
+  import { onMount } from "svelte";
+  import Brand from "../../lib/app/Brand.svelte";
+  import SectionState from "../../lib/app/SectionState.svelte";
+  import { authFlowError } from "../../lib/app/domains/auth/auth";
+  import {
+    legalApi, nothingInForce, policyStatusLabel, type PolicyDoc, type PolicyText,
+  } from "../../lib/app/domains/auth/legal";
+  import { createLatestRequest } from "../../lib/app/domains/settings-families/families";
+
+  let loadState = $state<"loading" | "ready" | "error">("loading");
+  let error = $state("");
+  let docs = $state<PolicyDoc[]>([]);
+  let open = $state(""), text = $state<PolicyText | null>(null), textError = $state("");
+  const latest = createLatestRequest();
+
+  async function load() {
+    loadState = "loading"; error = "";
+    try {
+      docs = await legalApi.policies();
+      loadState = "ready";
+    } catch (e) {
+      error = authFlowError(e, "load");
+      loadState = "error";
+    }
+  }
+  async function read(id: string) {
+    if (open === id) { open = ""; text = null; textError = ""; latest.invalidate(); return; }
+    open = id; text = null; textError = "";
+    const request = latest.begin();
+    try {
+      const loaded = await legalApi.policyText(id);
+      if (latest.isCurrent(request)) text = loaded;
+    } catch (e) {
+      if (latest.isCurrent(request)) textError = authFlowError(e, "load");
+    }
+  }
+  onMount(() => { void load(); });
+</script>
+
+<svelte:head><title>Draft terms and privacy — modula</title></svelte:head>
+
+<main class="legal-page">
+  <section class="entry-card legal-card" aria-label="Draft terms and privacy">
+    <button type="button" class="wordmark" onclick={() => goto("/")} aria-label="modula home">
+      <Brand flower={40} />
+    </button>
+    <h1>Terms and privacy</h1>
+    {#if loadState === "ready" && nothingInForce(docs)}
+      <p class="entry-card-lede">
+        These are drafts, published so you can read them. Nothing here is in effect yet.
+      </p>
+    {:else}
+      <p class="entry-card-lede">The modula policy texts, with each version's status as the server states it.</p>
+    {/if}
+
+    {#if loadState === "loading"}
+      <SectionState kind="loading" rows={2} loadingLabel="Loading the policy texts" />
+    {:else if loadState === "error"}
+      <SectionState kind="error" title="The policy texts did not load" message={error} retry={load} />
+    {:else if docs.length === 0}
+      <SectionState kind="empty" title="No policy texts are listed" message="modula has not published a terms or privacy text here yet." />
+    {:else}
+      {#each docs as doc (doc.documentId)}
+        <article class="legal-doc">
+          <header>
+            <span><strong>{doc.title}</strong><small>{policyStatusLabel(doc)}</small></span>
+            <button class="button secondary" type="button" aria-expanded={open === doc.documentId} onclick={() => void read(doc.documentId)}>
+              {open === doc.documentId ? "Close" : "Read"}
+            </button>
+          </header>
+          {#if open === doc.documentId}
+            {#if textError}
+              <p class="inline-error" role="alert">{textError}</p>
+            {:else if text}
+              <div class="legal-text">
+                <p class="legal-note">
+                  Reading version {text.version || "unnumbered"}{text.status ? ` (${text.status})` : ""}{doc.effectiveVersion && doc.effectiveVersion !== text.version ? ` — version ${doc.effectiveVersion} is the one in force` : doc.effectiveVersion ? "" : " — a draft, not yet in effect"}.
+                </p>
+                {#if text.summary}<p>{text.summary}</p>{/if}
+                {#each text.sections as s, i (i)}
+                  {#if s.heading}<h2>{s.heading}</h2>{/if}
+                  {#each s.paragraphs as p, j (j)}<p>{p}</p>{/each}
+                {/each}
+              </div>
+            {:else}
+              <SectionState kind="loading" rows={2} loadingLabel="Loading that text" />
+            {/if}
+          {/if}
+        </article>
+      {/each}
+    {/if}
+
+    <p class="auth-links">
+      <button type="button" class="text-link" onclick={() => goto("/sign-in")}>Back to sign in</button>
+    </p>
+  </section>
+</main>
+
+<style>
+  /* One reading column on the auth surface: wider than the sign-in card,
+     opaque, plain text at a readable measure. */
+  .legal-page { min-height: 100dvh; display: grid; place-items: start center; padding: 24px 16px calc(24px + env(safe-area-inset-bottom)); }
+  .legal-card { width: min(720px, 100%); border-radius: var(--radius-xl); box-shadow: var(--shadow-medium); }
+  .wordmark { display: inline-flex; min-height: 44px; padding: 0; border: 0; background: none; cursor: pointer; margin-bottom: 18px; }
+  .legal-card h1 { margin-top: 0; font-size: 1.65rem; }
+  .legal-doc { border-top: 1px solid var(--separator); padding: 16px 0; }
+  .legal-doc header { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+  .legal-doc small { display: block; margin-top: 3px; color: var(--text-2); }
+  .legal-text { max-width: 42rem; line-height: 1.6; overflow-wrap: anywhere; }
+  .legal-text h2 { font-size: 1.05rem; margin: 22px 0 6px; }
+  .legal-note { color: var(--text-2); font-size: 0.9rem; }
+</style>

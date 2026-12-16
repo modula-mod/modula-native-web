@@ -54,7 +54,7 @@ test("auth: real brand door, memory-only session said plainly", () => {
   assert.match(page, /<AuthPage label="Sign in to modula">/);
   assert.match(read("lib/app/domains/auth/AuthPage.svelte"), /<Brand flower=\{40\} \/>/);
   assert.match(signIn, /reloading signs you out/);
-  assert.match(signIn, /never stored in the browser/);
+  assert.match(signIn, /not kept in browser storage; layout preferences may be/);
   assert.doesNotMatch(signIn, /localStorage|sessionStorage|document\.cookie|remember/i);
   assert.match(signIn, /min-height: 54px/);
   for (const s of [settings, families, search, signIn]) {

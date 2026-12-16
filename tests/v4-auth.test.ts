@@ -1,15 +1,25 @@
 // Contract shapes copied from deployed Greenfield fd79f336:
-// register-routes.ts (/v1/meta, register, verify-email, resend, reset,
-// availability), accounts/service.ts, accounts/verification-challenge.ts,
-// accounts/recovery.ts, accounts/handle.ts, mail/service.ts passwordResetUrl.
+// register-routes.ts (verify-email, resend, reset), accounts/recovery.ts,
+// accounts/verification-challenge.ts, mail/service.ts passwordResetUrl, and
+// register-legal-policy-routes.ts for the public draft reading. Every wire
+// shape below is a fixture written from that contract, never a production
+// response.
+//
+// 2026-12-16 safety cut: web registration is absent, not hidden. The
+// deployed server accepts registration with no date of birth and treats
+// unknown age as adult-equivalent, and no legal version is in effect, so
+// these tests pin the cut in source as well as in the build assertion.
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { ApiError, type FetchFn } from "../packages/api-client/src/client";
 import {
-  authFlowError, createAuthApi, forgetChallenge, parseRegistrationMode,
+  authFlowError, createAuthApi, forgetChallenge,
   pendingChallenge, rememberChallenge, resetTokenFromSearch, validCode,
-  validHandle, validateRegistration,
 } from "../apps/web/src/lib/app/domains/auth/auth";
+import {
+  createLegalApi, nothingInForce, policyStatusLabel,
+} from "../apps/web/src/lib/app/domains/auth/legal";
 
 function stub(data: unknown, calls: { url: string; body?: string }[] = []): FetchFn {
   return async (url, init) => {
@@ -17,37 +27,72 @@ function stub(data: unknown, calls: { url: string; body?: string }[] = []): Fetc
     return { ok: true, status: 200, json: async () => ({ ok: true, data, meta: { requestId: "r" } }) };
   };
 }
-const input = { email: " A@Example.com ", password: "long-enough-1", handle: "@Ana.M", displayName: " Ana ", acceptedTerms: true };
+const src = (name: string) => readFileSync(`apps/web/src/${name}`, "utf8");
 
-test("meta mode is read exactly, unknown fails closed", () => {
-  assert.equal(parseRegistrationMode({ registration: { mode: "invite-only", emailVerificationRequired: true } }), "invite-only");
-  assert.equal(parseRegistrationMode({ registration: { mode: "open" } }), "open");
-  assert.equal(parseRegistrationMode({ registration: { mode: "beta" } }), null);
-  assert.equal(parseRegistrationMode(null), null);
+test("registration is cut from the shipped app, not merely unlinked", () => {
+  assert.equal(existsSync("apps/web/src/routes-app/register"), false);
+  const shipped = [
+    "lib/app/domains/auth/auth.ts", "lib/app/domains/auth/legal.ts",
+    "lib/app/Entry.svelte", "lib/app/SignIn.svelte",
+    "routes-app/sign-in/+page.svelte", "routes-app/verify/+page.svelte",
+    "routes-app/legal/+page.svelte",
+  ].map(src).join("\n");
+  assert.doesNotMatch(shipped, /\/v1\/accounts\/register/);
+  assert.doesNotMatch(shipped, /["']\/register["'/]/);
+  assert.doesNotMatch(shipped, /Create account|acceptedTerms|inviteCode|you agree/i);
+  const api = createAuthApi(stub({})) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(api).sort(), ["resend", "resetPassword", "verify"]);
+  // The artifact gate says the same thing, plus the verify-console exclusion.
+  const assertion = readFileSync("scripts/assert-app-build.mjs", "utf8");
+  for (const marker of ['"register.html"', '"register"', '"/v1/accounts/register"',
+    '"verification:review"', '"apps/verify"', '"verify.modula.digital"', '"legal.html"'])
+    assert.ok(assertion.includes(marker), `assertion is missing ${marker}`);
 });
 
-test("register posts the deployed body and keeps only the challenge", async () => {
-  const calls: { url: string; body?: string }[] = [];
-  const api = createAuthApi(stub({
-    accountId: "id", primaryHandle: "ana.m", status: "pendingVerification",
-    verificationChallengeId: "ch1", verificationExpiresAt: "2026-12-16T00:00:00.000Z",
-    verificationDelivery: { channel: "email", recipient: "a@example.com" },
-  }, calls), "https://api.example");
-  const r = await api.register(input);
-  assert.equal(calls[0].url, "https://api.example/v1/accounts/register");
-  assert.deepEqual(JSON.parse(calls[0].body!), {
-    email: "a@example.com", password: "long-enough-1", handle: "ana.m", displayName: "Ana", acceptedTerms: true,
-  });
-  assert.equal(r.challenge.challengeId, "ch1");
-  assert.equal("password" in r.challenge, false);
+test("signed-out copy is sign-in-only and honest about the session", () => {
+  const entry = src("lib/app/Entry.svelte"), signInPage = src("routes-app/sign-in/+page.svelte");
+  for (const page of [entry, signInPage]) {
+    assert.match(page, /accounts that already exist/);
+    assert.match(page, /Registration isn't open here yet/);
+    assert.match(page, /Draft terms and privacy — not yet in effect/);
+    assert.match(page, /goto\("\/legal"\)/);
+  }
+  const signIn = src("lib/app/SignIn.svelte");
+  assert.match(signIn, /reloading signs you out/);
+  assert.match(signIn, /layout preferences may be/);
+  assert.doesNotMatch(signIn, /nothing is stored/i);
+  // Verify survives only as the already-pending door, labelled as such.
+  const verify = src("routes-app/verify/+page.svelte");
+  assert.match(verify, /already waiting to be verified/);
+  assert.match(verify, /Registration isn't open here/);
 });
 
-test("invite code is sent only when given; malformed success throws", async () => {
+test("legal drafts read publicly and stay drafts (fixtures, not production)", async () => {
   const calls: { url: string; body?: string }[] = [];
-  await createAuthApi(stub({ primaryHandle: "ana.m", verificationChallengeId: "c" }, calls))
-    .register({ ...input, inviteCode: " inv " });
-  assert.equal(JSON.parse(calls[0].body!).inviteCode, "inv");
-  await assert.rejects(() => createAuthApi(stub({ primaryHandle: "ana.m" })).register(input));
+  const fixture = { documents: [
+    { documentId: "terms", effectiveVersion: null,
+      versions: [{ documentId: "terms", version: "draft-2026-10-03", status: "draft", title: "Terms" }] },
+    { documentId: "privacy", effectiveVersion: null,
+      versions: [{ documentId: "privacy", version: "draft-2026-10-03", status: "draft", title: "Privacy" }] },
+  ] };
+  const docs = await createLegalApi(stub(fixture, calls), "https://api.example").policies();
+  assert.equal(calls[0].url, "https://api.example/v1/legal/policies");
+  assert.equal(calls[0].body, undefined);
+  assert.equal(nothingInForce(docs), true);
+  assert.equal(policyStatusLabel(docs[0]), "Draft only (draft-2026-10-03) — not yet in effect");
+  assert.equal(policyStatusLabel({ ...docs[0], effectiveVersion: "1.0" }), "In force: version 1.0");
+  assert.equal(nothingInForce([]), false);
+
+  const detail: { url: string; body?: string }[] = [];
+  const text = await createLegalApi(stub({ versions: [
+    { version: "draft-2026-10-03", status: "draft", summary: "Fixture summary.",
+      sections: [{ heading: "Fixture heading", paragraphs: ["<b>plain text, never markup</b>"] }] },
+  ] }, detail), "https://api.example").policyText("terms");
+  assert.equal(detail[0].url, "https://api.example/v1/legal/policies/terms");
+  assert.equal(text.sections[0].paragraphs[0], "<b>plain text, never markup</b>");
+  // The page renders that text as text: no HTML sink anywhere in it.
+  assert.doesNotMatch(src("routes-app/legal/+page.svelte"), /@html|innerHTML/);
+  await assert.rejects(() => createLegalApi(stub({ versions: [] })).policyText("terms"));
 });
 
 test("verify and resend use challenge shapes, resend decoy included", async () => {
@@ -59,6 +104,8 @@ test("verify and resend use challenge shapes, resend decoy included", async () =
   const c = await createAuthApi(stub({ resent: true, challengeId: "ch2", expiresAt: "x", delivery: { channel: "email", recipient: "a@example.com" } }))
     .resend("A@Example.com");
   assert.equal(c.challengeId, "ch2");
+  assert.equal(validCode("123456"), true);
+  assert.equal(validCode("12345"), false);
 });
 
 test("reset posts token+newPassword; link shape is ?t= only", async () => {
@@ -70,30 +117,9 @@ test("reset posts token+newPassword; link shape is ?t= only", async () => {
   assert.equal(resetTokenFromSearch("?token=abc"), "");
 });
 
-test("availability and handle/code rules mirror the server", async () => {
-  assert.deepEqual(await createAuthApi(stub({ handle: "ana.m", available: false, reason: "unavailable" })).handleAvailability("@Ana.M"),
-    { handle: "ana.m", available: false, reason: "unavailable" });
-  assert.equal(validHandle("ana.m"), true);
-  assert.equal(validHandle("a..b"), false);
-  assert.equal(validHandle("-ana"), false);
-  assert.equal(validHandle("ab"), false);
-  assert.equal(validCode("123456"), true);
-  assert.equal(validCode("12345"), false);
-});
-
-test("validation mirrors service.ts and mode gates", () => {
-  assert.equal(validateRegistration(input, "open"), null);
-  assert.match(validateRegistration(input, "closed")!, /closed/);
-  assert.match(validateRegistration(input, "invite-only")!, /invite-only/);
-  assert.match(validateRegistration({ ...input, password: "short" }, "open")!, /10/);
-  assert.match(validateRegistration({ ...input, acceptedTerms: false }, "open")!, /terms/);
-  assert.match(validateRegistration({ ...input, displayName: "A" }, "open")!, /2 and 80/);
-});
-
 test("errors are honest and never echo secrets; challenge is memory only", () => {
   assert.match(authFlowError(new ApiError(404, "NOT_FOUND", "Invalid or expired recovery token"), "reset"), /invalid, expired/);
   assert.match(authFlowError(new ApiError(400, "CHALLENGE_EXPIRED", "x"), "verify"), /expired/);
-  assert.equal(authFlowError(new ApiError(409, "CONFLICT", "Email is already registered"), "register"), "Email is already registered");
   assert.doesNotMatch(authFlowError(new ApiError(500, "SERVER_ERROR", "boom {token}"), "reset"), /token/);
   rememberChallenge({ challengeId: "c", expiresAt: "", recipient: "", email: "a@example.com" });
   assert.equal(pendingChallenge()?.challengeId, "c");
