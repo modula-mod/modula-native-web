@@ -238,3 +238,30 @@ test("errors are honest and never echo secrets; challenge is memory only", () =>
   forgetChallenge();
   assert.equal(pendingChallenge(), null);
 });
+
+test("public legal policies read refuses a malformed 200, never an empty list", async () => {
+  // Real exported createLegalApi policies read over the stubbed fetch
+  // envelope above, not the normaliser alone and not a production query:
+  // the signed-out legal page takes this read, so a malformed 200 must
+  // reject here rather than reach it as "no policies". A valid empty
+  // documents array is the one empty that succeeds.
+  const row = { documentId: "terms", effectiveVersion: null,
+    versions: [{ version: "d1", status: "draft", title: "Terms" }] };
+  const read = (data: unknown, calls: { url: string; body?: string }[] = []) =>
+    createLegalApi(stub(data, calls), "https://api.example").policies();
+  // Null or missing data never reaches the normaliser: requestJson
+  // refuses the envelope first, so these reject without the shape copy.
+  for (const bad of [null, undefined])
+    await assert.rejects(() => read(bad), ApiError, String(bad));
+  for (const bad of ["terms", 42, 0, true, false, [], [row], {},
+    { documents: null }, { documents: undefined }, { documents: "terms" },
+    { documents: 42 }, { documents: { terms: row } }, { items: [row] }])
+    await assert.rejects(() => read(bad),
+      /policy texts in a shape this web app does not recognise/, JSON.stringify(bad));
+  const calls: { url: string; body?: string }[] = [];
+  assert.deepEqual(await read({ documents: [] }, calls), []);
+  assert.equal(calls[0].url, "https://api.example/v1/legal/policies");
+  assert.equal(calls[0].body, undefined);
+  assert.deepEqual((await read({ documents: [row] })).map((d) => d.documentId),
+    ["terms"]);
+});
