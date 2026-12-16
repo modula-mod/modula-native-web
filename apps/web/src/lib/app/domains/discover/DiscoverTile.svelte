@@ -10,16 +10,25 @@
   // empty, and never a broken-image mosaic either. Refresh retries it.
   // Video is a poster with a play mark that opens the post — no
   // autoplay, no player in the grid, nothing moving under reduced motion.
+  // The surface's 429 pause holds stills too: no new media request starts
+  // inside its window, and a still that itself answers 429 sets that same
+  // pause. A tile held back stays observed, so only a later visibility
+  // change (scrolling away and back) or a refresh may ask again — the
+  // window ending by itself retries nothing.
   import { onMount } from "svelte";
   import { session } from "../../../session.svelte";
   import { resolveMedia } from "../../media";
   import { mediaUnavailable, type ExploreCell, type TileSpan } from "./discover";
 
-  let { cell, span = "square", onPost, onUnavailable }: {
+  let { cell, span = "square", onPost, onUnavailable, rateUntil, onRateLimit }: {
     cell: ExploreCell;
     span?: TileSpan;
     onPost: (id: string) => void;
     onUnavailable: (id: string) => void;
+    /** The surface's proven-429 pause; read at load time, never latched. */
+    rateUntil: number;
+    /** Every still failure, so a media 429 joins the surface pause. */
+    onRateLimit: (e: unknown) => void;
   } = $props();
 
   let host = $state<HTMLButtonElement | null>(null);
@@ -41,7 +50,10 @@
     if (!url || !host) return;
     let alive = true;
     let revoke: (() => void) | null = null;
-    const load = () => {
+    // Returns whether a request started: inside the 429 window none does,
+    // and the observer below keeps watching instead of disconnecting.
+    const load = (): boolean => {
+      if (Date.now() < rateUntil) return false;
       resolveMedia(url, (u) => session.authedBlob(u))
         .then((media) => {
           if (!alive) { media?.revoke(); return; }
@@ -51,15 +63,20 @@
           revoke = media.revoke;
         })
         .catch((e) => {
+          // Before the alive check, like a superseded read: the server
+          // asked us to slow down, whichever tile heard it. Only a proven
+          // 429 pauses; the surface decides that, not the tile.
+          onRateLimit(e);
           if (!alive) return;
           if (mediaUnavailable(e)) onUnavailable(cell.id);
           else mediaFailed = true;
         });
+      return true;
     };
     if (typeof IntersectionObserver === "undefined") load();
     const io = typeof IntersectionObserver === "undefined" ? null
       : new IntersectionObserver((entries) => {
-          if (entries.some((e) => e.isIntersecting)) { io?.disconnect(); load(); }
+          if (entries.some((e) => e.isIntersecting) && load()) io?.disconnect();
         }, { rootMargin: "420px" });
     io?.observe(host);
     return () => { alive = false; io?.disconnect(); revoke?.(); };

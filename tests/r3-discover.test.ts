@@ -327,6 +327,46 @@ test("surface source: read guards, follow busy, Explore jump while loading", () 
   assert.match(svelte, /followBusy \|\| !data \|\| Date\.now\(\) < rateUntil/);
   assert.match(svelte, /aria-busy=\{followBusy === person\.id\}/);
   assert.ok(!svelte.includes('disabled={followBusy === person.id}'));
-  // Explore keeps its jump while it alone is loading (its section is shown).
+  // The Explore-jump condition is correct if the phases ever diverge, but
+  // moot today: both reads settle together behind one skeleton. The source
+  // must say so rather than claim a reachable loading-alone state.
   assert.match(svelte, /cells\.length \|\| explorePhase !== "ready"/);
+  assert.match(svelte, /moot in the present flow/);
+});
+
+test("429 pause holds tile stills and new avatars, and a media 429 sets it", () => {
+  const svelte = readFileSync(
+    "apps/web/src/lib/app/domains/discover/Discover.svelte", "utf8");
+  const tile = readFileSync(
+    "apps/web/src/lib/app/domains/discover/DiscoverTile.svelte", "utf8");
+  // Both tile shelves receive the pause and the callback; none is left out.
+  assert.equal((svelte.match(/<DiscoverTile/g) ?? []).length, 2);
+  assert.equal(
+    (svelte.match(/\{rateUntil\} onRateLimit=\{guardRateLimit\}/g) ?? []).length, 2);
+  // No media request starts inside the window: the check sits in load,
+  // before resolveMedia, and covers the no-observer fallback too because
+  // that path calls the same load.
+  const load = tile.slice(tile.indexOf("const load ="), tile.indexOf("IntersectionObserver =="));
+  assert.ok(load.indexOf("if (Date.now() < rateUntil) return false;") >= 0);
+  assert.ok(load.indexOf("Date.now() < rateUntil") < load.indexOf("resolveMedia"));
+  assert.match(tile, /typeof IntersectionObserver === "undefined"\) load\(\);/);
+  // A held tile stays observed (disconnect only once a request started), so
+  // a later visibility change may ask again — but nothing watches the clock:
+  // no timer or effect in the tile can retry when the window ends.
+  assert.match(tile, /isIntersecting\) && load\(\)\) io\?\.disconnect\(\);/);
+  assert.ok(!/setTimeout|setInterval|\$effect/.test(tile), "no timer-driven media retry");
+  // A still failure reaches the surface guard before the alive check, so a
+  // media 429 pauses refresh, paging and follow too; rateLimitGuardUntil
+  // (tested above) lets only a proven 429 through.
+  const caught = tile.slice(tile.indexOf(".catch((e) => {"));
+  assert.ok(caught.indexOf("onRateLimit(e);") < caught.indexOf("if (!alive) return;"));
+  // Avatar containment in this surface only: every Avatar goes through the
+  // helper, and while paused it is mounted with no image address at all.
+  assert.equal((svelte.match(/<Avatar /g) ?? []).length, 2);
+  assert.equal((svelte.match(/identity=\{avatarIdentity\(/g) ?? []).length, 2);
+  assert.match(svelte, /rateGuarded \? \{ \.\.\.identity, avatarUri: undefined \} : identity/);
+  // The residual is named, never papered over: a pre-pause avatar 429
+  // cannot set the pause until the shared Avatar offers a callback.
+  assert.match(svelte, /an avatar request started before/);
+  assert.ok(!svelte.includes("holds\n  // every Discover request here (refresh, paging and follow)"));
 });

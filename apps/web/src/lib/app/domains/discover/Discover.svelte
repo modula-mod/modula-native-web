@@ -50,8 +50,15 @@
   let reelsUnavailable = $state<string[]>([]);
   let collapsed = $state(false);
   // Request guards, kept apart: a short window in which a manual refresh
-  // may not repeat, and the longer pause a proven 429 asks for, which holds
-  // every Discover request here (refresh, paging and follow) until it passes.
+  // may not repeat, and the longer pause a proven 429 asks for. Once that
+  // pause is known no new Discover request starts inside it: refresh,
+  // paging and follow check it here, tile stills check it before loading
+  // (and a tile 429 sets it), and an Avatar first mounted while paused is
+  // given no image address, so it cannot ask for one. One residual, owed
+  // to whoever owns the shared Avatar: an avatar request started before
+  // any 429 was known that itself answers 429 cannot set this pause,
+  // because Avatar swallows its own failure and offers no callback.
+  // Requests already in flight when a 429 lands are unavoidable.
   let refreshUntil = $state(0);
   let rateUntil = $state(0);
   let guardTimer: ReturnType<typeof setTimeout> | undefined;
@@ -71,8 +78,10 @@
     !data?.people.length && !data?.topics.length && !data?.reels.length,
   );
   const sections = $derived([
-    // The Explore section is shown while it alone is still loading, so its
-    // jump is offered then too, not only once cells or an error arrive.
+    // Correct if the phases ever diverge, but moot in the present flow:
+    // load settles both reads together and the skeleton shows while both
+    // are loading, so Explore-loading-alone never renders (the loading
+    // terms in the refresh disabled condition are dead for the same reason).
     ...(cells.length || explorePhase !== "ready" ? [["explore", "Explore"]] : []),
     ...(topics.length ? [["trending", "Trending"]] : []),
     ...(people.length ? [["people", "People"]] : []),
@@ -100,6 +109,14 @@
     const until = rateLimitGuardUntil(e, Date.now());
     if (until > rateUntil) { rateUntil = until; scheduleGuards(); }
   }
+  // Avatar loads its image on mount only and takes no pause, so containment
+  // lives here: while paused a newly mounted Avatar gets no image address
+  // and shows the identity's own initials, asking for nothing. One already
+  // mounted is untouched (its request, if any, started before the pause),
+  // and restoring the address when the window ends starts nothing, because
+  // Avatar never re-runs its mount — no timer-driven retry.
+  const avatarIdentity = (identity: Identity): Identity =>
+    rateGuarded ? { ...identity, avatarUri: undefined } : identity;
 
   async function load() {
     if (Date.now() < Math.max(refreshUntil, rateUntil)) return;
@@ -135,7 +152,7 @@
     } catch (e) {
       // The cursor is kept: a failed page (429 included) is a pause the
       // person can retry by hand, never the end of Explore or a retry loop.
-      // A 429 also pauses every Discover request here for its window first.
+      // A 429 also pauses every new Discover request here for its window first.
       guardRateLimit(e);
       if (current()) moreError = appErrorMessage(e);
     } finally {
@@ -229,7 +246,8 @@
         <div class="mosaic-wrap">
           <div class="mosaic">
             {#each visible as cell, i (cell.id)}
-              <DiscoverTile {cell} span={tileSpan(cell, i)} {onPost} onUnavailable={dropExplore} />
+              <DiscoverTile {cell} span={tileSpan(cell, i)} {onPost} onUnavailable={dropExplore}
+                {rateUntil} onRateLimit={guardRateLimit} />
             {/each}
           </div>
         </div>
@@ -237,7 +255,7 @@
         <div class="few">
           {#each visible as cell (cell.id)}
             <button type="button" onclick={() => onPost(cell.id)}>
-              <Avatar identity={cell.post.author} size={42} />
+              <Avatar identity={avatarIdentity(cell.post.author)} size={42} />
               <span><strong><bdi>{cell.post.author.displayName}</bdi></strong>
                 <small dir="auto">{cell.post.text || cell.altText || "A post on modula"}</small></span>
             </button>
@@ -296,7 +314,7 @@
               <article>
                 <button type="button" class="person" disabled={!person.handle}
                   onclick={() => onIdentity(person.handle)}>
-                  <Avatar identity={person} size={50} />
+                  <Avatar identity={avatarIdentity(person)} size={50} />
                   <span class="person-copy">
                     <strong><bdi>{person.displayName}</bdi>{#if person.isVerified}<span class="verified" aria-label="Verified"><Icon name="check" size={12} /></span>{/if}</strong>
                     <small><bdi>@{person.handle}</bdi>{person.followsViewer ? " · follows you" : ""}</small>
@@ -340,6 +358,7 @@
             {#each reels as reel (reel.id)}
               <div class="reel">
                 <DiscoverTile {onPost} onUnavailable={dropReel}
+                  {rateUntil} onRateLimit={guardRateLimit}
                   cell={{ id: reel.id, post: reel.post, mediaKind: "video",
                     stillUrl: reel.stillUrl, altText: reel.altText }} />
               </div>
