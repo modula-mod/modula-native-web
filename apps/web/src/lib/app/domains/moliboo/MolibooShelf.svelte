@@ -78,8 +78,8 @@
       <SectionState kind="empty" title="No quests right now" message="The server sent an empty quest list — nothing is being hidden here." />
     {:else}
       <p class="note">
-        These bars move in the app's game systems; the care above is your bond, and does not move
-        them.{#if quests.rules.rewardsDisclosed} Rewards are stated up front.{/if}
+        These bars move in the app's game systems; care on Home is your bond, and does not move
+        them. {#if quests.rules.rewardsDisclosed}Rewards are stated up front.{/if}
         {#if !quests.rules.streaksRequired && !quests.rules.missedDaysPenalty}
           No streak is required, and a missed day is never penalised.
         {/if}
@@ -198,40 +198,51 @@
 
 <style>
   .block { display: grid; gap: 14px; }
-  .block h3 { margin: 0; font-size: 1.2rem; letter-spacing: -0.02em; }
+  .block h3 { margin: 0; font-size: 1.25rem; letter-spacing: -0.02em; }
   .note { margin: 0; color: var(--text-3); font-size: 0.9rem; }
-  .meta { margin: 0; color: var(--text-3); font-size: 0.88rem; }
+  .meta { margin: 0; color: var(--text-3); font-size: 0.86rem; }
   .quests, .shelf, .outfits { list-style: none; margin: 0; padding: 0; }
-  .quests { display: grid; }
-  .quests li { display: grid; gap: 6px; padding-block: 13px; border-block-end: 1px solid var(--separator); }
+  .quests { display: grid; gap: 10px; }
+  .quests li {
+    display: grid; gap: 7px; padding: 16px;
+    border: 1px solid var(--separator); border-radius: var(--radius-card); background: var(--surface);
+  }
   .quests p { margin: 0; color: var(--text-2); }
   .quest-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .bar { height: 8px; border-radius: 999px; background: var(--elevated); overflow: hidden; }
-  .bar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+  .bar span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--lavender-deep)); }
   .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .filters { display: flex; flex-wrap: wrap; gap: 6px; }
   .filter {
-    min-height: 44px; padding: 0 15px; border: 1px solid var(--separator);
-    border-radius: 999px; background: var(--surface);
+    min-height: var(--target); padding: 0 15px; border: 1px solid var(--separator);
+    border-radius: 999px; background: var(--surface); color: var(--text-1);
   }
-  .filter.on { background: var(--tint); border-color: transparent; font-weight: 600; }
+  .filter.on { background: var(--tint); border-color: var(--accent); font-weight: 650; }
   .search { flex: 1 1 180px; }
   .search input {
-    width: 100%; min-height: 44px; padding: 0 14px;
+    width: 100%; min-height: var(--target); padding: 0 14px; color: var(--text-1);
     border: 1px solid var(--separator); border-radius: 999px; background: var(--surface);
   }
   .visually-hidden {
     position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip-path: inset(50%); white-space: nowrap;
   }
-  .shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+  /* Native inventory geometry, text-true: small tiles, the piece's own
+     palette where its icon would be, never invented artwork. */
+  .shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; }
   .shelf li {
-    display: grid; gap: 4px; align-content: start; padding: 14px;
-    border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface);
+    display: grid; gap: 4px; align-content: start; padding: 13px;
+    border: 1px solid var(--separator); border-radius: var(--radius-card); background: var(--surface);
   }
-  .swatches { display: flex; gap: 5px; min-height: 18px; margin-block-end: 4px; }
-  .swatches span { width: 18px; height: 18px; border-radius: 999px; border: 1px solid var(--separator); }
-  .status { font-size: 0.88rem; font-weight: 600; color: var(--accent-strong); }
-  .outfits { display: grid; }
-  .outfits li { display: grid; gap: 3px; padding-block: 11px; border-block-end: 1px solid var(--separator); }
+  .swatches {
+    display: flex; align-items: center; gap: 5px; min-height: 52px; margin-block-end: 6px;
+    padding-inline: 12px; border-radius: var(--radius-tile); background: var(--canvas);
+  }
+  .swatches span { width: 19px; height: 19px; border-radius: 999px; border: 1px solid var(--separator); }
+  .status { font-size: 0.86rem; font-weight: 650; color: var(--accent-strong); }
+  .outfits { display: grid; gap: 10px; }
+  .outfits li {
+    display: grid; gap: 3px; padding: 15px 16px;
+    border: 1px solid var(--separator); border-radius: 20px; background: var(--surface);
+  }
 </style>
