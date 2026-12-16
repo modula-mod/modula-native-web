@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import {
   WEB_CARE_ACTIONS,
+  applyCareResult,
   careDateLabel,
   careDoneOn,
   careEntryLabel,
@@ -14,6 +15,7 @@ import {
   rewardLabel,
   utcToday,
   validCareDate,
+  type CareEntry,
 } from "../apps/web/src/lib/app/domains/moliboo/moliboo-api";
 import type { SessionLike } from "../apps/web/src/lib/app/api";
 import { MOLIBOO_SCENES, sceneById, sceneSrcset } from "../apps/web/src/lib/app/domains/moliboo/scenes";
@@ -405,4 +407,81 @@ test("malformed care dates and rows: strict calendar, nothing dropped, cursor ke
   assert.match(care, /careEntryLabel\(entry\)/);
   assert.match(care, /datetime=\{entry\.performedAt \?\? undefined\}/);
   assert.doesNotMatch(care, /function utcDate/);
+});
+
+test("care POST path: one canonical date, malformed re-taps add and mark nothing", async () => {
+  // Review 6364188587 blocker, exercised through recordCare itself and
+  // the state transition the component applies, tap after tap — the old
+  // code canonicalised only the inserted row, so confirmed and the
+  // duplicate check held the raw string and every re-tap after an empty
+  // or garbage POST date appended another synthetic history row.
+  const older: CareEntry = { action: "play", performedAt: "2026-12-14", createdAt: "2026-12-14T08:00:00.000Z", unreadable: false };
+  const post = (performedAt: unknown, created = true, action = "feed") =>
+    fake({
+      [`POST /v1/me/moliboos/${ID}/care`]: {
+        instanceId: ID, action, performedAt, created, bonding,
+      },
+    });
+
+  for (const bad of ["", "   ", "garbage", "2026-02-31", "2026-12-15T00:00:00.000Z", 42, null]) {
+    const f = post(bad);
+    const api = createMolibooApi(f.session);
+    let state = { history: [older], confirmed: {} as Record<string, string>, notice: "" };
+    for (let tap = 0; tap < 3; tap++) {
+      const result = await api.recordCare(ID, "feed");
+      assert.equal(result.performedAt, null, String(bad));
+      // The server totals still arrive as sent; only the day is unproven.
+      assert.equal(result.bonding.totalCareActions, 27);
+      state = applyCareResult(state.history, state.confirmed, result);
+    }
+    assert.equal(f.calls.length, 3);
+    assert.ok(f.calls.every((c) => c.method === "POST"));
+    // No synthetic row accumulated, the loaded history is untouched,
+    // nothing is confirmed or marked done, and the notice claims no day.
+    assert.deepEqual(state.history, [older], String(bad));
+    assert.deepEqual(state.confirmed, {}, String(bad));
+    assert.deepEqual([...careDoneOn(state.history, "2026-12-15")], []);
+    assert.match(state.notice, /could not be read/);
+    assert.doesNotMatch(state.notice, /today looked after/);
+  }
+  // An unreadable date on an already-recorded answer is no more proven.
+  const stale = post("garbage", false);
+  const staleState = applyCareResult([older], {}, await createMolibooApi(stale.session).recordCare(ID, "feed"));
+  assert.deepEqual(staleState.history, [older]);
+  assert.deepEqual(staleState.confirmed, {});
+
+  // A whitespace-padded valid date canonicalises once: confirmed, the
+  // duplicate check and the row all hold the same value, so re-taps
+  // neither duplicate the row nor leave the button unmarked.
+  const f = post(" 2026-12-15 ");
+  const api = createMolibooApi(f.session);
+  let state = { history: [older], confirmed: {} as Record<string, string>, notice: "" };
+  for (let tap = 0; tap < 3; tap++) {
+    const result = await api.recordCare(ID, "feed");
+    assert.equal(result.performedAt, "2026-12-15");
+    state = applyCareResult(state.history, state.confirmed, result);
+  }
+  assert.deepEqual(state.history, [
+    { action: "feed", performedAt: "2026-12-15", createdAt: "", unreadable: false },
+    older,
+  ]);
+  assert.deepEqual(state.confirmed, { feed: "2026-12-15" });
+  assert.deepEqual([...careDoneOn(state.history, "2026-12-15")], ["feed"]);
+  assert.equal(state.notice, "Fed. That is today looked after.");
+
+  // A row the history already holds is not inserted again, and the
+  // already-recorded answer keeps its own honest notice.
+  const again = post("2026-12-15", false);
+  const againState = applyCareResult(
+    state.history, {}, await createMolibooApi(again.session).recordCare(ID, "feed"),
+  );
+  assert.deepEqual(againState.history, state.history);
+  assert.deepEqual(againState.confirmed, { feed: "2026-12-15" });
+  assert.match(againState.notice, /once a day is enough/);
+
+  // Wiring: the component applies this transition and never touches the
+  // POST date itself, so no call site can reintroduce the raw string.
+  const care = readFileSync("apps/web/src/lib/app/domains/moliboo/MolibooCare.svelte", "utf8");
+  assert.match(care, /applyCareResult\(history, confirmed, result\)/);
+  assert.doesNotMatch(care, /result\.performedAt/);
 });

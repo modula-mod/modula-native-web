@@ -11,12 +11,11 @@
   import { createRequestSequencer } from "../../requests";
   import {
     WEB_CARE_ACTIONS,
+    applyCareResult,
     careDateLabel,
     careDoneOn,
     careEntryLabel,
-    careLabel,
     utcToday,
-    validCareDate,
     type Bonding,
     type CareEntry,
     type MolibooApi,
@@ -110,17 +109,12 @@
     try {
       const result = await api.recordCare(instanceId, action);
       bonding = result.bonding;
-      confirmed = { ...confirmed, [result.action]: result.performedAt };
-      notice = result.created
-        ? `${careLabel(result.action)}. That is today looked after.`
-        : `Already ${careLabel(result.action).toLowerCase()} today — once a day is enough.`;
-      if (!history.some((h) => h.action === result.action && h.performedAt === result.performedAt)) {
-        history = [
-          // Same invariant as a read row: a strictly valid date or null.
-          { action: result.action, performedAt: validCareDate(result.performedAt), createdAt: "", unreadable: false },
-          ...history,
-        ];
-      }
+      // One canonical POST date for confirmed, the duplicate check and
+      // any inserted row; an unreadable date marks and adds nothing.
+      const applied = applyCareResult(history, confirmed, result);
+      history = applied.history;
+      confirmed = applied.confirmed;
+      notice = applied.notice;
     } catch (e) {
       careError = appErrorMessage(e);
     } finally {

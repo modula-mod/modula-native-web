@@ -55,7 +55,12 @@ export interface CarePage {
 
 export interface CareResult {
   action: string;
-  performedAt: string;
+  /** Canonicalised once at the POST boundary (validCareDate): a strictly
+   *  valid UTC calendar date with any surrounding whitespace removed, or
+   *  null when the answer's date arrived empty, non-string, garbage or
+   *  impossible. This one value is what confirmed, the duplicate check
+   *  and any inserted history row all use — never the raw string. */
+  performedAt: string | null;
   /** false = already recorded today (UTC). That is an answer, not an error. */
   created: boolean;
   bonding: Bonding;
@@ -157,6 +162,43 @@ export function normalizeCareEntry(v: unknown): CareEntry {
     // blank row stays "Care recorded" and a named undated row keeps its
     // name beside "Date unreadable" — only the empty shell is unreadable.
     unreadable: !action && performedAt === null,
+  };
+}
+
+/** What a successful care POST does to the surface state. Extracted from
+ *  the component so the POST path itself is testable, not only its helpers
+ *  (review 6364188587: the inserted row was canonicalised while confirmed
+ *  and the duplicate check kept the raw string, so an empty or garbage
+ *  POST date appended another synthetic "Date unreadable" row on every
+ *  re-tap, and a whitespace-padded date never matched its own row).
+ *
+ *  The null choice, deliberate: a date that cannot be read proves no day,
+ *  so nothing is marked done, no history row is invented, and the notice
+ *  says so instead of claiming today is looked after. The button stays
+ *  available and a re-tap repeats the server's once-a-day POST, which can
+ *  accumulate nothing here; the bonding totals the server sent are shown
+ *  as sent either way, and a reload shows what the server actually holds. */
+export function applyCareResult(
+  history: CareEntry[],
+  confirmed: Record<string, string>,
+  result: CareResult,
+): { history: CareEntry[]; confirmed: Record<string, string>; notice: string } {
+  const performedAt = result.performedAt;
+  if (performedAt === null)
+    return {
+      history,
+      confirmed,
+      notice:
+        "The care date modula sent back could not be read, so nothing is marked done here and no history row was added. Reload to see what the server holds.",
+    };
+  return {
+    confirmed: { ...confirmed, [result.action]: performedAt },
+    history: history.some((h) => h.action === result.action && h.performedAt === performedAt)
+      ? history
+      : [{ action: result.action, performedAt, createdAt: "", unreadable: false }, ...history],
+    notice: result.created
+      ? `${careLabel(result.action)}. That is today looked after.`
+      : `Already ${careLabel(result.action).toLowerCase()} today — once a day is enough.`,
   };
 }
 
@@ -324,7 +366,8 @@ export function createMolibooApi(session: SessionLike) {
       );
       return {
         action: str(r.action) ?? action,
-        performedAt: str(r.performedAt) ?? "",
+        // The one canonicalisation of the POST date (see CareResult).
+        performedAt: validCareDate(r.performedAt),
         created: bool(r.created),
         bonding: normalizeBonding(r.bonding),
       };
