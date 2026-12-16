@@ -68,6 +68,30 @@ export function localSettingsStorage(): SettingsStorage {
   };
 }
 
+/** share.host for the browser: the shell's own share sheet, text alone.
+ *  navigator.share does not exist on much of the desktop web and needs a
+ *  user gesture where it does, so absence and refusal answer false —
+ *  never a clipboard write or a copied-link pretend. A person cancelling
+ *  the sheet (AbortError) still had it presented, which is what the
+ *  bridge asks. Injectable for tests. */
+export function webShareHandler(
+  share: ((data: { text: string }) => Promise<void>) | undefined =
+    typeof navigator !== "undefined" && typeof navigator.share === "function"
+      ? (data) => navigator.share(data)
+      : undefined,
+): (text: string) => Promise<boolean> {
+  return async (text) => {
+    if (!share) return false;
+    try {
+      await share({ text });
+      return true;
+    } catch (error) {
+      // A DOMException is not an Error in every browser; the name is the fact.
+      return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "AbortError";
+    }
+  };
+}
+
 export interface MountOptions {
   url: string;
   session: BridgeSession;

@@ -8,12 +8,15 @@
 // request id is ever added to the envelope.
 //
 // Vocabulary: the 0.1.0 actions this host implements are diagnostics.*,
-// the closed navigation.open, and backend.records.*. finance.* and
-// haptics.* answer UNSUPPORTED_ACTION here (Finance is scoped to
-// digital.modula.finance on iOS; the web shell has no haptic engine to
-// pretend with). settings.own and surface.close are the rn-host-v1
-// section 4 additions, carried in the same envelope and gated by grant;
-// a host that has not implemented them answers UNSUPPORTED_ACTION.
+// the closed navigation.open, and backend.records.*, plus every rn-host-v1
+// section 4 action iOS #806 speaks (records.query, function.invoke,
+// settings.own, surface.close, surface.resizeRequest, share.host,
+// diagnostics.log — bridge-v1.ts), carried in the same envelope and gated
+// by grant. finance.* and haptics.* answer UNSUPPORTED_ACTION here:
+// Finance is scoped to digital.modula.finance on iOS, and the web shell
+// has no haptic engine to pretend with — navigator.vibrate is a motor
+// buzz where it exists at all, not a selection haptic, so it is not
+// dressed up as one.
 //
 // ONE contribution contract (2026-12-15, iOS modula-native #806): each
 // native platform gets its own full Metro plain-JavaScript bundle,
@@ -62,6 +65,11 @@ export const LIMITS = {
   readyWatchdogMs: 20_000,
   maxSettingsBytes: 65_536,
   maxSettingsKeys: 64,
+  // iOS ModuleBridgeQuotaTracker: host UI and the log get their own caps
+  // inside the window — 240 requests is a fine data budget and a terrible
+  // share-sheet or log budget.
+  maxSharePerWindow: 3,
+  maxLogPerWindow: 30,
 } as const;
 
 export type HostAction =
@@ -74,8 +82,13 @@ export type HostAction =
   | "backend.records.create"
   | "backend.records.update"
   | "backend.records.delete"
+  | "records.query"
+  | "function.invoke"
   | "settings.own"
-  | "surface.close";
+  | "surface.close"
+  | "surface.resizeRequest"
+  | "share.host"
+  | "diagnostics.log";
 
 export const SUPPORTED_ACTIONS: ReadonlySet<string> = new Set<HostAction>([
   "diagnostics.ready",
@@ -87,8 +100,25 @@ export const SUPPORTED_ACTIONS: ReadonlySet<string> = new Set<HostAction>([
   "backend.records.create",
   "backend.records.update",
   "backend.records.delete",
+  "records.query",
+  "function.invoke",
   "settings.own",
   "surface.close",
+  "surface.resizeRequest",
+  "share.host",
+  "diagnostics.log",
+]);
+
+/** The rn-host-v1 section 4 actions, exactly RNBridgeV1.actions on iOS
+ *  and the shared test vectors' action list. */
+export const BRIDGE_V1_ACTIONS: ReadonlySet<string> = new Set([
+  "records.query",
+  "function.invoke",
+  "settings.own",
+  "surface.close",
+  "surface.resizeRequest",
+  "share.host",
+  "diagnostics.log",
 ]);
 
 export type HostErrorCode =
@@ -217,4 +247,17 @@ export function newSurfaceToken(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Unreserved only: "+", "&", "=", "#", "!", "," and non-ASCII in a value
+ *  the iframe named never alter the path or query the shell builds
+ *  (ModuleBackendRequest.queryValueAllowed). Stricter than the Swift
+ *  governed path builder's query set; the server decodes the same value. */
+export function strictEncode(value: string): string {
+  return [...new TextEncoder().encode(value)]
+    .map((b) => {
+      const c = String.fromCharCode(b);
+      return /[A-Za-z0-9\-._~]/.test(c) ? c : `%${b.toString(16).toUpperCase().padStart(2, "0")}`;
+    })
+    .join("");
 }

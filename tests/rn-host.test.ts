@@ -7,11 +7,13 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { BridgeSession, parseRecordsRequest, type SettingsStorage } from "../packages/rn-host/src/bridge";
 import { createShellBackend } from "../packages/rn-host/src/backend";
-import { CONTRIBUTION_ROOT, LIMITS, NATIVE_RN_MEDIA_TYPE, RUNTIME_PINS, WEB_RN_MEDIA_TYPE } from "../packages/rn-host/src/contract";
+import { BRIDGE_V1_ACTIONS, CONTRIBUTION_ROOT, LIMITS, NATIVE_RN_MEDIA_TYPE, RUNTIME_PINS, WEB_RN_MEDIA_TYPE } from "../packages/rn-host/src/contract";
+import { parseBridgeV1Request, sanitizedForJavaScript } from "../packages/rn-host/src/bridge-v1";
 import {
   SANDBOX,
   contributionContentSecurityPolicy,
   validateContributionUrl,
+  webShareHandler,
 } from "../packages/rn-host/src/iframe-host";
 import type { FetchFn } from "../packages/api-client/src/client";
 
@@ -95,9 +97,12 @@ test("envelope is exact: extra keys, wrong version, foreign token/module", async
 
 test("vocabulary is closed and grants are enforced", async () => {
   const { session } = makeSession();
-  for (const action of ["fetch", "request", "function.invoke", "finance.overview", "haptics.selection", "clipboard.read"]) {
+  for (const action of ["fetch", "request", "finance.overview", "haptics.selection", "haptics.confirmation", "clipboard.read", "media.recordImage"]) {
     assert.equal(await code(session.handle(wire(action))), "UNSUPPORTED_ACTION", action);
   }
+  // Bridge v1 is supported now, but this session was never granted it.
+  assert.equal(await code(session.handle(wire("function.invoke", { functionId: "create-daily", functionVersion: "1.0.0", input: {} }))), "PERMISSION_DENIED");
+  assert.equal(await code(session.handle(wire("records.query", { collection: "note" }))), "PERMISSION_DENIED");
   const { session: ungranted } = makeSession({ grantedCapabilities: ["diagnostics.ready"] });
   assert.equal(await code(ungranted.handle(wire("backend.records.list", { collection: "note" }))), "PERMISSION_DENIED");
   assert.equal(await code(ungranted.handle(wire("settings.own", { operation: "get" }))), "PERMISSION_DENIED");
@@ -329,4 +334,251 @@ test("throwing storage and handlers answer one stable error, never hang", async 
   const { session: failing } = makeSession({ handlers: { onDataReady: boom, onFail: boom } });
   assert.equal(await code(failing.handle(wire("diagnostics.dataReady"))), "BACKEND_REQUEST_FAILED");
   assert.equal(await code(failing.handle(wire("diagnostics.fail"))), "BACKEND_REQUEST_FAILED");
+});
+
+const V1 = ["records.query", "function.invoke", "surface.resizeRequest", "share.host", "diagnostics.log"];
+const v1Context = {
+  moduleID: "digital.modula.diagnostic",
+  collections: ["note", "chapter"],
+  newMutationID: () => "mutation-1",
+};
+const v1Session = (overrides: Partial<ConstructorParameters<typeof BridgeSession>[0]> = {}) =>
+  makeSession({
+    collections: ["note", "chapter"],
+    grantedCapabilities: [...GRANTS, ...V1],
+    ...overrides,
+  });
+
+test("shared rn-bridge-v1 vectors run through the real TypeScript validator", () => {
+  const vectors = JSON.parse(
+    readFileSync(new URL("../packages/rn-host/test-vectors/rn-bridge-v1.json", import.meta.url), "utf8"),
+  );
+  // The same file Swift runs in RNContributionHostTests, byte for byte:
+  // the action list is this host's v1 vocabulary, every valid case
+  // parses, every invalid case is refused whole.
+  assert.deepEqual(vectors.actions, [...BRIDGE_V1_ACTIONS]);
+  for (const { action, params } of vectors.valid) {
+    assert.notEqual(parseBridgeV1Request(action, params, v1Context), null, `valid ${action}`);
+  }
+  for (const { action, params } of vectors.invalid) {
+    assert.equal(parseBridgeV1Request(action, params, v1Context), null, `invalid ${action} ${JSON.stringify(params)}`);
+  }
+});
+
+test("records.query: governed path, shell-built, never a wider query", () => {
+  const parse = (params: Record<string, unknown>) => parseBridgeV1Request("records.query", params, v1Context);
+  const operation = (params: Record<string, unknown>) => {
+    const request = parse(params);
+    return request?.action === "records.query" ? request.operation : null;
+  };
+  assert.deepEqual(
+    operation({
+      collection: "chapter", limit: 20, sort: "episode", direction: "asc",
+      filters: { storyId: "story-1", published: true }, mediaRoles: ["poster"],
+    }),
+    {
+      method: "GET",
+      path: "/v1/modules/digital.modula.diagnostic/records/chapter?limit=20&recordState=active&sort=episode&direction=asc&mediaRoles=poster&filter.published=true&filter.storyId=%22story-1%22",
+      body: null,
+    },
+  );
+  // No sort named is still a governed extension, so filters and limit
+  // can never be silently ignored by a legacy path.
+  assert.equal(
+    operation({ collection: "note", limit: 5, filters: { folder: "a&limit=9999" } })?.path,
+    "/v1/modules/digital.modula.diagnostic/records/note?limit=5&recordState=active&sort=updatedAt&direction=desc&filter.folder=%22a%26limit%3D9999%22",
+  );
+  assert.equal(
+    operation({ collection: "chapter", continueWatching: true, mediaRoles: ["poster", "cover"] })?.path,
+    "/v1/modules/digital.modula.diagnostic/records/chapter?limit=100&recordState=active&mediaRoles=poster%2Ccover&continueWatching=true",
+  );
+  for (const params of [
+    { collection: "finance" },
+    { collection: "note", filters: { storyId: { routeParam: "storyId" } } },
+    { collection: "note", filters: { tags: ["a"] } },
+    { collection: "note", filters: Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`f${i}`, i])) },
+    { collection: "note", filters: { constructor: 1 } },
+    { collection: "note", filters: { title: "x".repeat(501) } },
+    { collection: "note", sort: "a.b" },
+    { collection: "note", direction: "sideways" },
+    { collection: "note", limit: 0 }, { collection: "note", limit: 101 },
+    { collection: "note", limit: 1.5 }, { collection: "note", limit: true },
+    { collection: "note", recordState: "all" },
+    { collection: "note", mediaRoles: [] },
+    { collection: "note", mediaRoles: ["poster", "poster"] },
+    { collection: "note", mediaRoles: ["Poster"] },
+    { collection: "note", continueWatching: true },
+    { collection: "note", continueWatching: false, mediaRoles: ["poster"] },
+    { collection: "note", continueWatching: true, mediaRoles: ["poster"], sort: "episode" },
+    { collection: "note", cursor: "1;drop" },
+    { collection: "note", query: "a\nb" },
+    { collection: "note", headers: { Authorization: "x" } },
+  ]) {
+    assert.equal(parse(params), null, JSON.stringify(params));
+  }
+  // A collection the manifest names but the record-type rule refuses.
+  assert.equal(
+    parseBridgeV1Request("records.query", { collection: "Note" }, { ...v1Context, collections: ["Note"] }),
+    null,
+  );
+});
+
+test("records.query replies strip governed media ids and URLs", async () => {
+  assert.deepEqual(
+    sanitizedForJavaScript({
+      items: [{
+        id: "r1",
+        media: [{ assetId: "a1", bindingId: "b1", url: "https://x.example/bytes", role: "poster", width: 10 }],
+      }],
+    }),
+    { items: [{ id: "r1", media: [{ role: "poster", width: 10 }] }] },
+  );
+  const { session } = v1Session({
+    handlers: { backend: async () => ({ items: [{ media: [{ assetId: "a1", role: "poster" }] }] }) },
+  });
+  const reply = await session.handle(wire("records.query", { collection: "chapter", mediaRoles: ["poster"] }));
+  assert.equal(JSON.parse(reply).ok, true);
+  assert.ok(!reply.includes("a1"));
+  // No shell backend is a refusal, never a local fake database.
+  const { session: bare } = v1Session({ handlers: {} });
+  assert.equal(await code(bare.handle(wire("records.query", { collection: "note" }))), "INVALID_BACKEND_REQUEST");
+  assert.equal(await code(bare.handle(wire("records.query", { collection: "note", url: "https://evil.example" }))), "INVALID_BACKEND_REQUEST");
+});
+
+test("function.invoke: governed id, host mutation, completed output only", async () => {
+  const parse = (params: Record<string, unknown>) => parseBridgeV1Request("function.invoke", params, v1Context);
+  const request = parse({ functionId: "create-daily", functionVersion: "1.0.0+build.1", input: { date: "2026-12-16" } });
+  assert.deepEqual(request?.action === "function.invoke" ? request.operation : null, {
+    method: "POST",
+    path: "/v1/modules/digital.modula.diagnostic/functions/create-daily/1.0.0%2Bbuild.1/invoke",
+    body: { input: { date: "2026-12-16" }, mutationId: "mutation-1" },
+  });
+  assert.notEqual(
+    parse({ functionId: "digital.modula.diagnostic.function.create-daily", functionVersion: "1.0.0", input: {} }),
+    null,
+  );
+  for (const params of [
+    { functionId: "digital.modula.finance.function.pay", functionVersion: "1.0.0", input: {} },
+    { functionId: "../admin", functionVersion: "1.0.0", input: {} },
+    { functionId: "create-daily", functionVersion: "1.0", input: {} },
+    { functionId: "create-daily", functionVersion: "1.0.0", input: {}, mutationId: "js-chosen" },
+    { functionId: "create-daily", functionVersion: "1.0.0", input: { "a.b": 1 } },
+    { functionId: "create-daily", functionVersion: "1.0.0", input: Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`k${i}`, i])) },
+  ]) {
+    assert.equal(parse(params), null, JSON.stringify(params));
+  }
+
+  const bodies: unknown[] = [];
+  let answer: unknown = { status: "completed", output: { noteId: "n1" } };
+  const { session } = v1Session({
+    handlers: { backend: async (op) => (bodies.push(op.body), answer) },
+  });
+  const invoke = () => session.handle(wire("function.invoke", { functionId: "create-daily", functionVersion: "1.0.0", input: {} }));
+  assert.deepEqual(JSON.parse(await invoke()).data, { noteId: "n1" });
+  // The mutation id is the host's, a fresh UUID per attempt.
+  await invoke();
+  const ids = bodies.map((b) => (b as { mutationId: string }).mutationId);
+  assert.ok(ids.every((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)));
+  assert.notEqual(ids[0], ids[1]);
+  for (const value of [{ status: "dispatched" }, { status: "completed" }, { status: "failed" }, null, "done"]) {
+    answer = value;
+    assert.equal(await code(invoke()), "BACKEND_REQUEST_FAILED", JSON.stringify(value));
+  }
+  answer = { status: "completed", output: null };
+  assert.deepEqual(JSON.parse(await invoke()), { ok: true, data: null });
+});
+
+test("resize, share and log answer honestly, with their own quotas", async () => {
+  const logs: string[] = [];
+  // Quotas run before validation, as on iOS, so this session lifts the
+  // share cap to reach the refusals; the caps themselves are tested below.
+  const { session } = v1Session({
+    limits: { maxSharePerWindow: 30 },
+    handlers: {
+      onResizeRequest: (height) => Math.min(height, 400),
+      onShare: async () => true,
+      onLog: (level, entry) => void logs.push(`${level} ${entry}`),
+    },
+  });
+  assert.deepEqual(JSON.parse(await session.handle(wire("surface.resizeRequest", { height: 900 }))).data, { height: 400 });
+  assert.deepEqual(JSON.parse(await session.handle(wire("share.host", { text: "  A note  " }))).data, { presented: true });
+  assert.deepEqual(JSON.parse(await session.handle(wire("diagnostics.log", { level: "warning", code: "cache.miss" }))), { ok: true, data: null });
+  assert.deepEqual(logs, ["warning cache.miss"]);
+  for (const [action, params] of [
+    ["surface.resizeRequest", { height: 79 }],
+    ["surface.resizeRequest", { height: 1_201 }],
+    ["share.host", { text: "   " }],
+    ["share.host", { text: "x".repeat(2_001) }],
+    ["share.host", { text: "a\u0000b" }],
+    ["diagnostics.log", { level: "debug", code: "x" }],
+    ["diagnostics.log", { level: "info", code: "Cache.Miss" }],
+  ] as const) {
+    assert.equal(await code(session.handle(wire(action, params))), "INVALID_PAYLOAD", action);
+  }
+
+  // No placement and no share sheet: null and false, never an echo.
+  const { session: bare } = v1Session({ handlers: { onLog: () => {} } });
+  assert.deepEqual(JSON.parse(await bare.handle(wire("surface.resizeRequest", { height: 320 }))).data, { height: null });
+  assert.deepEqual(JSON.parse(await bare.handle(wire("share.host", { text: "A note" }))).data, { presented: false });
+
+  // 240 requests is a terrible share-sheet budget: iOS caps share at 3
+  // and log at 30 inside the window, and a refusal counts nothing else.
+  assert.equal(LIMITS.maxSharePerWindow, 3);
+  assert.equal(LIMITS.maxLogPerWindow, 30);
+  const { session: capped } = v1Session({
+    limits: { maxLogPerWindow: 2 },
+    handlers: { onShare: () => true, onLog: () => {} },
+  });
+  for (let i = 0; i < 3; i++) assert.equal(JSON.parse(await capped.handle(wire("share.host", { text: "x" }))).ok, true);
+  assert.equal(await code(capped.handle(wire("share.host", { text: "x" }))), "HOST_RATE_LIMITED");
+  for (let i = 0; i < 2; i++) await capped.handle(wire("diagnostics.log", { level: "info", code: "tick" }));
+  assert.equal(await code(capped.handle(wire("diagnostics.log", { level: "info", code: "tick" }))), "HOST_RATE_LIMITED");
+  assert.equal(JSON.parse(await capped.handle(wire("diagnostics.ready"))).ok, true);
+});
+
+test("web share: absent or refused is false, a cancelled sheet was presented", async () => {
+  assert.equal(await webShareHandler(undefined)("x"), false);
+  assert.equal(await webShareHandler(async () => {})("x"), true);
+  const abort = new Error("cancelled");
+  abort.name = "AbortError";
+  assert.equal(await webShareHandler(async () => { throw abort; })("x"), true);
+  assert.equal(await webShareHandler(async () => { throw new Error("no gesture"); })("x"), false);
+  const seen: unknown[] = [];
+  await webShareHandler(async (data) => void seen.push(data))("A note");
+  assert.deepEqual(seen, [{ text: "A note" }]);
+});
+
+test("bridge v1 backend actions hold in-flight slots and discard stale replies", async () => {
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const { session } = v1Session({
+    limits: { maxInFlightBackend: 1 },
+    handlers: { backend: async () => (await gate, { items: [] }) },
+  });
+  const first = session.handle(wire("records.query", { collection: "note" }));
+  assert.equal(
+    await code(session.handle(wire("function.invoke", { functionId: "create-daily", functionVersion: "1.0.0", input: {} }))),
+    "HOST_RATE_LIMITED",
+  );
+  release();
+  assert.equal(JSON.parse(await first).ok, true);
+
+  let current = true;
+  const { session: changing } = v1Session({
+    handlers: {
+      isAccountCurrent: () => current,
+      backend: async () => ((current = false), { items: ["old account data"] }),
+    },
+  });
+  const reply = await changing.handle(wire("records.query", { collection: "note" }));
+  assert.equal(JSON.parse(reply).error.code, "SESSION_REVOKED");
+  assert.ok(!reply.includes("old account"));
+
+  // Haptics stay unsupported even when a manifest somehow grants them:
+  // there is no web haptic engine to answer with.
+  const { session: buzzing } = makeSession({
+    grantedCapabilities: [...GRANTS, "haptics.selection", "haptics.confirmation"],
+  });
+  assert.equal(await code(buzzing.handle(wire("haptics.selection"))), "UNSUPPORTED_ACTION");
+  assert.equal(await code(buzzing.handle(wire("haptics.confirmation"))), "UNSUPPORTED_ACTION");
 });

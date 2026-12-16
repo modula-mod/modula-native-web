@@ -7,6 +7,7 @@
 // the shell resolved, and only the shell's backend callback sees it.
 
 import {
+  BRIDGE_V1_ACTIONS,
   BRIDGE_VERSION,
   LIMITS,
   SUPPORTED_ACTIONS,
@@ -17,12 +18,20 @@ import {
   isPropertyName,
   newSurfaceToken,
   replyWire,
+  strictEncode,
   validID,
   type HostErrorCode,
   type HostRoute,
   type ModuleContext,
   type ModuleEnvironment,
 } from "./contract";
+import {
+  BRIDGE_V1_BACKEND_ACTIONS,
+  functionInvokeOutput,
+  parseBridgeV1Request,
+  sanitizedForJavaScript,
+  type BridgeV1Request,
+} from "./bridge-v1";
 
 /** A records operation the shell built. Never crosses into the iframe. */
 export interface BackendOperation {
@@ -56,6 +65,17 @@ export interface BridgeHandlers {
   /** Called after the close reply is built; the mounter defers teardown
    *  so the reply still reaches the iframe. */
   onClose?: () => void;
+  /** The placement decides: the height it actually gave the surface, or
+   *  null when it will not resize. Absent = null, never the requested
+   *  height echoed back as if it happened. */
+  onResizeRequest?: (height: number) => number | null;
+  /** Present the shell's own share sheet with text alone; true only when
+   *  a sheet was actually presented (see webShareHandler in
+   *  iframe-host.ts). Absent = presented false. Presented is not shared:
+   *  the person may cancel. */
+  onShare?: (text: string) => boolean | Promise<boolean>;
+  /** One bounded code, never free text. Absent = the shell console. */
+  onLog?: (level: "info" | "warning" | "error", code: string) => void;
   /** Shell-authenticated fetch (see backend.ts). Absent = records refuse. */
   backend?: (operation: BackendOperation) => Promise<unknown>;
   settingsStorage?: SettingsStorage;
@@ -82,17 +102,6 @@ export interface BridgeSessionConfig {
   surfaceToken?: string;
   now?: () => number;
   limits?: Partial<Record<keyof typeof LIMITS, number>>;
-}
-
-function strictEncode(value: string): string {
-  // Unreserved only: "+", "&", "=", "#", "!" and non-ASCII in search text
-  // never alter the query (ModuleBackendRequest.queryValueAllowed).
-  return [...new TextEncoder().encode(value)]
-    .map((b) => {
-      const c = String.fromCharCode(b);
-      return /[A-Za-z0-9\-._~]/.test(c) ? c : `%${b.toString(16).toUpperCase().padStart(2, "0")}`;
-    })
-    .join("");
 }
 
 /** Closed record vocabulary, a direct port of ModuleBackendRequest.parse. */
@@ -208,6 +217,7 @@ export class BridgeSession {
   private readonly now: () => number;
   private lastActiveAt: number;
   private requestTimes: number[] = [];
+  private actionTimes: Record<string, number[]> = {};
   private inFlight = 0;
   private revoked = false;
   ready = false;
@@ -288,14 +298,28 @@ export class BridgeSession {
     // learns nothing about limits, and an admitted request counts once.
     const now = this.now();
     this.requestTimes = this.requestTimes.filter((t) => now - t < this.limits.windowMs);
-    const needsSlot = action.startsWith("backend.records.");
+    const needsSlot =
+      action.startsWith("backend.records.") || BRIDGE_V1_BACKEND_ACTIONS.has(action);
+    // iOS ModuleBridgeQuotaTracker: share and log carry their own caps
+    // inside the same window, and a refusal counts nothing.
+    const actionCap =
+      action === "share.host"
+        ? { key: "share", limit: this.limits.maxSharePerWindow }
+        : action === "diagnostics.log"
+          ? { key: "log", limit: this.limits.maxLogPerWindow }
+          : null;
+    const cappedTimes = actionCap
+      ? (this.actionTimes[actionCap.key] ?? []).filter((t) => now - t < this.limits.windowMs)
+      : [];
     if (
       this.requestTimes.length >= this.limits.maxRequestsPerWindow ||
+      (actionCap !== null && cappedTimes.length >= actionCap.limit) ||
       (needsSlot && this.inFlight >= this.limits.maxInFlightBackend)
     ) {
       return errorWire("HOST_RATE_LIMITED");
     }
     this.requestTimes.push(now);
+    if (actionCap) this.actionTimes[actionCap.key] = [...cappedTimes, now];
     if (needsSlot) this.inFlight += 1;
     try {
       return this.bounded(await this.dispatch(action, params));
@@ -332,7 +356,18 @@ export class BridgeSession {
       }
       return replyWire();
     }
-    if (action === "settings.own") return this.settings(params);
+    const v1 = parseBridgeV1Request(action, params, {
+      moduleID: this.config.moduleID,
+      collections: this.config.collections,
+    });
+    if (v1) return this.bridgeV1(v1);
+    // A v1 action the validator refused is an invalid payload, except
+    // the two backend actions, which iOS answers INVALID_BACKEND_REQUEST
+    // — the path was never built either way.
+    if (BRIDGE_V1_BACKEND_ACTIONS.has(action)) return errorWire("INVALID_BACKEND_REQUEST");
+    if (BRIDGE_V1_ACTIONS.has(action)) {
+      return errorWire("INVALID_PAYLOAD");
+    }
     if (!exactKeys(params, [])) return errorWire("INVALID_PAYLOAD");
     switch (action) {
       case "diagnostics.ready":
@@ -345,16 +380,63 @@ export class BridgeSession {
       case "diagnostics.fail":
         handlers.onFail?.();
         return replyWire();
+      default:
+        return errorWire("UNSUPPORTED_ACTION");
+    }
+  }
+
+  /** Bridge v1 dispatch, ModulaBridge.bridgeV1 in the same order:
+   *  parsing and path building live in bridge-v1.ts; this owns the
+   *  account recheck, the shell backend and the host UI. */
+  private async bridgeV1(request: BridgeV1Request): Promise<string> {
+    const { handlers } = this.config;
+    switch (request.action) {
+      case "records.query":
+      case "function.invoke": {
+        if (!handlers.backend) return errorWire("INVALID_BACKEND_REQUEST");
+        let wire: string;
+        try {
+          const value = await handlers.backend(request.operation);
+          if (request.action === "function.invoke") {
+            // Only a completed output reaches JS. A host dispatch is a
+            // failure in v1, never a poll.
+            const outcome = functionInvokeOutput(value);
+            wire = outcome.completed ? replyWire(outcome.output) : errorWire("BACKEND_REQUEST_FAILED");
+          } else {
+            wire = replyWire(sanitizedForJavaScript(value));
+          }
+        } catch (error) {
+          wire = errorWire(error instanceof BackendFailure ? error.code : "BACKEND_REQUEST_FAILED");
+        }
+        return this.live(false) === "ok" ? wire : errorWire("SESSION_REVOKED");
+      }
+      case "settings.own":
+        return this.settings(request);
       case "surface.close":
-        // Exactly iOS #806 (ModulaBridge + requestSurfaceClose): data is
-        // {closed:boolean} — true only when a placement handler exists
-        // and was called, false when nothing can close this surface.
-        // Never null.
+        // Exactly iOS #806: {closed:boolean}, true only when a placement
+        // handler exists and was called. Never null.
         if (!handlers.onClose) return replyWire({ closed: false });
         handlers.onClose();
         return replyWire({ closed: true });
-      default:
-        return errorWire("UNSUPPORTED_ACTION");
+      case "surface.resizeRequest": {
+        const decided = handlers.onResizeRequest?.(request.height) ?? null;
+        return replyWire({
+          height: typeof decided === "number" && Number.isFinite(decided) && decided > 0 ? decided : null,
+        });
+      }
+      case "share.host": {
+        if (!handlers.onShare) return replyWire({ presented: false });
+        const presented = await handlers.onShare(request.text);
+        // A sheet answered after an account change is not this surface's
+        // reply any more, exactly like a backend reply.
+        return this.live(false) === "ok"
+          ? replyWire({ presented: presented === true })
+          : errorWire("SESSION_REVOKED");
+      }
+      case "diagnostics.log":
+        if (handlers.onLog) handlers.onLog(request.level, request.code);
+        else console.info(`contribution ${this.config.moduleID} ${request.level} ${request.code}`);
+        return replyWire();
     }
   }
 
@@ -365,14 +447,13 @@ export class BridgeSession {
    *  is the settings object itself, {} after clear. Held by the shell,
    *  namespaced per (account scope, module) — the iframe has no storage
    *  of its own to reach. */
-  private settings(params: Record<string, unknown>): string {
+  private settings(request: Extract<BridgeV1Request, { action: "settings.own" }>): string {
     const storage = this.config.handlers.settingsStorage;
     if (!storage) return errorWire("UNSUPPORTED_ACTION");
     const key =
       `modula.rn-host.settings.v1:${encodeURIComponent(this.config.accountScope)}:` +
       encodeURIComponent(this.config.moduleID);
-    const operation = params["operation"];
-    if (operation === "get" && exactKeys(params, ["operation"])) {
+    if (request.operation === "get") {
       const raw = storage.read(key);
       let values: unknown = null;
       try {
@@ -382,8 +463,8 @@ export class BridgeSession {
       }
       return replyWire(isPlainObject(values) ? values : {});
     }
-    if (operation === "set" && exactKeys(params, ["operation", "values"]) && isPlainObject(params["values"])) {
-      const values = params["values"];
+    if (request.operation === "set") {
+      const values = request.values;
       const keys = Object.keys(values);
       if (keys.length > this.limits.maxSettingsKeys || !keys.every(isPropertyName)) {
         return errorWire("INVALID_PAYLOAD");
@@ -393,10 +474,7 @@ export class BridgeSession {
       storage.write(key, encoded);
       return replyWire(values);
     }
-    if (operation === "clear" && exactKeys(params, ["operation"])) {
-      storage.remove(key);
-      return replyWire({});
-    }
-    return errorWire("INVALID_PAYLOAD");
+    storage.remove(key);
+    return replyWire({});
   }
 }

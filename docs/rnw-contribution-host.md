@@ -10,11 +10,18 @@ surface, speaking the native bridge 0.1.0 wire. This replaces the divergent
   and host text, limits, closed routes. Identical shapes to
   `modula-native/packages/module-contracts`.
 - `bridge.ts` — `BridgeSession`: exact keys, surface token, grant check,
-  quotas (240/10 s, 8 in-flight backend, 300 kB request, 8 MB reply,
-  15 min idle), `diagnostics.*`, closed `navigation.open`,
-  `backend.records.*` ported from `ModuleBackendRequest.swift`,
-  `settings.own`, `surface.close`. `finance.*` and `haptics.*` answer
-  `UNSUPPORTED_ACTION`.
+  quotas (240/10 s, 8 in-flight backend, share 3 and log 30 per window,
+  300 kB request, 8 MB reply, 15 min idle), `diagnostics.*`, closed
+  `navigation.open`, `backend.records.*` ported from
+  `ModuleBackendRequest.swift`, and bridge v1 dispatch. `finance.*` and
+  `haptics.*` answer `UNSUPPORTED_ACTION`.
+- `bridge-v1.ts` — the rn-host-v1 §4 actions, rule for rule from iOS
+  `RNBridgeV1.swift` (#806): `records.query`, `function.invoke`,
+  `settings.own`, `surface.close`, `surface.resizeRequest`, `share.host`,
+  `diagnostics.log`, behind one validator the session dispatches from.
+  `packages/rn-host/test-vectors/rn-bridge-v1.json` is the shared vector
+  file Swift runs, byte for byte, executed through that validator in
+  `tests/rn-host.test.ts`.
 - `backend.ts` — the shell-authenticated fetch. The bearer token and API
   origin exist only in shell code; the iframe names a declared collection
   and values. Failures map by status to stable codes; backend text never
@@ -58,6 +65,37 @@ scope and module. `surface.close` is carried in the same envelope,
 gated by grant, and replies exactly iOS #806's shape: data
 `{closed: boolean}` — true only when a placement handler existed and
 was called, false when nothing can close the surface, never null.
+
+## Bridge v1 parity (2026-12-16)
+
+Every §4 action iOS speaks is spoken here, in the same envelope, gate
+order and reply shapes: `records.query` builds the governed list path
+(declared collection, bounded limit/cursor, property-name sort, at most
+six scalar `filter.<field>` filters, at most four `mediaRoles`,
+`continueWatching` only true with roles and no sort) and strips governed
+media ids/URLs from replies; `function.invoke` takes the governed-id
+rule, exact semver, at most 24 property-name inputs, a host-generated
+mutation id per attempt, and only a `completed` output reaches JS — a
+host dispatch is a failure, never a poll. Both hold in-flight slots and
+discard replies that arrive after revocation or an account change.
+`surface.resizeRequest` answers `{height}` as the placement decided it,
+null when nothing will resize; `share.host` is text alone to the shell's
+own sheet (`webShareHandler`: `navigator.share` where it exists, false
+where it does not or refuses, a cancelled sheet was still presented);
+`diagnostics.log` is a bounded code, never free text.
+
+Honest limits. Server main checked 2026-12-16: the function invoke
+endpoint is real, and records filters/sort/limit/cursor are real, but the
+records route does not reserve `mediaRoles` or `continueWatching` yet —
+a query naming them is refused by the server as an unsupported filter
+field, exactly as the same query from iOS is today. They are forwarded
+as declared, never dropped into a wider query. `haptics.*` stays
+`UNSUPPORTED_ACTION`: `navigator.vibrate` is a motor buzz where it exists
+at all, not a selection haptic. No route mounts this host yet, so the
+placement handlers (close, resize, share) are seams the caller that
+resolves the manifest and grant supplies; absent handlers answer false
+or null, never an echo. Nothing here makes a contribution downloadable
+or installable.
 
 ## Origin isolation — development vs production
 
