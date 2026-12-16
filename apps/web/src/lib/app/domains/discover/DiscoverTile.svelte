@@ -2,14 +2,18 @@
   // One real post as a mosaic tile. The still loads only when the tile nears
   // the viewport (IntersectionObserver, then the authed blob loader — no
   // bearer in an <img src>, no token in a URL), so a 24-cell page costs the
-  // images actually seen, not the whole page. A tile whose media is refused
-  // (403/404 per tile) removes itself: never a broken-image mosaic. Video is
-  // a poster with a play mark that opens the post — no autoplay, no player
-  // in the grid, nothing moving under reduced motion.
+  // images actually seen, not the whole page. Only a proven 403/404 removes
+  // the tile (discover.ts mediaUnavailable); a transient or unknown failure
+  // — network, 429, 5xx, an unrecovered 401, an invalid address, an external
+  // image error — keeps the post as a named text tile in the same span, so
+  // a media outage never deletes posts, reflows the mosaic or fakes an
+  // empty, and never a broken-image mosaic either. Refresh retries it.
+  // Video is a poster with a play mark that opens the post — no
+  // autoplay, no player in the grid, nothing moving under reduced motion.
   import { onMount } from "svelte";
   import { session } from "../../../session.svelte";
   import { resolveMedia } from "../../media";
-  import type { ExploreCell, TileSpan } from "./discover";
+  import { mediaUnavailable, type ExploreCell, type TileSpan } from "./discover";
 
   let { cell, span = "square", onPost, onUnavailable }: {
     cell: ExploreCell;
@@ -20,11 +24,16 @@
 
   let host = $state<HTMLButtonElement | null>(null);
   let src = $state<string | null>(null);
+  let mediaFailed = $state(false);
   const author = $derived(cell.post.author);
   const excerpt = $derived(cell.post.text.trim().slice(0, 140));
+  const failedNote = $derived(
+    cell.mediaKind === "video" ? "Video poster did not load" : "Photo did not load",
+  );
   const label = $derived(
     `Open ${cell.mediaKind === "video" ? "video post" : "post"} by ${author.displayName}` +
-      (cell.altText ? `: ${cell.altText}` : excerpt ? `: ${excerpt}` : ""),
+      (cell.altText ? `: ${cell.altText}` : excerpt ? `: ${excerpt}` : "") +
+      (mediaFailed ? `. ${failedNote}` : ""),
   );
 
   onMount(() => {
@@ -36,11 +45,16 @@
       resolveMedia(url, (u) => session.authedBlob(u))
         .then((media) => {
           if (!alive) { media?.revoke(); return; }
-          if (!media) { onUnavailable(cell.id); return; }
+          // Invalid or non-https address: no status is proven, post stays.
+          if (!media) { mediaFailed = true; return; }
           src = media.src;
           revoke = media.revoke;
         })
-        .catch(() => { if (alive) onUnavailable(cell.id); });
+        .catch((e) => {
+          if (!alive) return;
+          if (mediaUnavailable(e)) onUnavailable(cell.id);
+          else mediaFailed = true;
+        });
     };
     if (typeof IntersectionObserver === "undefined") load();
     const io = typeof IntersectionObserver === "undefined" ? null
@@ -55,23 +69,28 @@
 <button
   type="button"
   class="tile {span}"
-  class:text-tile={!cell.stillUrl}
+  class:text-tile={!cell.stillUrl || mediaFailed}
   bind:this={host}
   aria-label={label}
   style={cell.colour ? `--tile-colour:${cell.colour}` : undefined}
   onclick={() => onPost(cell.id)}
 >
-  {#if cell.stillUrl}
-    {#if src}<img {src} alt="" loading="lazy" decoding="async" />{/if}
+  {#if cell.stillUrl && !mediaFailed}
+    {#if src}
+      <!-- An external still has no proven status on error, so it becomes
+           the named text tile too, never a broken image or a dropped post. -->
+      <img {src} alt="" loading="lazy" decoding="async" onerror={() => (mediaFailed = true)} />
+    {/if}
   {:else}
-    <span class="tile-words" dir="auto">{excerpt || "A post on modula"}</span>
+    {#if mediaFailed}<span class="tile-note">{failedNote}</span>{/if}
+    <span class="tile-words" class:short={mediaFailed} dir="auto">{excerpt || cell.altText || "A post on modula"}</span>
   {/if}
   {#if cell.mediaKind === "video"}
     <span class="play" aria-hidden="true">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5Z" /></svg>
     </span>
   {/if}
-  <span class="tile-by" class:on-media={!!cell.stillUrl}>
+  <span class="tile-by" class:on-media={!!cell.stillUrl && !mediaFailed}>
     <bdi>@{author.handle || author.displayName}</bdi>
     {#if cell.post.likeCount > 0}<span class="tile-likes">{cell.post.likeCount.toLocaleString("en-GB")} likes</span>{/if}
   </span>
@@ -101,7 +120,19 @@
     font-size: 0.95rem; line-height: 1.4; font-weight: 560;
     overflow-wrap: anywhere;
   }
+  .tile-note {
+    display: block; padding: 10px 12px 0;
+    font-size: 0.78rem; line-height: 1.25; font-weight: 650; color: var(--text-2);
+  }
+  /* Two lines only, no bottom padding (it reveals the clamped line):
+     the note plus a square tile must clear the byline. */
+  .tile-words.short {
+    -webkit-line-clamp: 2; line-clamp: 2; padding: 4px 12px 0; font-size: 0.88rem; line-height: 1.3;
+  }
   .text-tile {
+    /* A button centres its content; text tiles read from the top and must
+       clear the absolute byline. */
+    display: flex; flex-direction: column; justify-content: flex-start;
     background: linear-gradient(150deg,
       color-mix(in srgb, var(--tile-colour, var(--accent)) 26%, var(--surface)),
       var(--surface));
@@ -134,6 +165,18 @@
   }
   :global(:root[data-reduce-motion]) .tile img { animation: none; transition: none; }
   :global(:root[data-reduce-motion]) .tile:hover img { transform: none; }
+  /* The play mark's blur is decoration; without it, or under reduced
+     transparency (OS query and the in-app setting alike), it sits on a
+     solid disc instead of whatever the poster happens to be. */
+  @media (prefers-reduced-transparency: reduce) {
+    .play { background: var(--black); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+  :global(:root[data-reduce-transparency]) .play {
+    background: var(--black); -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .play { background: rgb(0 0 0 / 0.78); }
+  }
   @media (forced-colors: active) {
     .tile { border: 1px solid GrayText; }
     .tile-by.on-media { background: Canvas; color: CanvasText; }

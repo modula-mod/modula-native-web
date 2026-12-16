@@ -61,13 +61,35 @@ const safeColour = (v: unknown): string | undefined => {
   return c && /^#[0-9a-fA-F]{6}$/.test(c) ? c : undefined;
 };
 
-function stillOf(post: Post): { url?: string; kind: "image" | "video" | null; alt: string } {
-  const m = post.media.find(
-    (x) => x.displayUrl && (x.kind === "image" || x.kind === "video"),
+/** The only media failure that may omit a tile: a proven 403/404 from the
+ *  authed loader (the contract's per-tile rule). Duck-typed ApiError, the
+ *  v3.ts precedent. Network, 429, 5xx, an unrecovered 401, an invalid or
+ *  non-https address and an external <img> error (no status is proven
+ *  there) are all transient-or-unknown: the post stays, as a named text
+ *  tile, so a media outage can never delete posts or fake an empty. */
+export const mediaUnavailable = (e: unknown): boolean =>
+  row(e).status === 403 || row(e).status === 404;
+
+/** The still for one tile. When the cell (or the reel) names its kind, only
+ *  that kind may supply it: a video with no poster is a text tile, never a
+ *  later image under the video's aspect and play mark. Alt is the author's
+ *  caption only — api.ts falls altText back to the original filename, then
+ *  "Post media", and neither may become a tile's accessible name. */
+function stillOf(
+  post: Post, kind?: "image" | "video" | null,
+): { url?: string; kind: "image" | "video" | null; alt: string } {
+  const blocks = post.media.filter(
+    (x) => (x.kind === "image" || x.kind === "video") && (!kind || x.kind === kind),
   );
-  if (m) return { url: m.displayUrl, kind: m.kind as "image" | "video", alt: m.altText };
-  const video = post.media.find((x) => x.kind === "video");
-  return { kind: video ? "video" : null, alt: video?.altText ?? "" };
+  const m = blocks.find((x) => x.displayUrl);
+  if (m) {
+    return { url: m.displayUrl, kind: m.kind as "image" | "video", alt: m.caption?.trim() ?? "" };
+  }
+  const first = blocks[0];
+  return {
+    kind: kind ?? (first ? (first.kind as "image" | "video") : null),
+    alt: first?.caption?.trim() ?? "",
+  };
 }
 
 /** ExploreGridCellDto {kind:"post", id, media|null, post}. Anything that is
@@ -79,15 +101,18 @@ export function normalizeExploreCell(value: unknown): ExploreCell | null {
   const post = normalizePost(cell.post);
   if (!post.id) return null;
   const media = row(cell.media);
-  const still = stillOf(post);
+  const cellKind = media.kind === "video" ? "video" : media.kind === "image" ? "image" : null;
+  const still = stillOf(post, cellKind);
   const aspect = typeof media.aspectRatio === "number" && Number.isFinite(media.aspectRatio)
     ? media.aspectRatio : undefined;
   return {
     id: post.id,
     post,
-    mediaKind: still.kind ?? (media.kind === "video" ? "video" : media.kind === "image" ? "image" : null),
+    mediaKind: still.kind,
     stillUrl: still.url,
-    altText: str(media.altText) ?? still.alt,
+    // Cell altText is the block caption at this ref (never a filename);
+    // without it, the caption-only still alt above, possibly empty.
+    altText: str(media.altText)?.trim() ?? still.alt,
     aspectRatio: aspect && aspect > 0 ? aspect : undefined,
     colour: safeColour(media.colour),
   };
@@ -95,9 +120,12 @@ export function normalizeExploreCell(value: unknown): ExploreCell | null {
 
 export function normalizeExplorePage(value: unknown): Page<ExploreCell> {
   const r = row(value);
+  // Deduped within the page too, not only on append: a repeated post must
+  // never become two tiles or a key clash, first answer wins.
+  const seen = new Set<string>();
   const items = (Array.isArray(r.items) ? r.items : [])
     .map(normalizeExploreCell)
-    .filter((c): c is ExploreCell => c !== null);
+    .filter((c): c is ExploreCell => c !== null && !seen.has(c.id) && !!seen.add(c.id));
   const nextCursor = str(r.nextCursor) ?? null;
   // hasMore is the server's word; a cursor without it is not a promise of
   // another page, and hasMore without a cursor cannot be followed.
@@ -177,10 +205,13 @@ export function normalizeDiscover(value: unknown, myHandle = ""): DiscoverData {
     .filter((t) => t.label !== "");
   // ReelItemDto: id is the post id and this handler always sets post. A reel
   // with no poster still opens its real post, as a labelled text card.
+  // Deduped by post id, and only the video may supply the still.
+  const reelSeen = new Set<string>();
   const reels = rows(r.reels).flatMap((reel) => {
     const post = normalizePost(reel.post);
-    if (!post.id) return [];
-    const still = stillOf(post);
+    if (!post.id || reelSeen.has(post.id)) return [];
+    reelSeen.add(post.id);
+    const still = stillOf(post, "video");
     return [{
       id: post.id, post,
       caption: typeof reel.caption === "string" ? reel.caption : post.text,

@@ -44,23 +44,29 @@
   let moreBusy = $state(false);
   let followBusy = $state("");
   let peopleShown = $state(PEOPLE_PAGE);
-  let unavailable = $state<string[]>([]);
+  // Proven 403/404 only (the tile decides), and per shelf: one failed
+  // still must never remove the same post from the other shelf.
+  let exploreUnavailable = $state<string[]>([]);
+  let reelsUnavailable = $state<string[]>([]);
   let collapsed = $state(false);
 
-  const visible = $derived(cells.filter((c) => !unavailable.includes(c.id)));
+  const visible = $derived(cells.filter((c) => !exploreUnavailable.includes(c.id)));
   const people = $derived((data?.people ?? []).slice(0, peopleShown));
   const topics = $derived((data?.topics ?? []).slice(0, TOPIC_CAP));
-  const reels = $derived((data?.reels ?? []).filter((r) => !unavailable.includes(r.id)).slice(0, 8));
+  const reels = $derived((data?.reels ?? []).filter((r) => !reelsUnavailable.includes(r.id)).slice(0, 8));
   const loading = $derived(discoverPhase === "loading" && explorePhase === "loading");
+  // Empty is judged on what the server returned, never on media survivors:
+  // dropped 403/404 tiles (transient failures keep their post) must not
+  // turn a ready page into "nothing to discover".
   const empty = $derived(
-    discoverPhase === "ready" && explorePhase === "ready" && !visible.length &&
+    discoverPhase === "ready" && explorePhase === "ready" && !cells.length &&
     !data?.people.length && !data?.topics.length && !data?.reels.length,
   );
   const sections = $derived([
-    ...(visible.length || explorePhase === "error" ? [["explore", "Explore"]] : []),
+    ...(cells.length || explorePhase === "error" ? [["explore", "Explore"]] : []),
     ...(topics.length ? [["trending", "Trending"]] : []),
     ...(people.length ? [["people", "People"]] : []),
-    ...(reels.length ? [["reels", "Reels"]] : []),
+    ...(data?.reels.length ? [["reels", "Reels"]] : []),
   ] as Array<[string, string]>);
   const doors: Array<[ViewId, string, string]> = [
     ["reels", "Reels", "Video posts"], ["channels", "Channels", "Creators"],
@@ -72,7 +78,8 @@
     const current = requests.begin();
     discoverPhase = "loading"; explorePhase = "loading";
     discoverError = ""; exploreError = ""; moreError = ""; followError = "";
-    cursor = null; hasMore = false; unavailable = []; peopleShown = PEOPLE_PAGE;
+    cursor = null; hasMore = false; moreBusy = false;
+    exploreUnavailable = []; reelsUnavailable = []; peopleShown = PEOPLE_PAGE;
     const [found, explore] = await Promise.allSettled([disc.discover(), disc.explore()]);
     if (!current()) return;
     if (found.status === "fulfilled") { data = found.value; discoverPhase = "ready"; }
@@ -97,7 +104,12 @@
       // The cursor is kept: a failed page (429 included) is a pause the
       // person can retry by hand, never the end of Explore or a retry loop.
       if (current()) moreError = appErrorMessage(e);
-    } finally { moreBusy = false; }
+    } finally {
+      // A stale page must not clear a newer request's busy flag and
+      // re-enable the same cursor mid-request (requests.ts: check the
+      // token before any assignment, finally included).
+      if (current()) moreBusy = false;
+    }
   }
 
   async function toggleFollow(person: Identity) {
@@ -111,9 +123,19 @@
     finally { followBusy = ""; }
   }
 
-  const drop = (id: string) => { if (!unavailable.includes(id)) unavailable = [...unavailable, id]; };
-  const jump = (id: string) =>
-    document.getElementById(`discover-${id}`)?.scrollIntoView({ block: "start" });
+  const dropExplore = (id: string) => {
+    if (!exploreUnavailable.includes(id)) exploreUnavailable = [...exploreUnavailable, id];
+  };
+  const dropReel = (id: string) => {
+    if (!reelsUnavailable.includes(id)) reelsUnavailable = [...reelsUnavailable, id];
+  };
+  // A section jump moves focus as well as the scroll (the Settings
+  // precedent), so keyboard and screen-reader place follows the eye.
+  const jump = (id: string) => {
+    const el = document.getElementById(`discover-${id}`);
+    el?.scrollIntoView({ block: "start" });
+    if (el instanceof HTMLElement) el.focus({ preventScroll: true });
+  };
 
   onMount(() => {
     void load();
@@ -153,7 +175,7 @@
       </button>
     </div>
 
-    <section id="discover-explore" aria-label="Explore">
+    <section id="discover-explore" aria-label="Explore" tabindex="-1">
       <div class="section-head">
         <h2>Explore</h2>
         {#if visible.length}<small>{visible.length} post{visible.length === 1 ? "" : "s"} loaded{hasMore ? " · more below" : ""}</small>{/if}
@@ -162,13 +184,15 @@
         <SectionState kind="loading" rows={3} loadingLabel="Loading Explore" />
       {:else if explorePhase === "error"}
         <SectionState kind="error" title="Explore did not load" message={exploreError} retry={load} />
-      {:else if !visible.length}
+      {:else if !cells.length}
         <p class="quiet">No photo or video posts to explore yet. Text still lives in your feed.</p>
+      {:else if !visible.length}
+        <p class="quiet">The posts Explore returned are no longer available to show. Refresh to look again.</p>
       {:else if isMosaic(visible)}
         <div class="mosaic-wrap">
           <div class="mosaic">
             {#each visible as cell, i (cell.id)}
-              <DiscoverTile {cell} span={tileSpan(cell, i)} {onPost} onUnavailable={drop} />
+              <DiscoverTile {cell} span={tileSpan(cell, i)} {onPost} onUnavailable={dropExplore} />
             {/each}
           </div>
         </div>
@@ -200,7 +224,7 @@
         message={discoverError} retry={load} />
     {:else if data}
       {#if topics.length}
-        <section id="discover-trending" aria-label="Trending topics">
+        <section id="discover-trending" aria-label="Trending topics" tabindex="-1">
           <div class="section-head"><h2>Trending</h2>
             {#if capLabel(topics.length, data.topics.length, "topics")}<small>{capLabel(topics.length, data.topics.length, "topics")}</small>{/if}
           </div>
@@ -226,7 +250,7 @@
       {/if}
 
       {#if people.length}
-        <section id="discover-people" aria-label="People on modula">
+        <section id="discover-people" aria-label="People on modula" tabindex="-1">
           <div class="section-head"><h2>People</h2><small>Public identities on modula</small></div>
           {#if followError}<p class="inline-error" role="alert">{followError}</p>{/if}
           <div class="people">
@@ -243,8 +267,12 @@
                 </button>
                 {#if person.id}
                   <button type="button" class="button {person.followState === 'none' ? 'primary' : 'secondary'} small"
+                    aria-pressed={person.followState !== "none"}
+                    aria-label={person.followState === "pending"
+                      ? `Requested — cancel the follow request to ${person.displayName}`
+                      : undefined}
                     disabled={followBusy === person.id} onclick={() => toggleFollow(person)}>
-                    {followBusy === person.id ? "…" : followButtonLabel(person.followState)}
+                    {followButtonLabel(person.followState)}
                   </button>
                 {/if}
               </article>
@@ -261,20 +289,24 @@
         </section>
       {/if}
 
-      {#if reels.length}
-        <section id="discover-reels" aria-label="Reels">
+      {#if data.reels.length}
+        <section id="discover-reels" aria-label="Reels" tabindex="-1">
           <div class="section-head"><h2>Reels</h2>
             <button type="button" class="text-door" onclick={() => go("reels")}>All reels</button>
           </div>
+          {#if !reels.length}
+            <p class="quiet">The reels returned are no longer available to show. Refresh to look again.</p>
+          {:else}
           <div class="reels">
             {#each reels as reel (reel.id)}
               <div class="reel">
-                <DiscoverTile {onPost} onUnavailable={drop}
+                <DiscoverTile {onPost} onUnavailable={dropReel}
                   cell={{ id: reel.id, post: reel.post, mediaKind: "video",
                     stillUrl: reel.stillUrl, altText: reel.altText }} />
               </div>
             {/each}
           </div>
+          {/if}
         </section>
       {/if}
     {/if}
@@ -305,7 +337,7 @@
   .hero p { color: var(--text-2); margin-top: 5px; max-width: 42ch; }
   .hero-mark {
     flex: none; display: grid; place-items: center; width: 52px; height: 52px;
-    border-radius: 999px; color: var(--accent-strong);
+    border-radius: 999px; color: var(--text-1);
     background: color-mix(in srgb, var(--surface) 82%, transparent);
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4), inset 0 0 0 1px var(--separator), var(--shadow-low);
   }
@@ -332,16 +364,20 @@
     border-radius: 999px; background: none; color: var(--text-1); font-weight: 620;
   }
   .glass-bar nav button:hover { background: color-mix(in srgb, var(--text-1) 7%, transparent); }
-  .glass-bar .refresh { margin-inline-start: auto; color: var(--accent-strong); display: grid; place-items: center; width: var(--target); padding: 0; }
+  .glass-bar .refresh { margin-inline-start: auto; color: var(--text-1); display: grid; place-items: center; width: var(--target); padding: 0; }
   .section-head {
     display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
     padding: 0 6px 13px;
   }
   .section-head h2 { font-size: 1.3rem; letter-spacing: -0.02em; }
   .section-head small { color: var(--text-3); }
+  /* --accent-strong has no dark value (3.82:1 on dark canvas, 3.36:1 on
+     dim, 2.88:1 on dim surface), so text and icon doors in this slice read
+     in --text-1; the accessible accent shade stays Andrei's decision. */
   .text-door {
     margin-inline-start: auto; min-height: var(--target); padding: 0 10px;
-    border: 0; background: none; color: var(--accent-strong); font-weight: 650;
+    border: 0; background: none; color: var(--text-1); font-weight: 650;
+    text-decoration: underline; text-underline-offset: 3px;
   }
   .mosaic-wrap { container-type: inline-size; }
   .mosaic {
@@ -379,7 +415,7 @@
   .topics button:hover { border-color: var(--accent); }
   .rank {
     flex: none; display: grid; place-items: center; width: 32px; height: 32px;
-    border-radius: 999px; background: var(--tint); color: var(--accent-strong);
+    border-radius: 999px; background: var(--tint); color: var(--text-1);
     font-size: 0.85rem; font-weight: 750; font-variant-numeric: tabular-nums;
   }
   .topic-copy { display: grid; flex: 1; min-width: 0; line-height: 1.25; }
@@ -429,8 +465,17 @@
     .glass-bar button { padding: 0 9px; font-size: 0.92rem; }
     .hero-mark { display: none; }
   }
+  /* Same material fallbacks as shell.css chrome glass: the in-app setting,
+     the OS query, and no backdrop-filter at all — never 84% surface over a
+     busy mosaic where the section words must read. */
   :global(:root[data-reduce-transparency]) .glass-bar {
     background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .glass-bar { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .glass-bar { background: var(--surface); }
   }
   @media (prefers-reduced-motion: reduce) { .glass-bar { transition: none; } }
   :global(:root[data-reduce-motion]) .glass-bar { transition: none; }

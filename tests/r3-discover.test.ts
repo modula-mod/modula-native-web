@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  capLabel, createDiscoverApi, explorePath, isMosaic, mergeExplore,
+  capLabel, createDiscoverApi, explorePath, isMosaic, mediaUnavailable, mergeExplore,
   nextCollapsed, normalizeDiscover, normalizeExploreCell, normalizeExplorePage,
   tileSpan,
 } from "../apps/web/src/lib/app/domains/discover/discover";
@@ -165,4 +165,87 @@ test("surface source: lazy authed stills, no scopes, no fakes, real targets", ()
   // Tokens only in styles: dark and every other theme come from tokens.css.
   const styles = (svelte + tile).split("<style>").slice(1).join("");
   assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(styles), "no raw hex outside tokens");
+});
+
+test("only a proven 403/404 omits a tile; transient failures keep the post", () => {
+  assert.equal(mediaUnavailable({ status: 403 }), true);
+  assert.equal(mediaUnavailable({ status: 404 }), true);
+  // Network, rate limit, server, unrecovered session, invalid address and
+  // anything statusless (an external image error proves no status) stay.
+  for (const e of [{ status: 401 }, { status: 429 }, { status: 500 }, { status: 503 },
+    { status: 0, code: "INVALID_URL" }, { code: "NETWORK_ERROR" },
+    new Error("offline"), null, undefined, "404"]) {
+    assert.equal(mediaUnavailable(e), false, JSON.stringify(e));
+  }
+});
+
+test("tile alt is the caption only, never the attachment filename", () => {
+  const bare = { ...imagePost("p1"), content: [{ id: "c1", type: "image",
+    attachment: { id: "at1", kind: "image", filename: "IMG_private.jpg",
+      originalURL: "https://api.modula.digital/v1/attachments/at1/content",
+      previewURL: "https://api.modula.digital/v1/attachments/at1/preview" } }] };
+  // No cell altText and no caption: empty, so the post excerpt names it.
+  assert.equal(normalizeExploreCell({ kind: "post", id: "p1",
+    media: { id: "at1", kind: "image" }, post: bare })?.altText, "");
+  const reelPost = { ...imagePost("v1"), content: [{ id: "cv", type: "video",
+    attachment: { id: "atv", kind: "video", filename: "clip-final.mov",
+      originalURL: "https://api.modula.digital/v1/attachments/atv/content",
+      previewURL: "https://api.modula.digital/v1/attachments/atv/preview" } }] };
+  const d = normalizeDiscover({ reels: [{ id: "v1", post: reelPost }] });
+  assert.equal(d.reels[0].altText, "");
+  assert.ok(d.reels[0].stillUrl?.endsWith("/preview"));
+});
+
+test("a video with no poster never borrows a later image still", () => {
+  const post = { ...imagePost("v1"), content: [
+    { id: "cv", type: "video", caption: "clip", attachment: { id: "atv", kind: "video",
+      originalURL: "https://api.modula.digital/v1/attachments/atv/content" } },
+    { id: "ci", type: "image", caption: "later", attachment: { id: "ati", kind: "image",
+      originalURL: "https://api.modula.digital/v1/attachments/ati/content",
+      previewURL: "https://api.modula.digital/v1/attachments/ati/preview" } },
+  ] };
+  const c = normalizeExploreCell({ kind: "post", id: "v1",
+    media: { id: "atv", kind: "video", aspectRatio: 0.6 }, post });
+  assert.equal(c?.stillUrl, undefined);
+  assert.equal(c?.mediaKind, "video");
+  assert.equal(normalizeDiscover({ reels: [{ id: "v1", post }] }).reels[0].stillUrl, undefined);
+});
+
+test("first page and reels are deduped within the answer, first wins", () => {
+  const page = normalizeExplorePage({ items: [cell("p1"), cell("p1"), cell("p2")],
+    nextCursor: null, hasMore: false });
+  assert.deepEqual(page.items.map((c) => c.id), ["p1", "p2"]);
+  const reel = { id: "p9", post: imagePost("p9") };
+  assert.equal(normalizeDiscover({ reels: [reel, reel] }).reels.length, 1);
+});
+
+test("surface source: busy token, per-shelf drops, honest empty, glass, focus", () => {
+  const dir = "apps/web/src/lib/app/domains/discover/";
+  const svelte = readFileSync(dir + "Discover.svelte", "utf8");
+  const tile = readFileSync(dir + "DiscoverTile.svelte", "utf8");
+  // A stale load-more can neither clear a newer busy flag nor survive load().
+  assert.match(svelte, /if \(current\(\)\) moreBusy = false;/);
+  assert.match(svelte, /hasMore = false; moreBusy = false;/);
+  assert.ok(!/finally \{ moreBusy = false; \}/.test(svelte));
+  // Drops are per shelf, and empty is judged on the server answer.
+  assert.match(svelte, /exploreUnavailable/);
+  assert.match(svelte, /reelsUnavailable/);
+  assert.match(svelte, /explorePhase === "ready" && !cells\.length/);
+  assert.match(svelte, /no longer available to show/);
+  // Transient tile failure is a named text tile, external errors included.
+  assert.match(tile, /mediaUnavailable\(e\)/);
+  assert.match(tile, /mediaFailed = true/);
+  assert.match(tile, /onerror=/);
+  assert.match(tile, /did not load/);
+  // Shell glass fallbacks and readable dark text in this slice.
+  for (const src of [svelte, tile]) {
+    assert.match(src, /prefers-reduced-transparency: reduce/);
+    assert.match(src, /@supports not \(\(backdrop-filter: blur\(1px\)\)/);
+  }
+  assert.ok(!svelte.includes("var(--accent-strong)"), "no dark-unreadable accent text");
+  // Follow parity with personRow, and jumps move focus too.
+  assert.match(svelte, /aria-pressed=\{person\.followState !== "none"\}/);
+  assert.match(svelte, /cancel the follow request to/);
+  assert.match(svelte, /el\.focus\(\{ preventScroll: true \}\)/);
+  assert.equal((svelte.match(/tabindex="-1"/g) ?? []).length, 4);
 });
