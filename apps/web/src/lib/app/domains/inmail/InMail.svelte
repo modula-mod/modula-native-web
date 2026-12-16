@@ -7,6 +7,8 @@
   import { untrack } from "svelte";
   import { appErrorMessage } from "../../api";
   import SectionState from "../../SectionState.svelte";
+  import Icon from "../../Icon.svelte";
+  import { clock, dayKey, listTime } from "../chats/thread";
   import type { SurfaceProps } from "../contract";
   import {
     BODY_MAX, CATEGORIES, SUBJECT_MAX, THREAD_MESSAGE_CAP, canReply,
@@ -53,7 +55,8 @@
   let confirming = $state("");
 
   const label = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-  const when = (s: string) => (s ? new Date(s).toLocaleString("en-GB") : "");
+  const when = (s: string) => { const d = listTime(s); return d ? `${d}${dayKey(s) === dayKey(new Date().toISOString()) ? "" : `, ${clock(s)}`}` : ""; };
+  const initials = (n: string) => n.replace(/<.*/, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "?";
   const who = (t: Thread) =>
     t.externalSender
       ? t.externalSender.displayName ? `${t.externalSender.displayName} <${t.externalSender.address}>` : t.externalSender.address
@@ -116,8 +119,9 @@
   }
 </script>
 
+<section class="inmail" aria-label="In-Mail">
 {#if params.id}
-  <button class="button secondary small" type="button" onclick={() => go("in-mail")}>Back to In-Mail</button>
+  <button class="chrome-glass back" type="button" onclick={() => go("in-mail")} aria-label="Back to In-Mail"><Icon name="back" size={19} /></button>
   {#if detailError && !detail}
     <SectionState kind="error" title="This letter did not load" message={detailError} retry={() => open(params.id)} />
   {:else if !detail}
@@ -127,20 +131,21 @@
     <article class="mail">
       <h2>{t.subject}</h2>
       <p class="meta">{who(t)} · {when(t.updatedAt)}{t.important ? " · Important" : ""}{t.broadcast ? " · Newsroom broadcast" : ""}</p>
-      {#if t.sendStatus}<p class="meta">Delivery: {t.sendStatus}{t.sendError ? ` — ${t.sendError}` : ""}</p>{/if}
+      {#if t.sendStatus}<p class="status">Delivery: {t.sendStatus}{t.sendError ? ` — ${t.sendError}` : ""}</p>{/if}
       {#if detail.messages.length >= THREAD_MESSAGE_CAP}
         <p class="note">Showing the first {THREAD_MESSAGE_CAP} messages. The server does not page a thread, so later messages may not be here.</p>
       {/if}
       {#each detail.messages as m (m.id)}
-        <section class="msg">
+        <section class="msg" class:own={m.isOwn}>
           <header>
+            <span class="face" aria-hidden="true">{initials(m.isOwn ? "You" : m.externalSender?.displayName ?? m.externalSender?.address ?? m.sender.displayName ?? "modula")}</span>
             {#if m.externalSender}
-              <strong>{m.externalSender.displayName ?? m.externalSender.address}</strong> <span class="meta">{m.externalSender.address} · outside modula</span>
+              <strong>{m.externalSender.displayName ?? m.externalSender.address}</strong> <span class="meta">{m.externalSender.address} </span> <span class="mark">External</span>
             {:else if m.sender.handle && !m.isOwn}
               <button class="who" type="button" onclick={() => onIdentity(m.sender.handle)}>{m.sender.displayName || `@${m.sender.handle}`}</button>
               <span class="meta">@{m.sender.handle}</span>
             {:else}<strong>{m.isOwn ? "You" : m.sender.displayName || "modula"}</strong>{/if}
-            <span class="meta">{when(m.sentAt)}</span>
+            <span class="meta when">{when(m.sentAt)}</span>
           </header>
           {#if m.deleted}<p class="note">This message was deleted.</p>
           {:else}<p class="body">{m.fullBody ?? m.body}</p>{/if}
@@ -150,7 +155,7 @@
           {#each m.attachments as a (a.id)}
             <p class="meta">Attachment: {a.filename} · {a.mimeType || a.kind} · {a.byteSize.toLocaleString("en-GB")} bytes. Downloading mail attachments is not on the web yet.</p>
           {/each}
-          {#if m.sendStatus}<p class="meta">Delivery: {m.sendStatus}{m.sendError ? ` — ${m.sendError}` : ""}</p>{/if}
+          {#if m.sendStatus}<p class="status">Delivery: {m.sendStatus}{m.sendError ? ` — ${m.sendError}` : ""}</p>{/if}
         </section>
       {/each}
 
@@ -174,6 +179,7 @@
       {#if t.folder === "trash"}<p class="note">Letters in Trash are deleted by the server after 30 days.</p>{/if}
 
       {#if canReply(t)}
+        <div class="reply chrome-glass">
         <label class="field">Reply
           <textarea bind:value={replyBody} rows="5" maxlength={BODY_MAX} placeholder="Write plainly…"></textarea>
         </label>
@@ -182,6 +188,7 @@
             const key = keyFor(replyBody, replyKey); replyKey = { body: replyBody, key };
             await api.reply(t.id, replyBody, key); replyBody = ""; replyKey = null; await open(t.id);
           })}>Send reply</button>
+        </div>
       {:else if t.broadcast}
         <p class="note">Newsroom broadcasts do not accept replies.</p>
       {:else}
@@ -192,8 +199,9 @@
     </article>
   {/if}
 {:else}
-  <div class="row">
-    <button class="button primary small" type="button" onclick={() => startCompose()}>Write a letter</button>
+  <div class="head">
+    <h2 class="large">In-Mail</h2>
+    <button class="button primary small" type="button" onclick={() => startCompose()}><Icon name="compose" size={16} /> Write</button>
     <button class="button secondary small" type="button" aria-pressed={mode === "drafts"}
       onclick={() => { mode = mode === "drafts" ? "list" : "drafts"; if (mode === "drafts") void loadDrafts(); }}>Drafts</button>
     <button class="button secondary small" type="button" disabled={loading} onclick={() => { mode = "list"; void load(); }}>Refresh</button>
@@ -293,9 +301,9 @@
           {/each}
         </nav>
       {/if}
-      <div class="row">
-        <label><input type="checkbox" bind:checked={importantOnly} onchange={() => load()} /> Important only</label>
-        <label><input type="checkbox" bind:checked={unreadOnly} onchange={() => load()} /> Unread only</label>
+      <div class="tabs" role="group" aria-label="Filter letters">
+        <button type="button" class:on={importantOnly} aria-pressed={importantOnly} onclick={() => { importantOnly = !importantOnly; void load(); }}>Important</button>
+        <button type="button" class:on={unreadOnly} aria-pressed={unreadOnly} onclick={() => { unreadOnly = !unreadOnly; void load(); }}>Unread</button>
       </div>
       <details>
         <summary>Your folders</summary>
@@ -320,7 +328,8 @@
       <p class="note">Folders are not available right now, so this is your plain In-Mail list.</p>
     {/if}
 
-    <form class="row" onsubmit={(e) => { e.preventDefault(); search(); }}>
+    <form class="search chrome-glass" onsubmit={(e) => { e.preventDefault(); search(); }}>
+      <Icon name="search" size={17} />
       <input class="grow" bind:value={query} maxlength="200" placeholder="Search In-Mail (at least 2 characters)" aria-label="Search In-Mail" />
       <button class="button secondary small" type="submit">Search</button>
       {#if appliedQuery}<button class="button secondary small" type="button" onclick={() => { query = ""; appliedQuery = ""; void load(); }}>Clear</button>{/if}
@@ -332,11 +341,16 @@
       <SectionState kind="empty" title="Nothing here" message={appliedQuery ? "No letters match that search in this view." : "No letters in this view."} />
     {:else}
       {#each threads as t (t.id)}
-        <button class="thread" type="button" onclick={() => go("in-mail", { id: t.id })}>
-          <span class="meta">{who(t)} · {when(t.updatedAt)}{t.unread ? " · Unread" : ""}{t.important ? " · Important" : ""}{t.hasAttachments ? " · Attachment" : ""}{t.broadcast ? " · Broadcast" : ""}</span>
-          <strong class:unread={t.unread}>{t.subject}</strong>
-          <span class="preview">{t.preview}</span>
-          {#if t.sendStatus}<span class="meta">Delivery: {t.sendStatus}{t.sendError ? ` — ${t.sendError}` : ""}</span>{/if}
+        <button class="thread" class:unread={t.unread} type="button" onclick={() => go("in-mail", { id: t.id })}>
+          <span class="face big" aria-hidden="true">{initials(who(t))}</span>
+          <span class="thread-main">
+            <span class="thread-top"><span class="sender">{who(t)}</span>{#if t.externalSender}<span class="mark">External</span>{/if}<span class="when">{listTime(t.updatedAt)}</span></span>
+            <strong>{t.subject}</strong>
+            <span class="preview">{t.preview}</span>
+            {#if t.important || t.hasAttachments || t.broadcast}<span class="meta">{[t.important && "Important", t.hasAttachments && "Attachment", t.broadcast && "Broadcast"].filter(Boolean).join(" · ")}</span>{/if}
+            {#if t.sendStatus}<span class="status">Delivery: {t.sendStatus}{t.sendError ? ` — ${t.sendError}` : ""}</span>{/if}
+          </span>
+          {#if t.unread}<span class="dot"><span class="visually-hidden">Unread</span></span>{/if}
         </button>
       {/each}
       {#if nextCursor}<button class="button secondary" type="button" disabled={loading} onclick={() => load(false)}>More letters</button>{/if}
@@ -344,26 +358,55 @@
   {/if}
 {/if}
 
+</section>
+
 <style>
-  .mail, .msg { display: grid; gap: 12px; }
-  .mail { margin-top: 14px; }
-  .msg { background: var(--surface); border: 1px solid var(--separator); border-radius: var(--radius-m); padding: 14px; margin-top: 10px; overflow-wrap: anywhere; }
-  .msg header { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
-  .body { white-space: pre-wrap; margin: 0; color: var(--text-1); }
+  /* R3, native map 3 section 6: mail is not chat — canvas rows, full-width
+     reading cards, glass only on search/reply controls (shared
+     .chrome-glass fallbacks). Logic above is untouched. */
+  .inmail { display: block; padding: 20px var(--inset) 32px; }
+  .large { white-space: nowrap; font-size: 2.125rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+  .head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .head h2 { flex: 1 0 100%; } @media (min-width: 560px) { .head h2 { flex: 1; } }
+  .back { inline-size: 44px; block-size: 44px; display: grid; place-items: center; border-radius: 999px; }
+  .mail { display: grid; gap: 14px; margin-top: 14px; }
+  .mail > h2 { font-size: 1.25rem; font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
+  .msg { display: grid; gap: 10px; background: var(--surface); border-radius: var(--radius-balanced); box-shadow: inset 0 0 0 0.7px color-mix(in srgb, var(--text-1) 8%, transparent); padding: 16px; margin-top: 10px; overflow-wrap: anywhere; }
+  .msg.own { background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
+  .msg header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 0.9375rem; }
+  .face { display: grid; place-items: center; inline-size: 32px; block-size: 32px; flex: none; border-radius: 50%; background: var(--tint); font-size: 0.78rem; font-weight: 650; }
+  .face.big { inline-size: 40px; block-size: 40px; font-size: 0.88rem; }
+  .mark { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--text-1) 8%, transparent); color: var(--text-2); font-size: 0.6875rem; font-weight: 650; }
+  .body { white-space: pre-wrap; max-inline-size: 68ch; line-height: 1.55; }
   .clamp { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-  .meta, .note { color: var(--text-2); font-size: .9rem; margin: 0; }
+  .meta, .note { color: var(--text-2); font-size: 0.8125rem; }
+  .status { color: var(--text-2); font-size: 0.8125rem; font-weight: 650; }
   .err { color: var(--danger); }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-block: 10px; }
-  .grow { flex: 1 1 200px; }
-  .field { display: grid; gap: 6px; font-weight: 600; }
-  input, textarea, select { min-height: 44px; padding: 10px 12px; border: 1px solid var(--separator); border-radius: var(--radius-s); background: var(--surface); color: var(--text-1); font: inherit; box-sizing: border-box; max-width: 100%; }
-  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 10px; }
-  .tabs button { min-height: 44px; padding: 0 14px; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); color: var(--text-1); font: inherit; cursor: pointer; }
-  .tabs button.on { background: var(--tint); border-color: var(--accent); font-weight: 700; }
-  .thread { display: grid; gap: 4px; width: 100%; text-align: start; min-height: 44px; padding: 14px; margin-top: 8px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface); color: var(--text-1); font: inherit; cursor: pointer; box-sizing: border-box; overflow-wrap: anywhere; }
-  .thread:hover { background: var(--elevated); }
-  .thread .unread { font-weight: 800; }
-  .preview { color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .who { border: 0; background: none; color: var(--accent-strong); font: inherit; font-weight: 700; padding: 0; cursor: pointer; min-height: 44px; }
+  .field { display: grid; gap: 6px; font-weight: 600; font-size: 0.9375rem; }
+  input, textarea, select { min-height: 44px; padding: 10px 12px; border: 1px solid var(--separator); border-radius: var(--radius-control); background: var(--surface); color: var(--text-1); font: inherit; max-width: 100%; }
+  .search { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 14px; border-radius: 999px; color: var(--text-3); margin-block: 12px; }
+  .search input { flex: 1; min-inline-size: 0; border: 0; background: none; outline: none; padding-inline: 4px; }
+  .search:focus-within, .reply:focus-within { box-shadow: 0 0 0 3px var(--tint), inset 0 0 0 1px var(--accent); }
+  .tabs { display: flex; gap: 6px; margin-block: 10px; overflow-x: auto; padding-block: 2px; scrollbar-width: none; }
+  .tabs button { min-height: 44px; padding: 0 14px; flex: none; border: 0; border-radius: 999px; background: var(--elevated); color: var(--text-2); font: inherit; font-size: 0.8125rem; font-weight: 650; white-space: nowrap; }
+  .tabs button.on { background: var(--text-1); color: var(--canvas); }
+  .thread { display: flex; gap: 12px; align-items: flex-start; inline-size: 100%; text-align: start; padding: 12px 2px; border: 0; border-block-end: 1px solid var(--separator); background: none; color: var(--text-1); font: inherit; overflow-wrap: anywhere; }
+  .thread:hover { background: color-mix(in srgb, var(--text-1) 3%, transparent); }
+  .thread-main { flex: 1; min-inline-size: 0; display: grid; gap: 2px; }
+  .thread-top { display: flex; align-items: baseline; gap: 8px; min-inline-size: 0; }
+  .sender { font-size: 0.9375rem; overflow-wrap: anywhere; }
+  .when { margin-inline-start: auto; flex: none; color: var(--text-3); font-size: 0.75rem; }
+  .thread strong { font-weight: 500; line-height: 1.3; }
+  .thread.unread strong, .thread.unread .sender { font-weight: 700; }
+  .thread.unread .when { color: var(--accent-strong); font-weight: 700; }
+  .dot { inline-size: 10px; block-size: 10px; flex: none; margin-block-start: 8px; border-radius: 50%; background: var(--accent); }
+  .preview { color: var(--text-2); font-size: 0.9375rem; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  /* The full editor stays in flow after the letters, never stuck over them. */
+  .reply { display: grid; gap: 10px; padding: 14px; border-radius: var(--radius-panel); }
+  .reply textarea { border: 0; background: color-mix(in srgb, var(--text-1) 5%, transparent); resize: vertical; }
+  .reply .button { justify-self: end; }
+  form.mail { background: var(--surface); border-radius: var(--radius-panel); box-shadow: inset 0 0 0 0.7px color-mix(in srgb, var(--text-1) 8%, transparent); padding: 18px; }
+  .who { border: 0; background: none; color: var(--accent-strong); font: inherit; font-weight: 700; padding: 0; min-height: 44px; }
   summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
 </style>
