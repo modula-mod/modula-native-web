@@ -438,6 +438,8 @@ export class VerifyClient {
   async listApplications(input: {
     state?: VerificationState | null;
     cursor?: string | null;
+    /** Cursors already used to reach this page, this page's included. */
+    visitedCursors?: readonly (string | null)[];
     limit?: number;
   } = {}): Promise<QueuePage> {
     const params = new URLSearchParams();
@@ -455,9 +457,14 @@ export class VerifyClient {
     }
     // A next cursor echoing the one sent is not a next page: Next would
     // reload this same page while the page number climbed, for as long
-    // as the reviewer kept pressing it. Refuse it rather than render a
-    // queue that never advances.
-    if (input.cursor && page.nextCursor === input.cursor) {
+    // as the reviewer kept pressing it. A cursor from an earlier page
+    // is the same fault one step removed — A to B to A walks the same
+    // pages for ever under ever-higher page numbers. Refuse either
+    // rather than render a queue that never advances.
+    if (
+      page.nextCursor &&
+      (page.nextCursor === input.cursor || input.visitedCursors?.includes(page.nextCursor))
+    ) {
       throw new ContractError("a queue");
     }
     return page;

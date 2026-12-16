@@ -452,6 +452,33 @@ test("a queue answer echoing the sent cursor is refused", async () => {
   assert.equal((await h.client.listApplications()).nextCursor, "Y3Vyc29y");
 });
 
+test("a queue answer cycling back to an earlier cursor is refused", async () => {
+  let nextCursor: string | null = "YQ";
+  const h = await signedIn(() => envelope({ applications: [queueRow], nextCursor }));
+  // Page three was reached through A then B, and the answer points Next
+  // back at A. The echo check alone passes it (A is not B), and Next
+  // would walk the same pages for ever under climbing page numbers.
+  await assert.rejects(
+    () => h.client.listApplications({ cursor: "Yg", visitedCursors: [null, "YQ", "Yg"] }),
+    (error: unknown) => error instanceof ContractError,
+  );
+  // A fresh cursor and the end of the queue are plain successes, and A
+  // is a real next page for a trail that has not visited it — going
+  // back to page one, whose trail is only [null], must still work.
+  nextCursor = "Yw";
+  assert.equal(
+    (await h.client.listApplications({ cursor: "Yg", visitedCursors: [null, "YQ", "Yg"] })).nextCursor,
+    "Yw",
+  );
+  nextCursor = null;
+  assert.equal(
+    (await h.client.listApplications({ cursor: "Yg", visitedCursors: [null, "YQ", "Yg"] })).nextCursor,
+    null,
+  );
+  nextCursor = "YQ";
+  assert.equal((await h.client.listApplications({ visitedCursors: [null] })).nextCursor, "YQ");
+});
+
 test("a well-formed answer about a different application is refused", async () => {
   const other = { ...detailRow, applicationId: "application-fixture-2", handle: "fixture.other" };
   const h = await signedIn((call) =>

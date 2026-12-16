@@ -282,6 +282,9 @@
       const result = await client.listApplications({
         state: filter === "all" ? null : filter,
         cursor: cursors[page] ?? null,
+        // Only the trail up to this page: going back, the real next
+        // cursor is one already recorded beyond it, not a cycle.
+        visitedCursors: cursors.slice(0, page + 1),
       });
       if (!queueDetail.isQueueCurrent(seq) || !sessionSequence.isCurrent(session) || !reviewer) return false;
       items = result.applications;
