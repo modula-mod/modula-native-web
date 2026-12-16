@@ -126,7 +126,7 @@
         {#each explore as d (d.id)}
           <button type="button" class="rail-link" class:on={view === d.id && !panel}
             aria-current={view === d.id && !panel ? "page" : undefined}
-            onclick={() => go(d.id)}>{d.label}</button>
+            onclick={() => go(d.id)}><span class="nav-icon"><Icon name={d.icon} size={18} /></span><span>{d.label}</span></button>
         {/each}
       </details>
       <details class="rail-section" open>
@@ -134,7 +134,7 @@
         {#each yours as d (d.id)}
           <button type="button" class="rail-link" class:on={view === d.id && !panel}
             aria-current={view === d.id && !panel ? "page" : undefined}
-            onclick={() => go(d.id)}>{d.label}</button>
+            onclick={() => go(d.id)}><span class="nav-icon"><Icon name={d.icon} size={18} /></span><span>{d.label}</span></button>
         {/each}
         {#each sections as section (section.id)}
           <details class="thing-section" ontoggle={(e) => { if (e.currentTarget.open) void loadSection(section); }}>

@@ -129,3 +129,28 @@ test("capsule shrinks to its cells; Focus dot is the server state", () => {
   assert.match(shell, /await import\("\.\/Hub\.svelte"\)/);
   assert.match(shell, /next === "home" && feedStale/);
 });
+
+test("chrome polish: neutral selection, frameless prompt, frost, rail icons", () => {
+  const [css, shell, rail, icon] = [
+    read("shell.css"), read("Shell.svelte"), read("Rail.svelte"), read("Icon.svelte"),
+  ];
+  // No teal wash on the selected feed; accent remains a mark.
+  assert.doesNotMatch(css, /feed-capsules button\.on::before \{[^}]*--accent/);
+  assert.match(css, /feed-capsules button\.on::before \{[\s\S]*?--text-1\) 9%/);
+  // Waiting: badge, not a sentence; honesty and failures stay.
+  assert.doesNotMatch(shell, /things\} counted from what loaded\.`/);
+  assert.match(shell, /counted from what loaded/);
+  assert.match(shell, /waiting-failed/);
+  // Frameless composer: no elevated pill.
+  assert.match(css, /\.composer-prompt \{[^}]*background: none/);
+  // Frost is no longer a 90% slab; opaque fallbacks remain.
+  assert.doesNotMatch(css, /--canvas\) 90%/);
+  assert.match(css, /light-dark\(color-mix\(in srgb, var\(--canvas\) 68%/);
+  assert.match(css, /prefers-reduced-transparency/);
+  // Explore and Your things rows carry their registry glyph.
+  assert.equal(rail.match(/<Icon name=\{d\.icon\}/g)?.length, 2);
+  assert.doesNotMatch(icon, /a1\.9 2\.4/); // the broken paw
+  // The visible sidebar button keeps its 44px target.
+  assert.match(css, /\.chrome-circle \{[\s\S]*?width: var\(--target\); height: var\(--target\)/);
+  assert.match(read("CentreHead.svelte"), /chrome-circle sidebar-trigger/);
+});

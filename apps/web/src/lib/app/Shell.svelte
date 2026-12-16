@@ -927,14 +927,18 @@
     {/if}
 
     {#if view === "home" && (waitingCount > 0 || waitingFailures(waitingSources).length)}
-      <button type="button" class="waiting-strip" onclick={() => go("activity")}>
+      <!-- Quiet glance row, native family: the count is a badge, never a
+           sentence. It is counted from what loaded (the label says so,
+           as the unread badges do), and a failed check is never hidden
+           behind a count. -->
+      <button type="button" class="waiting-strip" onclick={() => go("activity")}
+        aria-label={waitingCount > 0
+          ? `Waiting on you, ${waitingCount}${followRequestsMore ? " or more" : ""} counted from what loaded${waitingFailures(waitingSources).length ? "; some checks failed" : ""}`
+          : "Waiting on you; some checks failed"}>
         <strong>Waiting on you</strong>
-        <span>
-          {waitingCount > 0
-            ? `${waitingCount}${followRequestsMore ? "+" : ""} ${waitingCount === 1 && !followRequestsMore ? "thing" : "things"} counted from what loaded.`
-            : "Some of this could not be checked."}
-        </span>
-        <Icon name="arrow-right" size={17} />
+        {#if waitingCount > 0}<span class="chrome-badge" aria-hidden="true">{waitingCount}{followRequestsMore ? "+" : ""}</span>{/if}
+        {#if waitingFailures(waitingSources).length}<span class="waiting-failed">Some checks failed</span>{/if}
+        <Icon name="arrow-right" size={15} />
       </button>
     {/if}
 

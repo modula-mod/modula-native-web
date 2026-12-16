@@ -24,10 +24,13 @@
       "M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z",
       "M12 3.5v2.4M12 18.1v2.4M3.5 12h2.4M18.1 12h2.4M6 6l1.7 1.7M16.3 16.3 18 18M18 6l-1.7 1.7M7.7 16.3 6 18",
     ],
+    // A companion, not a paw: ears, round face, eyes. The old paw arcs
+    // rendered as two stray blobs at chrome sizes (fixture shots).
     moliboo: [
-      "M7.2 10.2a1.9 2.4 0 1 0 0-.1M16.8 10.2a1.9 2.4 0 1 0 0-.1",
-      "M12 12.4c3 0 5.4 2.2 5.4 4.6 0 1.9-1.5 3-3.4 3-1 0-1.3-.3-2-.3s-1 .3-2 .3c-1.9 0-3.4-1.1-3.4-3 0-2.4 2.4-4.6 5.4-4.6Z",
-      "M4.6 14.6a1.7 2.1 0 1 0 0-.1M19.4 14.6a1.7 2.1 0 1 0 0-.1",
+      "M7 8.2 5.6 4l4.2 2M17 8.2 18.4 4l-4.2 2",
+      "M12 20.2a6.8 6.8 0 1 0 0-13.6 6.8 6.8 0 0 0 0 13.6Z",
+      "M9.4 13h.1M14.6 13h.1",
+      "M10.4 16.2c.9.8 2.3.8 3.2 0",
     ],
     identity: ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z", "M4.5 20.5a7.5 7.5 0 0 1 15 0"],
     heart: [
@@ -70,7 +73,7 @@
   viewBox="0 0 24 24"
   fill={filled ? "currentColor" : "none"}
   stroke="currentColor"
-  stroke-width="1.8"
+  stroke-width={filled ? 1.8 : 1.7}
   stroke-linecap="round"
   stroke-linejoin="round"
   aria-hidden="true"
