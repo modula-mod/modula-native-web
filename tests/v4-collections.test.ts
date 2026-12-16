@@ -194,7 +194,10 @@ test("the make form guards double submits and re-fetches page 1", () => {
   // One key per name, so a lost answer replays and a new name cannot 409
   // on the old key.
   assert.match(body, /createKeyName !== name/);
-  assert.match(body, /crypto\.randomUUID\(\)/);
+  // The shared fallback, never a direct crypto.randomUUID() that could
+  // throw outside the try in a context without it.
+  assert.match(body, /newIdempotencyKey\(\)/);
+  assert.doesNotMatch(surface, /crypto\.randomUUID/);
   // Refresh is page 1 through loadList, after the write, with no cursor
   // stitching and no automatic retry on failure.
   assert.ok(body.indexOf("await api.create") < body.indexOf("await loadList()"));
@@ -203,6 +206,63 @@ test("the make form guards double submits and re-fetches page 1", () => {
   assert.match(surface, /writeRequests\.begin\(\); \};/);
   for (const words of ["New collection", "Collection name", "Make collection", "Making…"])
     assert.ok(surface.includes(words), words);
-  assert.match(surface, /maxlength="120"/);
+  // No raw maxlength anywhere on the form: the 120 limit is on the
+  // normalised name, so a raw cap would silently shorten a valid name
+  // typed with leading or repeated spaces (review 6363989913).
+  assert.doesNotMatch(surface, /maxlength\s*=/i);
+  assert.match(surface, /aria-controls="collection-create-form"/);
+  assert.match(surface, /id="collection-create-form"/);
+  assert.match(surface, /aria-invalid=\{createError \? "true" : undefined\}/);
+  assert.match(surface, /id="collection-name-error" class="inline-error" role="alert"/);
+  // Focus lands in the opened form, back in the input on a refusal, and
+  // on the list heading when success replaces the form.
+  assert.match(surface, /async function toggleCreate\(\)[\s\S]*?nameInput\?\.focus\(\);/);
+  assert.ok((body.match(/nameInput\?\.focus\(\)/g) || []).length >= 1);
+  assert.match(body, /if \(isCurrent\(\) && !selected\) heading\?\.focus/);
   assert.match(surface, /disabled=\{createBusy\}/);
+});
+
+test("a raw input cap can never shorten a valid collection name", async () => {
+  // Review 6363989913: maxlength="120" capped the raw text before
+  // normalisation, so two leading spaces plus a 120-character name
+  // submitted 118 characters, a different name, saying nothing. The
+  // limit is on the normalised name only, and these are all valid.
+  const full = "x".repeat(120);
+  assert.equal(collectionName("  " + full), full);
+  assert.equal(collectionName(full + "  "), full);
+  // Repeated internal spaces near the limit collapse to one.
+  const joined = "a".repeat(59) + " " + "b".repeat(60);
+  assert.equal(joined.length, 120);
+  assert.equal(collectionName("a".repeat(59) + "   " + "b".repeat(60)), joined);
+  assert.equal(collectionName("x".repeat(60) + " ".repeat(50) + "y".repeat(59)),
+    "x".repeat(60) + " " + "y".repeat(59));
+  assert.equal(collectionName("\t\n  a \t b \n "), "a b");
+  // Over-long after normalisation is refused out loud, never shortened,
+  // however much spare whitespace the raw text carried.
+  assert.throws(() => collectionName("  " + "x".repeat(121)), /between 1 and 120/);
+  assert.throws(() => collectionName("a".repeat(60) + "   " + "b".repeat(60)),
+    /between 1 and 120/);
+  // Client counting only: String.length is UTF-16 code units, so an
+  // emoji counts 2 here. The contract note does not state the server
+  // counting, and this test claims nothing about it.
+  assert.equal("\u{1F600}".length, 2);
+  assert.equal(collectionName("\u{1F600}".repeat(60)).length, 120);
+  assert.throws(() => collectionName("\u{1F600}".repeat(60) + "x"), /between 1 and 120/);
+  assert.throws(() => collectionName("\u{1F600}".repeat(61)), /between 1 and 120/);
+  // Behaviour, not just the helper: the exact normalised name is what
+  // the one POST carries, and a refused name sends nothing at all.
+  const calls: unknown[] = [];
+  const api = createCollectionsApi({
+    authedJson: async () => { throw new Error("the write must not read"); },
+    authedFetch: async (path: string, init?: { method?: string; body?: string }) => {
+      calls.push([path, init?.method, JSON.parse(init?.body ?? "{}")]);
+      return { collection: { ...collection, name: full, itemCount: 0, version: 1 } };
+    },
+  });
+  await api.create("  " + full, "key-120");
+  assert.deepEqual(calls, [
+    ["/v1/me/collections", "POST", { name: full, idempotencyKey: "key-120" }],
+  ]);
+  await assert.rejects(() => api.create("  " + "x".repeat(121), "k"), /between 1 and 120/);
+  assert.equal(calls.length, 1);
 });

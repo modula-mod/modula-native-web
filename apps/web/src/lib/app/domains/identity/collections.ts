@@ -79,7 +79,14 @@ export function normalizeSavedCollections(value: unknown): CollectionPage<SavedC
 
 /** The server's own normalisation (trim, collapse whitespace, 1-120),
  *  done before any request so the web never sends a body the strict
- *  schema would refuse. */
+ *  schema would refuse. The 120 limit applies to the normalised name
+ *  only, so the input carries no raw maxlength: capping the raw text
+ *  would silently shorten a valid name typed with leading or repeated
+ *  spaces near the limit and submit a different name with no error.
+ *  An over-long normalised name is refused here instead, out loud.
+ *  Length here is JavaScript String.length, UTF-16 code units, so an
+ *  emoji counts 2 on the client; the contract note does not state the
+ *  server counting, and this claims nothing about it. */
 export function collectionName(value: string): string {
   const name = value.trim().replace(/\s+/g, " ");
   if (!name || name.length > 120)

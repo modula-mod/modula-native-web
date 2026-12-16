@@ -6,7 +6,7 @@
   // door pretends they are. Saved modules and records live in a
   // different, account-scoped store and are never merged into this list.
   import { onMount, tick } from "svelte";
-  import { appErrorMessage } from "../../api";
+  import { appErrorMessage, newIdempotencyKey } from "../../api";
   import { createRequestSequencer } from "../../requests";
   import PostRow from "../../PostRow.svelte";
   import SectionState from "../../SectionState.svelte";
@@ -46,6 +46,7 @@
   let createOpen = $state(false);
   let newName = $state("");
   let createBusy = $state(false);
+  let nameInput = $state<HTMLInputElement | null>(null);
   let createError = $state("");
   // One idempotency key per name: a retry after a lost answer replays the
   // same make (200, the original collection), while a changed name mints
@@ -153,14 +154,30 @@
     onRemoved(postId);
   }
 
+  async function toggleCreate() {
+    createOpen = !createOpen;
+    createError = "";
+    if (!createOpen) return;
+    await tick();
+    nameInput?.focus();
+  }
+
   async function create(event: SubmitEvent) {
     event.preventDefault();
     if (createBusy) return;
     let name: string;
     try { name = collectionName(newName); }
-    catch (e) { createError = createCollectionErrorMessage(e); return; }
+    catch (e) {
+      // Refused out loud, form open, nothing sent: an over-long
+      // normalised name is never quietly shortened into a different one.
+      createError = createCollectionErrorMessage(e);
+      nameInput?.focus();
+      return;
+    }
     if (!createKey || createKeyName !== name) {
-      createKey = crypto.randomUUID(); createKeyName = name;
+      // The shared fallback, not a direct randomUUID call outside
+      // the try: a context without it still mints a key.
+      createKey = newIdempotencyKey(); createKeyName = name;
     }
     const isCurrent = writeRequests.begin();
     createBusy = true; createError = "";
@@ -172,6 +189,9 @@
       // updatedAt, so the new collection belongs where the server puts
       // it. If that read fails the list says so, never an empty list.
       await loadList();
+      // Success replaced the form, so focus would be lost to the body;
+      // put it on the list heading, unless a collection is open over it.
+      if (isCurrent() && !selected) heading?.focus({ preventScroll: true });
     } catch (e) {
       // No automatic retry: a 429 stops here, a duplicate name keeps the
       // form open with the server's words.
@@ -248,19 +268,26 @@
       <p class="padded-row">
         <button
           class="button secondary" type="button" aria-expanded={createOpen}
-          disabled={createBusy} onclick={() => { createOpen = !createOpen; createError = ""; }}
+          aria-controls="collection-create-form"
+          disabled={createBusy} onclick={toggleCreate}
         >{createOpen ? "Close" : "New collection"}</button>
       </p>
       {#if createOpen}
-        <form class="padded-row" onsubmit={create}>
+        <form id="collection-create-form" class="padded-row" onsubmit={create}>
           <div class="field">
             <label for="collection-name">Collection name</label>
+            <!-- No raw maxlength: the 120 limit is on the normalised
+                 name, and collectionName refuses an over-long one with
+                 the error below instead of the browser silently
+                 shortening what was typed or pasted. -->
             <input
-              id="collection-name" maxlength="120" autocomplete="off"
-              bind:value={newName} disabled={createBusy}
+              id="collection-name" autocomplete="off"
+              bind:value={newName} bind:this={nameInput} disabled={createBusy}
+              aria-invalid={createError ? "true" : undefined}
+              aria-describedby={createError ? "collection-name-error" : undefined}
             />
           </div>
-          {#if createError}<p class="inline-error" role="alert">{createError}</p>{/if}
+          {#if createError}<p id="collection-name-error" class="inline-error" role="alert">{createError}</p>{/if}
           <p class="form-row">
             <button class="button secondary" type="submit" disabled={createBusy}>
               {createBusy ? "Making…" : "Make collection"}
