@@ -85,6 +85,8 @@
   let copied = $state(false);
   let coverSrc = $state<string | null>(null);
   let viewSheet = $state<HTMLDialogElement | null>(null);
+  let collectionOpen = $state(false);
+  let collectionsAttempt = $state(0);
 
   onMount(() => {
     const query = matchMedia("(min-width: 700px)");
@@ -422,7 +424,27 @@
     </div>
   </dialog>
 
-  <section aria-label="Identity content">
+  {#if own && tab === "saved"}
+    {#key `${identity.handle}:${collectionsAttempt}`}
+      {#await import("./SavedCollections.svelte") then module}
+        {@const SavedCollections = module.default}
+        <SavedCollections
+          {surface} {onRemoved}
+          onOpenChange={(open) => (collectionOpen = open)}
+        />
+      {:catch}
+        <SectionState
+          kind="error"
+          title="Your collections did not load"
+          message="That part of Saved could not be fetched. Your saved posts are still below."
+          retry={() => (collectionsAttempt += 1)}
+        />
+      {/await}
+    {/key}
+  {/if}
+
+  <section aria-label="Identity content" hidden={own && tab === "saved" && collectionOpen}>
+    {#if own && tab === "saved"}<h3 class="section-title">All saved posts</h3>{/if}
     {#if tabState === "loading"}
       <SectionState kind="loading" rows={3} />
     {:else if tab === "followers" || tab === "following"}

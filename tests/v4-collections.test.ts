@@ -1,0 +1,103 @@
+// Saved collections, read only. Fixtures follow the contract read from
+// Greenfield fd79f336: SavedCollectionDto and SavedCollectionItemDto in
+// {items, nextCursor, hasMore}, acting-identity scoped, saved posts only.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  createCollectionsApi, normalizeSavedCollectionItems, normalizeSavedCollections,
+} from "../apps/web/src/lib/app/domains/identity/collections";
+
+const collection = {
+  id: "11111111-1111-4111-8111-111111111111", name: "Quiet games",
+  itemCount: 2, version: 3,
+  createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-02T00:00:00.000Z",
+};
+const post = {
+  id: "22222222-2222-4222-8222-222222222222",
+  author: { id: "a1", handle: "ana", displayName: "Ana Field" },
+  createdAt: "2026-12-01T00:00:00.000Z", feed: "following", kind: "text",
+  text: "A quiet shelf.", liked: false, saved: true, reposted: false,
+  likeCount: 3, replyCount: 1, repostCount: 0, quoteCount: 0,
+};
+const item = {
+  id: "33333333-3333-4333-8333-333333333333", collectionId: collection.id,
+  postId: post.id, position: 1, available: true, post, version: 1,
+  addedAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
+};
+
+test("collections keep the server count, version and opaque cursor", () => {
+  const page = normalizeSavedCollections({
+    items: [collection], nextCursor: "2026-12-02T00:00:00.000Z|abc", hasMore: true,
+  });
+  assert.equal(page.items[0].itemCount, 2);
+  assert.equal(page.items[0].version, 3);
+  assert.equal(page.nextCursor, "2026-12-02T00:00:00.000Z|abc");
+  assert.equal(normalizeSavedCollections({ items: [], nextCursor: "stale", hasMore: false }).nextCursor, null);
+  // A failed or malformed read is never an empty list.
+  assert.throws(() => normalizeSavedCollections({ collections: [collection] }), /could not read/);
+  assert.throws(() => normalizeSavedCollections({ items: [], nextCursor: null, hasMore: true }), /could not read/);
+  assert.throws(() => normalizeSavedCollections({
+    items: [{ ...collection, itemCount: -1 }], nextCursor: null, hasMore: false,
+  }), /could not read/);
+});
+
+test("collection items reuse the post normaliser and keep unavailable rows", () => {
+  const page = normalizeSavedCollectionItems({
+    items: [item, { ...item, id: "44444444-4444-4444-8444-444444444444",
+      postId: "55555555-5555-4555-8555-555555555555", position: 2,
+      available: false, post: null }],
+    nextCursor: null, hasMore: false,
+  });
+  assert.equal(page.items[0].post?.text, "A quiet shelf.");
+  assert.equal(page.items[0].post?.saved, true);
+  assert.deepEqual(
+    { available: page.items[1].available, post: page.items[1].post },
+    { available: false, post: null },
+  );
+  assert.throws(() => normalizeSavedCollectionItems({
+    items: [{ ...item, post: { ...post, id: "other" } }], nextCursor: null, hasMore: false,
+  }), /could not read/);
+  assert.throws(() => normalizeSavedCollectionItems({
+    items: [{ ...item, available: "yes" }], nextCursor: null, hasMore: false,
+  }), /could not read/);
+});
+
+test("reads go to the proven routes only, cursors encoded, no writes", async () => {
+  const calls: string[] = [];
+  const api = createCollectionsApi({
+    authedJson: async (path: string) => {
+      calls.push(path);
+      return (path.includes("/items")
+        ? { items: [item], nextCursor: null, hasMore: false }
+        : { items: [collection], nextCursor: null, hasMore: false }) as never;
+    },
+    authedFetch: async () => { throw new Error("read-only slice must not write"); },
+  });
+  await api.list();
+  await api.list("2026-12-02T00:00:00.000Z|a/b");
+  await api.items(collection.id, "1|abc");
+  assert.deepEqual(calls, [
+    "/v1/me/collections?limit=20",
+    "/v1/me/collections?limit=20&cursor=2026-12-02T00%3A00%3A00.000Z%7Ca%2Fb",
+    `/v1/me/collections/${collection.id}/items?limit=20&cursor=1%7Cabc`,
+  ]);
+});
+
+test("collections live once, owner-only, inside Saved, with honest states", () => {
+  const page = readFileSync("apps/web/src/lib/app/domains/identity/IdentityPage.svelte", "utf8");
+  const surface = readFileSync("apps/web/src/lib/app/domains/identity/SavedCollections.svelte", "utf8");
+  const api = readFileSync("apps/web/src/lib/app/domains/identity/collections.ts", "utf8");
+  assert.match(page, /\{#if own && tab === "saved"\}[\s\S]*SavedCollections/);
+  assert.equal((page.match(/SavedCollections\.svelte/g) || []).length, 1);
+  assert.match(page, /All saved posts/);
+  for (const words of [
+    "Your collections did not load", "No collections yet",
+    "A saved post is no longer available", "including any no longer available",
+    "Loading your collections", "This collection did not load",
+  ]) assert.ok(surface.includes(words), words);
+  // No invented write, links tab, reorder or second save store in this slice.
+  assert.doesNotMatch(api, /authedFetch|POST|PATCH|DELETE|saved-items/);
+  assert.doesNotMatch(surface, /Create collection|Rename|Delete collection|links/i);
+  assert.doesNotMatch(surface + api, /\bModula\b|\bProfile\b/);
+});
