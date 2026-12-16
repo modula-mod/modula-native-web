@@ -1681,3 +1681,37 @@ test("settings get refuses stored objects the set path could never have written"
   storage.map.set(key, JSON.stringify(nested));
   assert.deepEqual(JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data, nested);
 });
+
+test("navigation succeeds only when the shell confirms with exact true", async () => {
+  // Any truthy answer used to count as shown, so untyped shell code
+  // returning a string, a number or an object told contribution
+  // JavaScript a destination had opened when the shell never confirmed
+  // it -- the string "false" included. isAccountCurrent and share.host
+  // already require exact true; navigation is the remaining boolean
+  // handler, and an unconfirmed destination is the existing
+  // INVALID_ROUTE wire, exactly like a handler returning false.
+  for (const answer of [1, "false", "yes", {}, [], undefined, null, 0, ""]) {
+    let calls = 0;
+    const { session } = makeSession({
+      handlers: {
+        onNavigate: () => ((calls += 1), answer as unknown as boolean),
+      },
+    });
+    assert.equal(
+      await code(session.handle(wire("navigation.open", { route: "home" }))),
+      "INVALID_ROUTE",
+      String(answer),
+    );
+    assert.equal(calls, 1, String(answer));
+  }
+  // Exact true still opens, and exact false and an absent handler still
+  // refuse with the same wire.
+  assert.equal(
+    JSON.parse(await makeSession().session.handle(wire("navigation.open", { route: "home" }))).ok,
+    true,
+  );
+  for (const handlers of [{ onNavigate: () => false }, {}]) {
+    const { session } = makeSession({ handlers });
+    assert.equal(await code(session.handle(wire("navigation.open", { route: "home" }))), "INVALID_ROUTE");
+  }
+});

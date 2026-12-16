@@ -566,7 +566,10 @@ export class BridgeSession {
     }
     if (action === "navigation.open") {
       const route = parseRoute(params);
-      if (!route || !handlers.onNavigate || !handlers.onNavigate(route)) {
+      // Exact true only, like isAccountCurrent and share.host: a truthy
+      // string, number or object from untyped shell code -- "false"
+      // included -- never confirmed the destination opened.
+      if (!route || !handlers.onNavigate || handlers.onNavigate(route) !== true) {
         return errorWire("INVALID_ROUTE");
       }
       return replyWire();
