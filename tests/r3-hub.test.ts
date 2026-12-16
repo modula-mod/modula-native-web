@@ -6,7 +6,7 @@ import type { Installed, Product } from "../apps/web/src/lib/app/api";
 import {
   achievementWhen, catalogueEmpty, createGubicApi, createHubDetailApi, discoverSections,
   gameAchievementLine, gameAvailability, gameRelease, gubicDoorNote, gubicFilterEmpty,
-  hubRail, isVerified, libraryDetailGameId, libraryStats,
+  hubRail, isVerified, libraryDetailGameId, libraryRowTitle, libraryStats,
   normalizeGubicAchievements, normalizeGubicGameAchievements, normalizeGubicGameDetail,
   normalizeGubicLibrary,
   normalizeRelationships,
@@ -519,4 +519,56 @@ test("library row identity pins: each key and hide stay on the row id, padded em
     "(library ?? []).map((x) => x.gameId === row.gameId ? { ...x, ...p } : x)"));
   assert.doesNotMatch(gubic, /patch\([^)]*detailGameId/);
   assert.doesNotMatch(gubic, /setLibrary\(detailGameId/);
+});
+
+test("malformed embedded game is unreadable, never truthy, delisted or dropped", () => {
+  // The library embeds the exact summary detail returns bare, so the
+  // embedded game is held to the detail gate: a non-blank string id
+  // and title. A real game actually titled "Untitled game" is kept,
+  // so the gate reads the record, never the fallback words, and a
+  // padded title stays verbatim like a padded id.
+  const rows = normalizeGubicLibrary({ items: [
+    { gameId: "ok", game: { gameId: "lantern", title: " Lantern " } },
+    { gameId: "untitled", game: { gameId: "untitled", title: "Untitled game" } },
+    { gameId: "gone", game: null },
+    { gameId: "empty", game: {}, playCount: 4 },
+    { gameId: "id-only", game: { gameId: "id-only" } },
+    { gameId: "title-only", game: { title: "Title only" } },
+    { gameId: "blank-id", game: { gameId: "   ", title: "Blank" } },
+    { gameId: "blank-title", game: { gameId: "blank-title", title: "   " } },
+    { gameId: "numeric-id", game: { gameId: 7, title: "Numeric" } },
+    { gameId: "numeric-title", game: { gameId: "numeric-title", title: 7 } },
+    { gameId: "array", game: [] },
+    { gameId: "text", game: "lantern" },
+    { gameId: "missing" },
+  ] });
+  // Every row is kept, with its own history; only the game is judged.
+  assert.equal(rows.length, 13);
+  assert.equal(rows[3].playCount, 4);
+  assert.deepEqual(rows.map((r) => r.game?.title ?? null),
+    [" Lantern ", "Untitled game", ...Array(11).fill(null)]);
+  // Only an explicit null is no longer listed. Everything else
+  // unreadable says so, and none of it offers a detail door.
+  assert.deepEqual(rows.map((r) => r.gameUnreadable),
+    [false, false, false, ...Array(10).fill(true)]);
+  assert.deepEqual(rows.map(libraryRowTitle), [
+    " Lantern ", "Untitled game", "A game no longer listed",
+    ...Array(10).fill("A game this page could not read")]);
+  assert.deepEqual(rows.map(libraryDetailGameId),
+    ["lantern", "untitled", ...Array(11).fill("")]);
+  // No DOM harness exists in this repo, so the wiring is a source pin,
+  // not mounted proof: the row prints the helper, favourite and hide
+  // sit inside the one readable-game gate, remove stays outside it on
+  // the row id, and an unreadable game joins no achievement title.
+  const gubic = readFileSync("apps/web/src/lib/app/domains/library/GubicPlace.svelte", "utf8");
+  assert.ok(gubic.includes("{libraryRowTitle(r)}"));
+  assert.equal(gubic.split("{#if r.game}").length - 1, 1);
+  const gate = gubic.indexOf("{#if r.game}");
+  const favourite = gubic.indexOf("patch(r, { favourite: !r.favourite })", gate);
+  const hide = gubic.indexOf("patch(r, { hidden: !r.hidden })", gate);
+  const remove = gubic.indexOf("{#if confirming !== r.gameId}", gate);
+  assert.ok(gate < favourite && favourite < hide && hide < remove);
+  assert.ok(gubic.slice(hide, remove).includes("{/if}"));
+  assert.ok(gubic.includes(
+    "r.game ? [[r.gameId, r.game.title] as const] : []"));
 });

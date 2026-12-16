@@ -165,17 +165,37 @@ export const isVerified = (trustLevel: string) =>
 export interface GubicLibraryRow {
   gameId: string; addedAt: string; hidden: boolean; favourite: boolean;
   lastPlayedAt: string | null; playCount: number; totalPlaySeconds: number;
-  achievementsUnlocked: number; game: GubicGame | null;
+  achievementsUnlocked: number; game: GubicGame | null; gameUnreadable: boolean;
 }
+/** The embedded summary, or null when it cannot be read as one. The
+ *  library embeds the exact summary detail returns bare
+ *  (web-gubic-contract-20261216, shared summary DTO, whose gameId and
+ *  title are strings), so it is held to the same gate
+ *  normalizeGubicGameDetail uses below — a non-blank string id and
+ *  title, both kept verbatim — rather than the shared summary
+ *  normaliser alone, which turns any object, even {}, into a truthy
+ *  "Untitled game". Only an explicit null means no longer published;
+ *  anything else unreadable is flagged as such below, never folded
+ *  into that claim, and offers no detail, favourite or hide control,
+ *  since none of those is proven for a game this page cannot read.
+ *  Fields the library does not render stay defensively read, exactly
+ *  as the detail normaliser reads them. */
+const embeddedLibraryGame = (v: unknown): GubicGame | null => {
+  const g = row(v);
+  return str(g.gameId) && str(g.title) ? normalizeGubicGame(v) : null;
+};
 export const normalizeGubicLibrary = (v: unknown): GubicLibraryRow[] =>
-  rows(row(v).items).map((r) => ({
-    gameId: str(r.gameId) ?? "", addedAt: str(r.addedAt) ?? "",
-    hidden: bool(r.hidden), favourite: bool(r.favourite),
-    lastPlayedAt: str(r.lastPlayedAt) ?? null, playCount: num(r.playCount),
-    totalPlaySeconds: num(r.totalPlaySeconds),
-    achievementsUnlocked: num(r.achievementsUnlocked),
-    game: r.game && typeof r.game === "object" ? normalizeGubicGame(r.game) : null,
-  })).filter((x) => x.gameId);
+  rows(row(v).items).map((r) => {
+    const game = embeddedLibraryGame(r.game);
+    return {
+      gameId: str(r.gameId) ?? "", addedAt: str(r.addedAt) ?? "",
+      hidden: bool(r.hidden), favourite: bool(r.favourite),
+      lastPlayedAt: str(r.lastPlayedAt) ?? null, playCount: num(r.playCount),
+      totalPlaySeconds: num(r.totalPlaySeconds),
+      achievementsUnlocked: num(r.achievementsUnlocked),
+      game, gameUnreadable: r.game !== null && game === null,
+    };
+  }).filter((x) => x.gameId);
 
 /** The library row's detail door, or "" when there is none. The contract
  *  (web-gubic-contract-20261216, shared summary DTO) has district, detail
@@ -184,12 +204,19 @@ export const normalizeGubicLibrary = (v: unknown): GubicLibraryRow[] =>
  *  summary id, like the catalogue row's, is the detail door. The row's
  *  own gameId is not proven identical for a legacy or alias row, so it
  *  stays the library identity (key, favourite, hide, remove) and is
- *  never opened as a listing. The summary normaliser rejects a blank or
- *  non-string id to "" and returns any other id verbatim, exactly as the
- *  detail normaliser reads it, so a malformed embedded id offers no
- *  door instead of falling back to the unproven row id. */
+ *  never opened as a listing. An embedded summary this page cannot
+ *  read is null here, and a readable id is kept verbatim, exactly as
+ *  the detail normaliser reads it, so a malformed embedded game offers
+ *  no door instead of falling back to the unproven row id. */
 export const libraryDetailGameId = (r: GubicLibraryRow): string =>
   r.game?.gameId ?? "";
+
+/** The row in words: the game's own title, or which of the two ways
+ *  there is no game to name. An unreadable embedded game is never
+ *  printed as no longer listed — the server said no such thing. */
+export const libraryRowTitle = (r: GubicLibraryRow): string =>
+  r.game?.title ?? (r.gameUnreadable
+    ? "A game this page could not read" : "A game no longer listed");
 
 /** App history in words, only the facts the server sent. */
 export function libraryStats(r: GubicLibraryRow): string {

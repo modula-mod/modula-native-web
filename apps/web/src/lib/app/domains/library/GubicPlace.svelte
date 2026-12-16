@@ -12,7 +12,7 @@
   import { createRequestSequencer } from "../../requests";
   import type { Gubic } from "../../v3";
   import { achievementWhen, gameAchievementLine, gameAvailability, gameRelease,
-    gubicFilterEmpty, libraryDetailGameId, libraryStats,
+    gubicFilterEmpty, libraryDetailGameId, libraryRowTitle, libraryStats,
     type GubicAchievements, type GubicApi, type GubicGameAchievements,
     type GubicGameDetail, type GubicLibraryRow } from "./hub";
 
@@ -268,7 +268,7 @@
           <li class="row">
             <span class="art" aria-hidden="true"><Icon name="spark" size={24} /></span>
             <span class="words">
-              <strong dir="auto">{r.game?.title ?? "A game no longer listed"}</strong>
+              <strong dir="auto">{libraryRowTitle(r)}</strong>
               <small>{libraryStats(r)}</small>
             </span>
             <span class="actions">
