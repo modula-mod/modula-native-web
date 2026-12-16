@@ -291,12 +291,19 @@ export function applyCareResult(
  *  always kept, however often an identical-looking shell arrives:
  *  collapsing those could drop real server rows and understate the
  *  history against the totals. Duplicates inside the incoming page
- *  itself fall out the same way. The cursor is not this helper's to
+ *  itself fall out the same way, so called with an empty history this
+ *  is also the first loaded page (review 6364570518: load() kept that
+ *  page as sent, so a duplicate already inside it showed twice), on
+ *  the same provable-only rule. The cursor is not this helper's to
  *  touch; the caller advances it from the page as sent, so a page that
  *  dedupes to nothing still cannot strand the history. */
 export function appendCarePage(history: CareEntry[], page: CareEntry[]): CareEntry[] {
   const identity = (entry: CareEntry): string | null => {
-    if (entry.performedAt === null || validCareDate(entry.performedAt) !== entry.performedAt)
+    if (
+      entry.unreadable ||
+      entry.performedAt === null ||
+      validCareDate(entry.performedAt) !== entry.performedAt
+    )
       return null;
     switch (entry.action) {
       case "feed":

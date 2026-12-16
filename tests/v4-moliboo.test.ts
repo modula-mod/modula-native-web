@@ -726,3 +726,61 @@ test("care return refresh and page dedupe: stale done frees, rows never repeat",
   assert.match(mount, /window\.removeEventListener\("focus", onReturn\);/);
   assert.match(mount, /return \(\) => \{\s+clearTimeout\(timer\);/);
 });
+
+test("care first page: only provable internal duplicates fall out", () => {
+  // Review 6364570518 residual: more() deduped its pages, but load()
+  // kept the first page as sent, so a duplicate already inside it
+  // showed the same care twice. The first page goes through the same
+  // helper with an empty history: a duplicate falls out only where
+  // the identity is provable -- a known contract action on a strictly
+  // valid date in its canonical form -- and every other row is kept,
+  // however often an identical-looking one arrives.
+  const row = (action: string, performedAt: string | null, unreadable = false): CareEntry =>
+    ({ action, performedAt, createdAt: "", unreadable });
+  const first = [
+    row("feed", "2026-12-15"),
+    row("dance", "2026-12-15"), // unknown: kept
+    row("feed", "2026-12-15"), // provable duplicate: dropped
+    row("chat", "2026-12-15"),
+    row("chat", "2026-12-15"), // app-recorded contract action: dropped
+    row("feed", "2026-12-14"), // another day: kept
+    row("groom", "2026-12-15"), // another action that day: kept
+    row("dance", "2026-12-15"), // unknown again: still kept
+    row("", "2026-12-15"), // blank dated, twice: both kept
+    row("", "2026-12-15"),
+    row("play", null), // undated, twice: both kept
+    row("play", null),
+    row("", null, true), // unreadable shell, twice: both kept
+    row("", null, true),
+    row("feed", "2026-02-31"), // impossible date, twice: both kept
+    row("feed", "2026-02-31"),
+    row("feed", " 2026-12-13 "), // not the canonical date, twice: both kept
+    row("feed", " 2026-12-13 "),
+    row(" feed ", "2026-12-13"), // not a canonical action, twice: both kept
+    row(" feed ", "2026-12-13"),
+    row("feed", "2026-12-12", true), // marked unreadable, twice: both kept
+    row("feed", "2026-12-12", true),
+  ];
+  // Order is the page's own; only the two provable duplicates fall out.
+  assert.deepEqual(appendCarePage([], first), [
+    ...first.slice(0, 2),
+    first[3],
+    ...first.slice(5),
+  ]);
+  assert.deepEqual(appendCarePage([], []), []);
+  assert.deepEqual(
+    appendCarePage([], [row("feed", "2026-12-15"), row("feed", "2026-12-15"), row("feed", "2026-12-15")]),
+    [row("feed", "2026-12-15")],
+  );
+
+  // Wiring, the part no helper can prove; still no rendered proof.
+  const care = readFileSync("apps/web/src/lib/app/domains/moliboo/MolibooCare.svelte", "utf8");
+  const loadFn = care.slice(care.indexOf("async function load("), care.indexOf("async function more("));
+  assert.match(loadFn, /history = appendCarePage\(\[\], care\.value\.actions\);/);
+  assert.doesNotMatch(loadFn, /history = care\.value\.actions;/);
+  // The cursor and hasMore stay the first page's as sent, after the
+  // dedupe, so a deduped first page cannot strand the rest.
+  assert.match(loadFn, /nextCursor = care\.value\.nextCursor;/);
+  assert.match(loadFn, /hasMore = care\.value\.hasMore && !!care\.value\.nextCursor;/);
+  assert.ok(loadFn.indexOf("appendCarePage") < loadFn.indexOf("nextCursor = care.value.nextCursor;"));
+});

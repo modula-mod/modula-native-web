@@ -90,7 +90,11 @@
     bonding = bond.value;
     loadState = "ready";
     if (care.status === "fulfilled") {
-      history = care.value.actions;
+      // The first page is deduped internally on the same provable
+      // identity more() uses (review 6364570518); rows with no provable
+      // identity are kept, and the cursor below is still the page's as
+      // sent, so deduping can never strand the rest of the history.
+      history = appendCarePage([], care.value.actions);
       nextCursor = care.value.nextCursor;
       hasMore = care.value.hasMore && !!care.value.nextCursor;
     } else {
