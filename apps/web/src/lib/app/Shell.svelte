@@ -1,6 +1,7 @@
 <script lang="ts">
-  // The modula web shell. Desktop: nav rail, centre column, context rail.
-  // Mobile: bottom tab bar. Modules is a full-body panel sliding up, Search a
+  // The modula web shell (R2). Desktop: quiet sidebar and a 680px centre,
+  // no right rail on Home. Mobile: labelled sidebar button, full-viewport
+  // frost sidebar, floating glass capsule plus identity circle. Modules is a full-body panel sliding up, Search a
   // full-body panel sliding down — neither is a sheet or a modal card.
   //
   // Views live in shell state plus the hash, never in a page reload: the
@@ -13,17 +14,18 @@
   import Avatar from "./Avatar.svelte";
   import Brand from "./Brand.svelte";
   import Dispatch from "./Dispatch.svelte";
-  import Hub from "./Hub.svelte";
   import Icon from "./Icon.svelte";
   import PostRow from "./PostRow.svelte";
   import SectionState from "./SectionState.svelte";
   import Rail from "./Rail.svelte";
   import CentreHead from "./CentreHead.svelte";
   import TabBar from "./TabBar.svelte";
-  import { nextTabBarHidden } from "./chrome";
+  import Sidebar from "./Sidebar.svelte";
+  import { initialChromeHide, nextChromeHide, restoreFocus, waitingPartial } from "./chrome";
   import Settings from "./Settings.svelte";
-  // SearchPanel and Moliboo load lazily at their doors below: neither is on
-  // Home, and the QA initial-bundle budget (scripts/qa) is a real gate.
+  // SearchPanel, Moliboo and the Modules Hub load lazily at their doors
+  // below: none is on Home, and the QA initial-bundle budget (scripts/qa)
+  // is a real gate.
   import {
     appErrorMessage,
     createAppApi,
@@ -44,7 +46,6 @@
     type Identity,
     type OwnedIdentity,
     type Post,
-    type PostAudience,
     type FollowRequest,
     type Installed,
   } from "./api";
@@ -96,7 +97,9 @@
 
   let view = $state<View>("home");
   let params = $state<RouteParams>({});
-  let tabsHidden = $state(false); let lastY = 0;
+  let chromeHide = $state(initialChromeHide());
+  let sidebarOpen = $state(false);
+  let sidebarInvoker: HTMLElement | null = null;
   let online = $state(true);
   let identityTab = $state("posts");
   let identityView = $state("all");
@@ -126,10 +129,8 @@
   let feedCursor = $state<string | null>(null);
   let feedMore = $state(false);
   let loadingMore = $state(false);
-  let draft = $state("");
-  let audience = $state<PostAudience>("public");
-  let posting = $state(false);
   let postError = $state("");
+  let feedStale = false;
 
   // Discover
   let discoverState = $state<Load>("idle");
@@ -221,6 +222,11 @@
   // The Activity view reports its own failure itself; its waiting section
   // carries the other three, so nothing is said twice or not at all.
   const centreWaitingSources = $derived(waitingSources.filter((s) => s.label !== "Activity"));
+  // Follow-request pagination is not the only next page: unread is counted
+  // on the loaded activity page too (review 6362694884).
+  const waitingIsPartial = $derived(
+    waitingPartial(waitingSources, [followRequestsMore, activityMore]),
+  );
   async function loadIdentityTab(tab = identityTab) {
     if (!identity) return;
     identityTab = tab; identityTabState = "loading"; identityPostsError = ""; identityTabNotice = ""; identityCursor = null;
@@ -348,29 +354,6 @@
     if (mode === feedMode && feedState === "ready") return;
     feedMode = mode;
     void loadFeed(mode);
-  }
-
-  async function submitPost(event: SubmitEvent) {
-    event.preventDefault();
-    const text = draft.trim();
-    if (!text || posting) return;
-    posting = true;
-    postError = "";
-    const feedAtPost = feedRequests.capture();
-    try {
-      const created = await api.createPost(text, audience);
-      draft = "";
-      // Only into the feed the person posted from, never a mode they have
-      // since switched to.
-      if (feedAtPost()) {
-        if (created.id && feedMode !== "modules") posts = [created, ...posts.filter((p) => p.id !== created.id)];
-        feedState = "ready";
-      }
-    } catch (e) {
-      postError = appErrorMessage(e);
-    } finally {
-      posting = false;
-    }
   }
 
   async function loadDiscover() {
@@ -638,19 +621,27 @@
     if (id === "settings") return goSettings();
     if (id.startsWith("settings-")) return goSettings(id.slice(9) as SettingsSectionId);
     if (id === "identity") return openIdentity(myHandle);
-    if (id === "post") {
-      go("home");
-      await tick();
-      document.getElementById("composer")?.focus();
-      return;
-    }
+    // Home carries a quiet prompt now; writing happens in the real
+    // compose surface (image, polls, drafts), not an open form in the feed.
+    if (id === "post") return go("compose");
     go(id as ViewId);
   }
 
   function ensure(next: View) {
+    // A post published in compose must be in the feed on return, not
+    // after a reload (which would sign the person out) or a mode switch.
+    if (next === "home" && feedStale) { feedStale = false; void loadFeed(); }
     if (next === "discover" && discoverState === "idle") void loadDiscover();
     if (next === "activity" && activityState === "idle") void loadActivity();
   }
+
+  // Composer morph state (review 6362850021): one transition at a time,
+  // and the pill says so while its chunk loads instead of looking dead.
+  let morphing = false;
+  let composerBusy = $state(false);
+  const canMorph = () => !!document.startViewTransition
+    && !document.documentElement.hasAttribute("data-reduce-motion")
+    && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function go(next: ViewId, nextParams: RouteParams = {}) {
     // Validate first: hashFor throws on a missing required object or a
@@ -658,6 +649,18 @@
     // must leave the shell exactly where it was — no cleared panel, no
     // invalid view, no load started, old hash still true.
     const hash = hashFor(next, nextParams);
+    // Reverse morph: leaving compose for Home shrinks the surface back
+    // into the pill. In-app doors only; the browser back button keeps
+    // its own instant hash navigation, and reduced motion stays instant.
+    if (view === "compose" && next === "home" && !morphing && canMorph()) {
+      morphing = true;
+      const transition = document.startViewTransition(async () => {
+        go(next, nextParams);
+        await tick();
+      });
+      void transition.finished.catch(() => {}).finally(() => { morphing = false; });
+      return;
+    }
     if (next === "modules") return void openPanel("modules");
     panel = null;
     if (next === "settings") settingsArrival += 1;
@@ -665,19 +668,72 @@
     settingsTarget = next === "settings" && nextParams.section && isSettingsSection(nextParams.section) ? nextParams.section : null;
     if (next === "identity") void loadIdentity(nextParams.handle || myHandle);
     else ensure(next);
+    chromeHide = initialChromeHide();
     if (location.hash !== hash) pushState(hash, {});
     window.scrollTo({ top: 0 });
   }
 
   const openIdentity = (handle: string) => go("identity", handle ? { handle } : {});
-  const openPost = (id: string) => { if (id) go("post", { id }); };
+
+  // The pill morphs open into compose, it does not jump (Andrei
+  // 2026-12-16). Real shared-element View Transition: the prompt and the
+  // compose surface carry the same view-transition-name, so the browser
+  // expands the one rect into the other. Honest limits: compose is a lazy
+  // dispatch surface, so its chunk is awaited first (preloaded on hover
+  // and focus) and the morph lands on the real surface, not a skeleton;
+  // where startViewTransition does not exist, or motion is reduced in the
+  // OS or in modula settings, navigation is instant — no fake animation.
+  const preloadComposer = () => void import("./domains/compose/Compose.svelte").catch(() => {});
+  async function openComposer() {
+    if (composerBusy) return; // repeated taps are one opening
+    if (!canMorph()) return go("compose");
+    composerBusy = true;
+    try {
+      await import("./domains/compose/Compose.svelte").catch(() => {});
+      morphing = true;
+      const transition = document.startViewTransition(async () => {
+        go("compose");
+        // Wait for the real surface, bounded — not two ticks of luck.
+        // A failed chunk still lands on its honest error state.
+        for (let i = 0; i < 30 && !document.querySelector(".compose-morph .compose"); i++) {
+          await tick();
+          await new Promise((r) => setTimeout(r, 16));
+        }
+      });
+      await transition.finished.catch(() => {});
+    } finally {
+      morphing = false;
+      composerBusy = false;
+    }
+  }
+  const openPost = (id: string) => {
+    if (!id) return;
+    if (view === "compose") feedStale = true; // just published there
+    go("post", { id });
+  };
   const surface = (): SurfaceProps => ({ session, api, v3, myHandle, params, go, onIdentity: openIdentity, onPost: openPost });
+
+  function openSidebar(from?: Event) {
+    // One panel at a time, as native has it.
+    panel = null;
+    sidebarInvoker = (from?.currentTarget as HTMLElement) ?? (document.activeElement as HTMLElement);
+    sidebarOpen = true;
+  }
+  function closeSidebar(restore = true) {
+    sidebarOpen = false;
+    const target = sidebarInvoker;
+    sidebarInvoker = null;
+    // After the flush, not in this handler: the trigger is still inside
+    // the inert shell until Svelte updates the DOM (chrome.ts).
+    if (restore) void restoreFocus(tick, target);
+  }
 
   async function openPanel(which: "search" | "modules", from?: Event) {
     const candidate = (from?.currentTarget as HTMLElement) ?? (document.activeElement as HTMLElement);
     // A command run from inside a panel (Modules from search) points at a
     // button that is about to unmount; keep the invoker that opened it.
     if (!(panelElement && candidate && panelElement.contains(candidate))) invoker = candidate;
+    sidebarOpen = false;
     panel = which;
     if (which === "modules" && location.hash !== "#modules") pushState("#modules", {});
     await tick();
@@ -743,7 +799,7 @@
     void loadWaiting();
     void loadMoliboo();
     void loadActivity();
-    void loadDiscover();
+    // Discover is not on Home boot: its surface loads it when opened.
     void api.appearance().then(applyAppearance, () => {});
     void (async () => {
       // Preferences load on their own, never inside the feed's stale-
@@ -781,6 +837,7 @@
         if (event.key === "Escape") closeShortcuts();
         return;
       }
+      if (sidebarOpen) return; // the dialog owns Esc, Tab and every shortcut
       if (event.key === "Escape" && panel) closePanel();
       else if ((event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) || (event.key === "/" && !typing)) {
         event.preventDefault();
@@ -795,14 +852,23 @@
       }
     };
     online = navigator.onLine;
-    const onScroll = () => { const y = window.scrollY; tabsHidden = nextTabBarHidden(tabsHidden, y, lastY); lastY = y; };
+    let keyboardNav = false;
+    const onScroll = () => {
+      chromeHide = nextChromeHide(chromeHide, window.scrollY, { keepVisible: keyboardNav || sidebarOpen || panel !== null });
+    };
+    const onNavKey = (e: KeyboardEvent) => { if (e.key === "Tab") { keyboardNav = true; chromeHide = nextChromeHide(chromeHide, window.scrollY, { keepVisible: true }); } };
+    const onPointer = () => { keyboardNav = false; };
     const onOnline = () => (online = true); const onOffline = () => (online = false);
     window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("keydown", onNavKey);
+    window.addEventListener("pointerdown", onPointer);
     window.addEventListener("online", onOnline); window.addEventListener("offline", onOffline);
     window.addEventListener("hashchange", onHash);
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("keydown", onNavKey);
+      window.removeEventListener("pointerdown", onPointer);
       window.removeEventListener("online", onOnline); window.removeEventListener("offline", onOffline);
       window.removeEventListener("hashchange", onHash);
       window.removeEventListener("keydown", onKey);
@@ -891,9 +957,9 @@
   {/each}
 {/snippet}
 
-<div class="shell" class:collapsed>
+<div class="shell" class:collapsed class:shell-home={view === "home"} inert={sidebarOpen} aria-hidden={sidebarOpen || undefined}>
   <Rail
-    {view} {panel} {collapsed} {unread} {me} {myHandle}
+    {view} {panel} {collapsed} {unread} activityLoaded={activityState === "ready"} {activityMore} {me} {myHandle}
     companionName={companion?.name ?? null}
     viewingOwnIdentity={view === "identity" && viewingHandle === myHandle}
     {go} {openPanel} onIdentity={openIdentity} onToggleSidebar={toggleSidebar}
@@ -904,6 +970,7 @@
     <CentreHead
       {view} companionName={companion?.name ?? null} {feedMode} onFeedMode={setFeedMode}
       {feedFilters} onFeedFilter={setFeedFilter} {feedPrefsState} {feedPrefsError} {filterError}
+      {unread} activityLoaded={activityState === "ready"} {activityMore} {sidebarOpen} onOpenSidebar={openSidebar}
       {go} {openPanel} loadFeeds={v3.feeds}
     />
 
@@ -917,48 +984,32 @@
     {/if}
 
     {#if view === "home" && (waitingCount > 0 || waitingFailures(waitingSources).length)}
-      <button type="button" class="waiting-strip" onclick={() => go("activity")}>
+      <!-- Quiet glance row, native family. The honesty is visible, not
+           screen-reader-only (review 6362694884): a partial count carries
+           its plus and a quiet "loaded so far", a bare number only when
+           every source is ready with no next page, and a failed check is
+           never hidden behind a count. -->
+      <button type="button" class="waiting-strip" onclick={() => go("activity")}
+        aria-label={waitingCount > 0
+          ? `Waiting on you, ${waitingCount}${waitingIsPartial ? " or more, loaded so far" : ""}${waitingFailures(waitingSources).length ? "; some checks failed" : ""}`
+          : "Waiting on you; some checks failed"}>
         <strong>Waiting on you</strong>
-        <span>
-          {waitingCount > 0
-            ? `${waitingCount}${followRequestsMore ? "+" : ""} ${waitingCount === 1 && !followRequestsMore ? "thing" : "things"} counted from what loaded.`
-            : "Some of this could not be checked."}
-        </span>
-        <Icon name="arrow-right" size={17} />
+        {#if waitingCount > 0}<span class="chrome-badge" aria-hidden="true">{waitingCount}{waitingIsPartial ? "+" : ""}</span>{/if}
+        {#if waitingCount > 0 && waitingIsPartial}<span class="waiting-loaded" aria-hidden="true">loaded so far</span>{/if}
+        {#if waitingFailures(waitingSources).length}<span class="waiting-failed">Some checks failed</span>{/if}
+        <Icon name="arrow-right" size={15} />
       </button>
     {/if}
 
     {#if view === "home"}
-      <form class="composer" onsubmit={submitPost}>
-        {#if me}<Avatar identity={me} size={42} />{/if}
-        <div class="composer-main">
-          <label class="visually-hidden" for="composer">Write a post</label>
-          <textarea
-            id="composer"
-            bind:value={draft}
-            rows="2"
-            maxlength="5000"
-            placeholder="What is happening in your world?"
-          ></textarea>
-          {#if postError}<p class="inline-error" role="alert">{postError}</p>{/if}
-          <div class="composer-row">
-            <label class="audience">
-              <span class="visually-hidden">Who can see this post</span>
-              <select bind:value={audience}>
-                <option value="public">Everyone</option>
-                <option value="followers">Followers</option>
-                <option value="private">Only me</option>
-              </select>
-            </label>
-            <span class="char-count" class:near={draft.length > 4500}>
-              {draft.length ? `${draft.length.toLocaleString("en-GB")} / 5,000` : ""}
-            </span>
-            <button class="button primary" type="submit" disabled={!draft.trim() || posting}>
-              {posting ? "Posting…" : "Post"}
-            </button>
-          </div>
-        </div>
-      </form>
+      <button type="button" class="composer-prompt" onclick={openComposer}
+        disabled={composerBusy} aria-busy={composerBusy}
+        onpointerenter={preloadComposer} onfocus={preloadComposer}>
+        {#if me}<Avatar identity={me} size={36} />{/if}
+        <span>{composerBusy ? "Opening compose…" : "What's on your mind?"}</span>
+        <Icon name="compose" size={18} />
+      </button>
+      {#if postError}<p class="inline-error padded" role="alert">{postError}</p>{/if}
 
       {#if feedState === "loading"}
         <SectionState kind="loading" rows={5} />
@@ -1184,7 +1235,7 @@
             @{identity.handle}
             {#if identity.pronouns} · {identity.pronouns}{/if}
             {#if identity.focusLabel}
-              · <span class="focus-dot" aria-hidden="true"></span> {identity.focusLabel}
+              · <span class="focus-dot" data-focus={identity.focusId} aria-hidden="true"></span> {identity.focusLabel}
               {#if identity.focusMessage} — {identity.focusMessage}{/if}
             {/if}
           </p>
@@ -1329,7 +1380,7 @@
         {/await}
       {/key}
     {:else if DISPATCH_VIEWS.includes(view)}
-      <Dispatch {view} {...surface()} />
+      <div class:compose-morph={view === "compose"}><Dispatch {view} {...surface()} /></div>
     {:else if view === "moliboo"}
       {#await import("./Moliboo.svelte")}
         <SectionState kind="loading" rows={4} />
@@ -1361,12 +1412,8 @@
     {/if}
   </main>
 
+  {#if view !== "home"}
   <aside class="context" aria-label="Context">
-    <button type="button" class="search-entry" onclick={(e) => openPanel("search", e)}>
-      <Icon name="search" size={19} />
-      <span>Search or command</span>
-      <kbd>⌘K</kbd>
-    </button>
 
     <section class="context-card waiting-card" aria-label="Waiting on you">
       <p class="eyebrow">Waiting on you</p>
@@ -1422,9 +1469,16 @@
       </p>
     </section>
   </aside>
+  {/if}
 
-  <TabBar {view} {panel} hidden={tabsHidden} {unread} {me} {myHandle} {go} {openPanel} onIdentity={openIdentity} />
+  <TabBar {view} {panel} hidden={chromeHide.hidden} {unread} activityLoaded={activityState === "ready"} {activityMore} {me} {myHandle} {go} {openPanel} onIdentity={openIdentity} />
 </div>
+
+{#if sidebarOpen}
+  <Sidebar {view} {panel} {unread} activityLoaded={activityState === "ready"} {activityMore} {me} {myHandle}
+    companionName={companion?.name ?? null} {go} {openPanel}
+    onIdentity={openIdentity} onClose={closeSidebar} />
+{/if}
 
 {#if panel}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -1460,7 +1514,14 @@
       </div>
     {:else}
       <div class="panel-body">
-        <Hub {api} {v3} />
+        {#await import("./Hub.svelte")}
+          <SectionState kind="loading" rows={4} />
+        {:then module}
+          {@const Hub = module.default}
+          <Hub {api} {v3} />
+        {:catch}
+          <SectionState kind="error" title="Modules did not load" message="Close this panel and open Modules again. Nothing was installed." />
+        {/await}
       </div>
     {/if}
   </div>

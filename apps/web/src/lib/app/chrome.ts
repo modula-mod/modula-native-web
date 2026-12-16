@@ -112,17 +112,98 @@ export const documentTitle = (view: ViewId, companionName?: string | null) =>
   `${viewTitle(view, companionName)} · modula`;
 
 /**
- * Tab bar hides scrolling down past the header, returns scrolling up, and
- * never hides while focus is inside it (an invisible focus stop is the
- * defect this replaces). Small jitters change nothing.
+ * Hide-on-scroll, native FeedChromeHidePolicy numbers exactly (PR-only
+ * native direction, not phone-approved): visible within 32 of the top;
+ * hide only at offset >= 140 after 64 of sustained downward travel; show
+ * after 36 up; a direction change resets travel; the first sample only
+ * seeds, so a restored-deep page never starts stranded. Focus inside the
+ * chrome, or a caller that knows keyboard/screen-reader navigation is in
+ * use, keeps it visible — an invisible focus stop is never acceptable.
  */
-export function nextTabBarHidden(
-  hidden: boolean, y: number, lastY: number, focusInside = false,
-): boolean {
-  if (focusInside || y <= 170) return false;
-  if (y > lastY + 4) return true;
-  if (y < lastY - 4) return false;
-  return hidden;
+export interface ChromeHideState { hidden: boolean; lastY: number | null; travel: number }
+export const initialChromeHide = (): ChromeHideState => ({ hidden: false, lastY: null, travel: 0 });
+
+export function nextChromeHide(
+  state: ChromeHideState, y: number,
+  options: { focusInside?: boolean; keepVisible?: boolean } = {},
+): ChromeHideState {
+  if (options.focusInside || options.keepVisible || y <= 32) {
+    return { hidden: false, lastY: y, travel: 0 };
+  }
+  if (state.lastY === null) return { hidden: false, lastY: y, travel: 0 };
+  const delta = y - state.lastY;
+  if (delta === 0) return state;
+  const travel = Math.sign(delta) === Math.sign(state.travel) ? state.travel + delta : delta;
+  let hidden = state.hidden;
+  if (!hidden && y >= 140 && travel >= 64) hidden = true;
+  else if (hidden && travel <= -36) hidden = false;
+  return { hidden, lastY: y, travel };
+}
+
+/**
+ * Tabs-away hysteresis, native exactly: the feed name appears when
+ * offset > tabsHeight + 8 and leaves at offset <= tabsHeight, so the
+ * in-scroll plain-text modes and the bar feed name are never both the
+ * control and the boundary cannot flicker.
+ */
+export function nextTabsAway(away: boolean, offset: number, tabsHeight: number): boolean {
+  if (offset > tabsHeight + 8) return true;
+  if (offset <= tabsHeight) return false;
+  return away;
+}
+
+/**
+ * The 320px joint-width rule (web adaptation): one header row always, never
+ * a wrap and never a dropped action. Screenshot-measured: beside the
+ * wordmark at 390px the feed name read "F…", which is no control at all.
+ * Andrei's stable-logo correction (2026-12-16) rules out the old answer of
+ * replacing the wordmark: the one logo never unmounts, doubles or shifts
+ * on scroll. So at <= 430px the feed name floats below the bar, out of
+ * flow, while the sidebar button, logo and action group never move; wider
+ * screens keep it beside the wordmark.
+ */
+export function headerCapsuleLayout(
+  width: number, away: boolean,
+): "hidden" | "beside-wordmark" | "below-wordmark" {
+  if (!away) return "hidden";
+  return width <= 430 ? "below-wordmark" : "beside-wordmark";
+}
+
+/**
+ * Mobile sidebar contents: native order, web-real routes only. Every id is
+ * a registry destination mounted for real in this build (Shell, Surfaces,
+ * Dispatch or the Modules panel); native-only rows are absent, not greyed
+ * fakes, and a cut registry entry loses its row with it. Settings and the
+ * identity live in the footer, as native has them, so they are searchable
+ * through the footer doors rather than duplicated here.
+ */
+export const SIDEBAR_SECTIONS: readonly { label: string | null; ids: readonly string[] }[] = [
+  { label: null, ids: ["home", "chats", "activity", "discover", "modules", "moliboo", "in-mail"] },
+  { label: "Library", ids: ["saved", "drafts", "feeds", "channels", "communities", "stories", "reels"] },
+  { label: "Explore", ids: ["topics", "packs", "rooms", "creator", "goals", "reports"] },
+];
+
+export function sidebarSections(query = ""): { label: string | null; items: Destination[] }[] {
+  const needle = query.trim().toLowerCase();
+  return SIDEBAR_SECTIONS.map((section) => ({
+    label: section.label,
+    items: chromeDestinations(section.ids).filter((d) =>
+      !needle || `${d.label} ${d.keywords}`.toLowerCase().includes(needle)),
+  })).filter((section) => section.items.length > 0);
+}
+
+/**
+ * Return focus only after the framework has flushed the close. A dialog
+ * trigger still inside an inert shell cannot take focus, so focusing in
+ * the same synchronous handler is a no-op and focus falls to the body
+ * when the dialog unmounts.
+ */
+export async function restoreFocus(
+  flush: () => Promise<unknown>,
+  target: { isConnected: boolean; focus(): void } | null | undefined,
+): Promise<void> {
+  await flush();
+  if (target?.isConnected) target.focus();
 }
 
 /** The loaders B1 wires from the existing v3 client — no new routes. */
@@ -138,3 +219,24 @@ export interface ChromeLoaders {
 }
 export type Go = (view: ViewId, params?: RouteParams) => void;
 export type OpenPanel = (panel: "search" | "modules", event?: Event) => unknown;
+
+/** Is the waiting count only what loaded so far? True when any counted
+ *  source has another page behind it (follow requests OR the activity
+ *  page the unread came from) or has not finished ready — loading, idle
+ *  or failed. Only all-ready with no next page is a proven total, so only
+ *  then may the row show a bare number. */
+export function waitingPartial(
+  sources: readonly { state: string }[],
+  hasMore: readonly boolean[],
+): boolean {
+  return hasMore.some(Boolean) || sources.some((s) => s.state !== "ready");
+}
+
+/** Visible badge honesty (review 6362850021): a count from a loaded page
+ *  with another page behind it carries its plus everywhere it is seen,
+ *  not only in the waiting row and not only for screen readers. */
+export function badgeLabel(count: number, partial = false, cap = 99): string {
+  return count > cap ? `${cap}+` : `${count}${partial ? "+" : ""}`;
+}
+export const unreadLabel = (label: string, count: number, partial = false) =>
+  `${label}, ${count} unread on the loaded page${partial ? ", with more activity not loaded" : ""}`;

@@ -24,11 +24,25 @@
       "M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z",
       "M12 3.5v2.4M12 18.1v2.4M3.5 12h2.4M18.1 12h2.4M6 6l1.7 1.7M16.3 16.3 18 18M18 6l-1.7 1.7M7.7 16.3 6 18",
     ],
+    // Native's pawprint, drawn as closed ellipses: one pad, four toes.
+    // The first paw's open arcs read as stray blobs and the face that
+    // replaced it read as a tiny cat at 18px (review 6362694884) — a
+    // generic animal face must not silently become the Moliboo mark.
     moliboo: [
-      "M7.2 10.2a1.9 2.4 0 1 0 0-.1M16.8 10.2a1.9 2.4 0 1 0 0-.1",
-      "M12 12.4c3 0 5.4 2.2 5.4 4.6 0 1.9-1.5 3-3.4 3-1 0-1.3-.3-2-.3s-1 .3-2 .3c-1.9 0-3.4-1.1-3.4-3 0-2.4 2.4-4.6 5.4-4.6Z",
-      "M4.6 14.6a1.7 2.1 0 1 0 0-.1M19.4 14.6a1.7 2.1 0 1 0 0-.1",
+      "M7.4 16.8a4.6 3.7 0 1 0 9.2 0 4.6 3.7 0 1 0-9.2 0",
+      "M3.9 11.4a1.7 2.2 0 1 0 3.4 0 1.7 2.2 0 1 0-3.4 0",
+      "M7.6 7.6a1.8 2.3 0 1 0 3.6 0 1.8 2.3 0 1 0-3.6 0",
+      "M12.8 7.6a1.8 2.3 0 1 0 3.6 0 1.8 2.3 0 1 0-3.6 0",
+      "M16.7 11.4a1.7 2.2 0 1 0 3.4 0 1.7 2.2 0 1 0-3.4 0",
     ],
+    people: [
+      "M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",
+      "M2.8 20a6.2 6.2 0 0 1 12.4 0",
+      "M16.2 5.2a3.5 3.5 0 0 1 0 6.6M18.6 14.4a6.2 6.2 0 0 1 2.8 5.6",
+    ],
+    play: ["M4 5.5h16v13H4Z", "m10.5 9 4.5 3-4.5 3Z"],
+    audio: ["M4 10v4M8 7.5v9M12 4.5v15M16 7.5v9M20 10v4"],
+    pack: ["M8 7.5h11.5v12H8Z", "M8 7.5 5.5 5h11.5l2.5 2.5", "M5.5 5v12L8 19.5"],
     identity: ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z", "M4.5 20.5a7.5 7.5 0 0 1 15 0"],
     heart: [
       "M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 7.5 3c0 5.4-7.5 10-7.5 10Z",
@@ -70,7 +84,7 @@
   viewBox="0 0 24 24"
   fill={filled ? "currentColor" : "none"}
   stroke="currentColor"
-  stroke-width="1.8"
+  stroke-width={filled ? 1.8 : 1.7}
   stroke-linecap="round"
   stroke-linejoin="round"
   aria-hidden="true"

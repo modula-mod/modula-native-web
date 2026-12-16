@@ -61,9 +61,19 @@
   let comments = $state<PostComment[]>([]);
   let draft = $state("");
   let sending = $state(false);
+  let menuOpen = $state(false);
+  let menuBox = $state<HTMLElement | null>(null);
+  let menuButton = $state<HTMLButtonElement | null>(null);
 
   const mine = $derived(current.author.handle !== "" && current.author.handle === myHandle);
   const link = $derived(safeWebUrl(current.linkUrl));
+  // One quiet context line, only what is real: affiliation and badges as
+  // plain text (never chips), audience only when it is not public, edited.
+  const contextLine = $derived([
+    ...current.author.affiliations, ...current.author.badges,
+    current.audience === "followers" ? "Followers" : current.audience === "private" ? "Private" : "",
+    current.edited ? "Edited" : "",
+  ].filter(Boolean).join(" · "));
 
   onMount(() => {
     // Only stills load with the post: an image preview or a video poster.
@@ -210,6 +220,11 @@
   }
 </script>
 
+<svelte:window
+  onpointerdown={(e) => { if (menuOpen && menuBox && !menuBox.contains(e.target as Node)) menuOpen = false; }}
+  onkeydown={(e) => { if (e.key === "Escape" && menuOpen) { menuOpen = false; menuButton?.focus(); } }}
+/>
+
 <article class="post">
   <button
     class="post-avatar"
@@ -217,7 +232,7 @@
     aria-label="Open {current.author.displayName}"
     onclick={() => current.author.handle && onIdentity(current.author.handle)}
   >
-    <Avatar identity={current.author} size={42} />
+    <Avatar identity={current.author} size={40} />
   </button>
 
   <div class="post-main">
@@ -240,21 +255,28 @@
           {relativeTime(current.createdAt)}
         </time>
       {/if}
-      {#if current.edited}<span class="byline-note">edited</span>{/if}
-      {#if current.audience && current.audience !== "public"}
-        <span class="byline-note">{current.audience === "followers" ? "Followers" : "Private"}</span>
-      {/if}
-      {#if onOpen && current.id}
-        <button class="text-link" type="button" onclick={() => onOpen(current.id)}>Open</button>
+      {#if (onOpen && current.id) || (mine && onRemoved)}
+        <span class="post-menu" bind:this={menuBox}>
+          <button type="button" class="post-ellipsis" bind:this={menuButton}
+            aria-label="Post actions" aria-expanded={menuOpen}
+            onclick={() => (menuOpen = !menuOpen)}>
+            <Icon name="more" size={19} />
+          </button>
+          {#if menuOpen}
+            <span class="post-menu-list chrome-glass">
+              {#if onOpen && current.id}
+                <button type="button" onclick={() => { menuOpen = false; onOpen(current.id); }}>Open post</button>
+              {/if}
+              {#if mine && onRemoved}
+                <button type="button" class="danger" disabled={busy === "delete"}
+                  onclick={() => { menuOpen = false; void remove(); }}>Delete post</button>
+              {/if}
+            </span>
+          {/if}
+        </span>
       {/if}
     </header>
-
-    {#if current.author.affiliations.length || current.author.badges.length}
-      <p class="byline-affiliations">
-        {#each current.author.affiliations as name (name)}<span class="chip affiliation">{name}</span>{/each}
-        {#each current.author.badges as badge (badge)}<span class="chip">{badge}</span>{/each}
-      </p>
-    {/if}
+    {#if contextLine}<p class="post-context">{contextLine}</p>{/if}
 
     {#if current.text}<p class="post-text">{current.text}</p>{/if}
 
@@ -374,26 +396,6 @@
     {/if}
 
     <div class="post-actions">
-      {#if !hideReplies}<button
-        type="button"
-        class="post-action"
-        aria-expanded={threadOpen}
-        aria-label="Replies{current.replyCount ? `, ${current.replyCount}` : ''}"
-        onclick={toggleThread}
-      >
-        <Icon name="comment" size={19} /><span>{countLabel(current.replyCount)}</span>
-      </button>{/if}
-      <button
-        type="button"
-        class="post-action"
-        class:on={current.reposted}
-        aria-pressed={current.reposted}
-        aria-label="Repost{current.repostCount ? `, ${current.repostCount}` : ''}"
-        disabled={busy === "repost"}
-        onclick={() => engage("repost")}
-      >
-        <Icon name="repost" size={19} /><span>{countLabel(current.repostCount)}</span>
-      </button>
       <button
         type="button"
         class="post-action like"
@@ -405,6 +407,27 @@
       >
         <Icon name="heart" size={19} filled={current.liked} /><span>{countLabel(current.likeCount)}</span>
       </button>
+      {#if !hideReplies}<button
+        type="button"
+        class="post-action"
+        aria-expanded={threadOpen}
+        aria-label="Replies{current.replyCount ? `, ${current.replyCount}` : ''}"
+        onclick={toggleThread}
+      >
+        <Icon name="comment" size={17} /><span>{countLabel(current.replyCount)}</span>
+      </button>{/if}
+      <button
+        type="button"
+        class="post-action repost"
+        class:on={current.reposted}
+        aria-pressed={current.reposted}
+        aria-label="Repost{current.repostCount ? `, ${current.repostCount}` : ''}"
+        disabled={busy === "repost"}
+        onclick={() => engage("repost")}
+      >
+        <Icon name="repost" size={17} /><span>{countLabel(current.repostCount)}</span>
+      </button>
+      <span class="post-actions-spacer"></span>
       <button
         type="button"
         class="post-action"
@@ -414,19 +437,8 @@
         disabled={busy === "save"}
         onclick={() => engage("save")}
       >
-        <Icon name="save" size={19} filled={current.saved} />
+        <Icon name="save" size={17} filled={current.saved} />
       </button>
-      {#if mine && onRemoved}
-        <button
-          type="button"
-          class="post-action danger"
-          aria-label="Delete post"
-          disabled={busy === "delete"}
-          onclick={remove}
-        >
-          <Icon name="trash" size={18} />
-        </button>
-      {/if}
     </div>
 
     {#if actionError}<p class="inline-error" role="alert">{actionError}</p>{/if}
@@ -453,9 +465,7 @@
                   {#if comment.pinned}<span class="byline-note">Pinned</span>{/if}
                 </p>
                 {#if comment.author?.affiliations.length}
-                  <p class="byline-affiliations">
-                    {#each comment.author.affiliations as name (name)}<span class="chip affiliation">{name}</span>{/each}
-                  </p>
+                  <p class="post-context">{comment.author.affiliations.join(" · ")}</p>
                 {/if}
                 <p class="post-text">{comment.deleted ? "This reply was deleted." : comment.text}</p>
                 {#if comment.replyCount > 0 || comment.reactionTotal > 0}

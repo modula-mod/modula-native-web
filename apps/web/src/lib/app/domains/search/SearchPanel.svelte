@@ -504,7 +504,7 @@
     border-radius: 999px; background: var(--surface); color: var(--text-1);
     font: inherit; cursor: pointer;
   }
-  .toggle.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .toggle.on { background: var(--action-fill); border-color: var(--action-fill); color: var(--on-accent); }
   .sort select {
     min-height: 44px; border: 1px solid var(--separator); border-radius: 999px;
     background: var(--surface); color: var(--text-1); font: inherit; padding-inline: 12px;

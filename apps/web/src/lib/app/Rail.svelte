@@ -11,14 +11,14 @@
   import Icon from "./Icon.svelte";
   import { appErrorMessage, type Identity } from "./api";
   import {
-    channelThings, chromeDestinations, communityThings, draftThings,
-    exploreDestinations, firstPageNote, pinnedFeedThings,
+    badgeLabel, channelThings, chromeDestinations, communityThings, draftThings,
+    exploreDestinations, firstPageNote, pinnedFeedThings, unreadLabel,
     type ChromeLoaders, type Go, type OpenPanel, type ThingPage,
   } from "./chrome";
   import type { IconName, ShellView } from "./registry";
 
   let {
-    view, panel, collapsed, unread, me, myHandle, companionName = null,
+    view, panel, collapsed, unread, activityLoaded = false, activityMore = false, me, myHandle, companionName = null,
     viewingOwnIdentity = false, go, openPanel, onIdentity, onToggleSidebar,
     loaders, mainId = "centre",
   }: {
@@ -26,6 +26,8 @@
     panel: "search" | "modules" | null;
     collapsed: boolean;
     unread: number;
+    activityLoaded?: boolean;
+    activityMore?: boolean;
     me: Identity | null;
     myHandle: string;
     companionName?: string | null;
@@ -54,7 +56,7 @@
     { id: "drafts", label: "Recent drafts", empty: "No drafts yet.",
       load: async () => draftThings(await loaders.drafts()) },
   ];
-  let state = $state<Record<SectionId, { phase: "idle" | "loading" | "ready" | "error"; page: ThingPage; error: string }>>({
+  let sectionState = $state<Record<SectionId, { phase: "idle" | "loading" | "ready" | "error"; page: ThingPage; error: string }>>({
     pinned: { phase: "idle", page: { items: [], hasMore: false }, error: "" },
     channels: { phase: "idle", page: { items: [], hasMore: false }, error: "" },
     communities: { phase: "idle", page: { items: [], hasMore: false }, error: "" },
@@ -62,19 +64,28 @@
   });
 
   async function loadSection(section: (typeof sections)[number]) {
-    const current = state[section.id];
+    const current = sectionState[section.id];
     if (current.phase === "loading" || current.phase === "ready") return;
-    state[section.id] = { ...current, phase: "loading", error: "" };
+    sectionState[section.id] = { ...current, phase: "loading", error: "" };
     try {
-      state[section.id] = { phase: "ready", page: await section.load(), error: "" };
+      sectionState[section.id] = { phase: "ready", page: await section.load(), error: "" };
     } catch (error) {
       // Local and honest: this section failed, the rail did not, and an
       // error is never rendered as an empty list.
-      state[section.id] = { phase: "error", page: { items: [], hasMore: false }, error: appErrorMessage(error) };
+      sectionState[section.id] = { phase: "error", page: { items: [], hasMore: false }, error: appErrorMessage(error) };
     }
   }
+  // 701-900px the icon rail cannot hold the lists, so one door widens
+  // the rail itself over the centre (shell.css) — same real sections,
+  // no second list implementation. Navigation closes it again.
+  let thingsOpen = $state(false);
+  $effect(() => { void view; thingsOpen = false; });
+  function toggleThings() {
+    if (collapsed) onToggleSidebar();
+    thingsOpen = !thingsOpen;
+  }
   const retry = (section: (typeof sections)[number]) => {
-    state[section.id] = { ...state[section.id], phase: "idle" };
+    sectionState[section.id] = { ...sectionState[section.id], phase: "idle" };
     void loadSection(section);
   };
 </script>
@@ -85,18 +96,18 @@
     class="nav-item"
     class:on={id === "modules" ? panel === "modules" : view === id && !panel}
     aria-current={id !== "modules" && view === id && !panel ? "page" : undefined}
-    aria-label={id === "activity" && unread > 0 ? `${label}, ${unread} unread on the loaded page` : label}
+    aria-label={id === "activity" && activityLoaded && unread > 0 ? unreadLabel(label, unread, activityMore) : label}
     onclick={(e) => (id === "modules" ? openPanel("modules", e) : go(id as ShellView))}
   >
     <span class="nav-icon">
-      <Icon name={icon} size={23} filled={id === "home" && view === "home" && !panel} />
-      {#if id === "activity" && unread > 0}<span class="nav-badge" aria-hidden="true">{unread > 99 ? "99+" : unread}</span>{/if}
+      <Icon name={icon} size={19} filled={id === "home" && view === "home" && !panel} />
+      {#if id === "activity" && activityLoaded && unread > 0}<span class="nav-badge" aria-hidden="true">{badgeLabel(unread, activityMore)}</span>{/if}
     </span>
     <span class="nav-label">{label}</span>
   </button>
 {/snippet}
 
-<aside class="rail" aria-label="modula">
+<aside class="rail" class:things-open={thingsOpen} aria-label="modula">
   <!-- A button, not href="#centre": the hash is the route, and a skip link
        must never rewrite it. -->
   <button type="button" class="skip" onclick={() => document.getElementById(mainId)?.focus()}>
@@ -109,9 +120,14 @@
   <nav class="rail-nav" aria-label="Main">
     {#each primary as d (d.id)}{@render navItem(d.id, d.label, d.icon)}{/each}
     <button type="button" class="nav-item" aria-label="Search" onclick={(e) => openPanel("search", e)}>
-      <span class="nav-icon"><Icon name="search" size={23} /></span>
+      <span class="nav-icon"><Icon name="search" size={19} /></span>
       <span class="nav-label">Search</span>
-      <kbd class="nav-kbd">⌘K</kbd>
+    </button>
+
+    <button type="button" class="nav-item things-door" aria-label="Your things"
+      aria-expanded={thingsOpen} onclick={toggleThings}>
+      <span class="nav-icon"><Icon name="pin" size={19} /></span>
+      <span class="nav-label">Your things</span>
     </button>
 
     {#if collapsed}
@@ -124,36 +140,36 @@
       <details class="rail-section" open>
         <summary>Explore</summary>
         {#each explore as d (d.id)}
-          <button type="button" class="rail-link" class:on={view === d.id && !panel}
+          <button type="button" class="rail-link" class:on={view === d.id && !panel} aria-label={d.label}
             aria-current={view === d.id && !panel ? "page" : undefined}
-            onclick={() => go(d.id)}>{d.label}</button>
+            onclick={() => go(d.id)}><span class="nav-icon"><Icon name={d.icon} size={18} /></span><span>{d.label}</span></button>
         {/each}
       </details>
       <details class="rail-section" open>
         <summary>Your things</summary>
         {#each yours as d (d.id)}
-          <button type="button" class="rail-link" class:on={view === d.id && !panel}
+          <button type="button" class="rail-link" class:on={view === d.id && !panel} aria-label={d.label}
             aria-current={view === d.id && !panel ? "page" : undefined}
-            onclick={() => go(d.id)}>{d.label}</button>
+            onclick={() => go(d.id)}><span class="nav-icon"><Icon name={d.icon} size={18} /></span><span>{d.label}</span></button>
         {/each}
         {#each sections as section (section.id)}
           <details class="thing-section" ontoggle={(e) => { if (e.currentTarget.open) void loadSection(section); }}>
             <summary>{section.label}</summary>
-            {#if state[section.id].phase === "loading" || state[section.id].phase === "idle"}
+            {#if sectionState[section.id].phase === "loading" || sectionState[section.id].phase === "idle"}
               <p class="thing-note" role="status">Loading…</p>
-            {:else if state[section.id].phase === "error"}
-              <p class="thing-note" role="alert">{section.label} could not be loaded. {state[section.id].error}</p>
+            {:else if sectionState[section.id].phase === "error"}
+              <p class="thing-note" role="alert">{section.label} could not be loaded. {sectionState[section.id].error}</p>
               <button type="button" class="rail-link" onclick={() => retry(section)}>Try again</button>
-            {:else if !state[section.id].page.items.length}
+            {:else if !sectionState[section.id].page.items.length}
               <p class="thing-note">{section.empty}</p>
             {:else}
-              {#each state[section.id].page.items as item (item.key)}
+              {#each sectionState[section.id].page.items as item (item.key)}
                 <button type="button" class="rail-link thing" onclick={() => go(item.view, item.params)}>
                   <bdi>{item.label}</bdi>
                 </button>
               {/each}
-              {#if firstPageNote(state[section.id].page.hasMore)}
-                <p class="thing-note">{firstPageNote(state[section.id].page.hasMore)}</p>
+              {#if firstPageNote(sectionState[section.id].page.hasMore)}
+                <p class="thing-note">{firstPageNote(sectionState[section.id].page.hasMore)}</p>
               {/if}
             {/if}
           </details>
@@ -174,11 +190,11 @@
     <button type="button" class="identity-capsule" class:on={viewingOwnIdentity}
       onclick={() => onIdentity(myHandle)}
       aria-label="Your identity{me?.focusLabel ? `, ${me.focusLabel}` : ''}">
-      {#if me}<Avatar identity={me} size={40} />{:else}<span class="avatar placeholder"></span>{/if}
+      {#if me}<Avatar identity={me} size={36} />{:else}<span class="avatar placeholder"></span>{/if}
       <span class="capsule-copy">
         <strong><bdi>{me?.displayName ?? `@${myHandle}`}</bdi></strong>
         <small>
-          {#if me?.focusLabel}<span class="focus-dot" aria-hidden="true"></span>{me.focusLabel}
+          {#if me?.focusLabel}<span class="focus-dot" data-focus={me.focusId} aria-hidden="true"></span>{me.focusLabel}
           {:else}@{myHandle}{/if}
         </small>
       </span>
@@ -201,8 +217,7 @@
   .rail-link { min-height: 44px; }
   .thing-section { margin-inline-start: 8px; }
   .thing-section summary {
-    padding: 0 10px; color: var(--text-3); font-size: 0.82rem;
-    font-weight: 720; letter-spacing: 0.06em; text-transform: uppercase;
+    padding: 0 10px; color: var(--text-3); font-size: 0.8125rem; font-weight: 600;
   }
   .thing bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .thing-note { padding: 4px 14px 8px; color: var(--text-3); font-size: 0.88rem; }

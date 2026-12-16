@@ -573,7 +573,7 @@
     border-radius: 999px; background: var(--surface);
   }
   .act.on { background: var(--tint); border-color: var(--accent); }
-  .act.primary { background: var(--accent-strong); color: var(--on-accent); border-color: transparent; }
+  .act.primary { background: var(--action-fill); color: var(--on-accent); border-color: transparent; }
   .act.danger { color: var(--danger); border-color: var(--danger); }
   .act:disabled { opacity: 0.55; cursor: default; }
   .act:focus-visible, .text-act:focus-visible, summary:focus-visible,

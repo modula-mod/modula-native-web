@@ -14,7 +14,10 @@ import {
   parseTokens,
 } from "../scripts/qa/lib.mjs";
 
-const css = readFileSync("apps/web/src/lib/app/shell.css", "utf8");
+// R0 moved the tokens out of shell.css; the audit reads the cascade shell
+// actually imports, or the combination silently measures no themes at all.
+const css = readFileSync("apps/web/src/lib/app/styles/tokens.css", "utf8")
+  + readFileSync("apps/web/src/lib/app/shell.css", "utf8");
 const shell = readFileSync("apps/web/src/lib/app/Shell.svelte", "utf8");
 const sectionState = readFileSync("apps/web/src/lib/app/SectionState.svelte", "utf8");
 const brand = readFileSync("apps/web/src/lib/app/Brand.svelte", "utf8");
