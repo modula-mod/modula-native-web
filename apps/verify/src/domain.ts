@@ -730,7 +730,7 @@ export function signOutMessage(
 /** The decision-outcome flag and its sequence, extracted from the
  *  component so the suite drives the exact transitions App.svelte
  *  calls instead of reading its source. The component still owns the
- *  screen, the session sequences and when each of these is called;
+ *  screen, its other sequences and when each of these is called;
  *  this owns only whether a sent decision's outcome is established,
  *  and the copy every session ending owes that fact.
  *
@@ -801,6 +801,47 @@ export class DecisionOutcomeTracker {
       initialMessage: unsettled ? signOutMessage(null, true) : "",
       finalMessage: (revocationConfirmed) => signOutMessage(revocationConfirmed, unsettled),
     };
+  }
+}
+
+/** The screen's session sequence, extracted from the component so the
+ *  suite drives the exact guard App.svelte calls instead of reading its
+ *  source. The component still owns the screen, the reviewer, its other
+ *  sequences and when each of these is called; this owns only which
+ *  session generation is current.
+ *
+ *  Every async path captures the generation it started under and changes
+ *  nothing if it has moved. Clearing the screen, signing in and
+ *  re-authenticating each advance it first, so a late answer from a
+ *  superseded session can never paint over what replaced it. */
+export class SessionSequenceTracker {
+  private sequence = 0;
+
+  /** The generation a path starting now belongs to. */
+  capture(): number {
+    return this.sequence;
+  }
+
+  /** A new generation begins — the screen was cleared, or a sign-in or
+   *  re-authentication is starting — invalidating every earlier capture,
+   *  and the new generation is returned for the path that began it. */
+  advance(): number {
+    this.sequence += 1;
+    return this.sequence;
+  }
+
+  /** Whether a captured generation is still the current one. */
+  isCurrent(session: number): boolean {
+    return session === this.sequence;
+  }
+
+  /** Whether a sign-out's revocation answer may still write its final
+   *  copy: only while the generation captured just after the clear is
+   *  current and nobody has signed in again. Someone may already be
+   *  signing in again; a slow revocation must not write over their
+   *  screen, let alone their session. */
+  canWriteRevocation(session: number, reviewerPresent: boolean): boolean {
+    return this.isCurrent(session) && !reviewerPresent;
   }
 }
 

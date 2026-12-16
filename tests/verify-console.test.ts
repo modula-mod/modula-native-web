@@ -20,6 +20,7 @@ import {
   actionsFor,
   ContractError,
   DecisionOutcomeTracker,
+  SessionSequenceTracker,
   buildTransitionBody,
   classifyConsoleError,
   classifyError,
@@ -868,12 +869,10 @@ test("manual sign-out mid-decision keeps the unknown-outcome warning; ordinary s
   assert.equal(ordinary.initialMessage, "");
   assert.equal(ordinary.finalMessage(true), "Signed out. The console held nothing back.");
   assert.doesNotMatch(ordinary.finalMessage(false), /decision/);
-  // Only the component's own session sequence stays source-level here,
-  // stated honestly: a slow revocation still cannot write over a
-  // newer session. There is still no mounted-component seam.
-  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-  const app = readFileSync(join(root, "apps", "verify", "src", "App.svelte"), "utf8");
-  assert.match(app, /if \(session !== sessionSeq \|\| reviewer\) return;\n    signInError = signOutCopy\.finalMessage\(result\.revocationConfirmed\);/);
+  // The session sequence behind the slow-revocation guard is driven
+  // directly in its own test below. There is still no
+  // mounted-component seam, so the component call sites themselves
+  // are not mounted-component tested.
 });
 
 test("the decision outcome settles on success or definitive refusal, and a stale decision settles nothing", () => {
@@ -929,6 +928,42 @@ test("the decision outcome settles on success or definitive refusal, and a stale
   assert.match(outcome.consoleError(unauthenticated()).message, /whether the decision was applied is unknown/);
   assert.equal(outcome.finish(current), true);
   assert.doesNotMatch(outcome.consoleError(unauthenticated()).message, /decision/);
+});
+
+test("a slow revocation cannot write over a newer session, and a clear invalidates earlier captures", () => {
+  // The tracker App.svelte calls, driven in the order its sign-out path
+  // calls it: clearScreen advances the sequence before sign-out captures
+  // it, so the capture names the cleared screen, never the session that
+  // was signed out. This drives the tracker only — there is still no
+  // mounted-component seam for the component call sites.
+  const sessions = new SessionSequenceTracker();
+  const signedIn = sessions.advance(); // Signing in begins a generation.
+  assert.equal(sessions.isCurrent(signedIn), true);
+  assert.equal(sessions.capture(), signedIn);
+
+  sessions.advance(); // The clear, before revocation is even sent.
+  assert.equal(sessions.isCurrent(signedIn), false, "a clear invalidates the prior capture");
+  const cleared = sessions.capture();
+  assert.equal(sessions.isCurrent(cleared), true);
+  // The current session's revocation may write its final copy while
+  // nobody is signed in, and never once a reviewer is present again.
+  assert.equal(sessions.canWriteRevocation(cleared, false), true);
+  assert.equal(sessions.canWriteRevocation(cleared, true), false);
+
+  // Someone signs in again before the slow revocation answers: the stale
+  // revocation writes nothing, whether or not a reviewer is present yet,
+  // and only the newer generation is current.
+  const newer = sessions.advance();
+  assert.equal(sessions.canWriteRevocation(cleared, false), false);
+  assert.equal(sessions.canWriteRevocation(cleared, true), false);
+  assert.equal(sessions.isCurrent(cleared), false);
+  assert.equal(sessions.isCurrent(newer), true);
+  assert.equal(sessions.capture(), newer);
+  // A re-authentication advances it the same way, superseding anything
+  // still in flight under the old session.
+  const reauthenticated = sessions.advance();
+  assert.equal(sessions.isCurrent(newer), false);
+  assert.equal(sessions.isCurrent(reauthenticated), true);
 });
 
 test("the build assertion refuses a widened connect-src, not just a missing one", () => {

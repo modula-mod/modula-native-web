@@ -86,9 +86,13 @@ this build rather than shipping to the console.
   stays plain. The flag behind that honesty lives in a plain tracker
   in `apps/verify/src/domain.ts`, so the suite drives the exact
   begin, settle, clear and session-end transitions the component
-  calls; there is still no mounted-component seam, so the component's
-  call sites and its own session sequences are not
-  mounted-component tested.
+  calls, and the session sequence behind the slow-revocation guard —
+  the clear advancing it before sign-out captures it, a stale
+  revocation writing nothing over a newer session or a present
+  reviewer — lives in a plain tracker there too, driven directly the
+  same way; there is still no mounted-component seam, so the
+  component's call sites and its remaining queue, detail, step-up and
+  sign-in sequences are not mounted-component tested.
 - **Narrow data.** Response parsers copy only contract fields, so an email or
   account id could not be rendered even if a response one day carried one.
   Requests omit credentials, refuse cache and send no referrer.

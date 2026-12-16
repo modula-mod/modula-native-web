@@ -16,6 +16,7 @@
   import {
     ACTION_META,
     DecisionOutcomeTracker,
+    SessionSequenceTracker,
     REASON_MAX_LENGTH,
     STATE_LABELS,
     VERIFICATION_STATES,
@@ -85,7 +86,7 @@
   // the screen's half — every async path captures the ones it started
   // under and changes nothing if they have moved, including in finally
   // blocks, where an old decision must never re-enable a new one's button.
-  let sessionSeq = 0;
+  const sessionSequence = new SessionSequenceTracker();
   let queueSeq = 0;
   let detailSeq = 0;
   let stepUpSeq = 0;
@@ -130,7 +131,7 @@
   }
 
   function clearData() {
-    sessionSeq += 1;
+    sessionSequence.advance();
     queueSeq += 1;
     detailSeq += 1;
     decisionOutcome.clear();
@@ -235,19 +236,18 @@
       return;
     }
     const seq = ++signInSeq;
-    sessionSeq += 1;
-    const session = sessionSeq;
+    const session = sessionSequence.advance();
     signingIn = true;
     signInError = "";
     try {
       const next = await client.signIn(email, password);
-      if (seq !== signInSeq || session !== sessionSeq) return;
+      if (seq !== signInSeq || !sessionSequence.isCurrent(session)) return;
       reviewer = next;
       signInEmail = email;
       nowMs = Date.now();
       await loadQueue(0);
     } catch (error) {
-      if (isStaleSessionError(error) || seq !== signInSeq || session !== sessionSeq) return;
+      if (isStaleSessionError(error) || seq !== signInSeq || !sessionSequence.isCurrent(session)) return;
       client.wipe();
       reviewer = null;
       signInError = signInProblem(error);
@@ -265,16 +265,16 @@
     // ordinary sign-out clears plain, exactly as before.
     const signOutCopy = decisionOutcome.signOut();
     clearScreen(signOutCopy.initialMessage);
-    const session = sessionSeq;
+    const session = sessionSequence.capture();
     const result = await client.signOut();
     // Someone may already be signing in again; a slow revocation must
     // not write over their screen, let alone their session.
-    if (session !== sessionSeq || reviewer) return;
+    if (!sessionSequence.canWriteRevocation(session, Boolean(reviewer))) return;
     signInError = signOutCopy.finalMessage(result.revocationConfirmed);
   }
 
   async function loadQueue(page: number): Promise<boolean> {
-    const session = sessionSeq;
+    const session = sessionSequence.capture();
     const seq = ++queueSeq;
     queueLoading = true;
     queueError = "";
@@ -283,14 +283,14 @@
         state: filter === "all" ? null : filter,
         cursor: cursors[page] ?? null,
       });
-      if (seq !== queueSeq || session !== sessionSeq || !reviewer) return false;
+      if (seq !== queueSeq || !sessionSequence.isCurrent(session) || !reviewer) return false;
       items = result.applications;
       nextCursor = result.nextCursor;
       pageIndex = page;
       queueLoaded = true;
       return true;
     } catch (error) {
-      if (isStaleSessionError(error) || seq !== queueSeq || session !== sessionSeq) return false;
+      if (isStaleSessionError(error) || seq !== queueSeq || !sessionSequence.isCurrent(session)) return false;
       const classified = report(error);
       if (!classified.wipesSession) queueError = classified.message;
       return false;
@@ -331,7 +331,7 @@
     options: { keepNotice?: boolean; internal?: boolean } = {},
   ): Promise<boolean> {
     if (!options.internal && (deciding || steppingUp)) return false;
-    const session = sessionSeq;
+    const session = sessionSequence.capture();
     const seq = ++detailSeq;
     selectedId = applicationId;
     // The old statement leaves the screen at once: a loading cue, never
@@ -343,11 +343,11 @@
     clearDecision();
     try {
       const result = await client.application(applicationId);
-      if (seq !== detailSeq || session !== sessionSeq || !reviewer) return false;
+      if (seq !== detailSeq || !sessionSequence.isCurrent(session) || !reviewer) return false;
       view = result;
       return true;
     } catch (error) {
-      if (isStaleSessionError(error) || seq !== detailSeq || session !== sessionSeq) return false;
+      if (isStaleSessionError(error) || seq !== detailSeq || !sessionSequence.isCurrent(session)) return false;
       const classified = report(error);
       if (classified.wipesSession) return false;
       view = null;
@@ -364,13 +364,13 @@
 
   async function beginDecision(action: ReviewAction) {
     if (deciding || steppingUp) return;
-    const session = sessionSeq;
+    const session = sessionSequence.capture();
     const detail = detailSeq;
     clearDecision();
     pendingAction = action;
     notice = "";
     await tick();
-    if (session !== sessionSeq || detail !== detailSeq) return;
+    if (!sessionSequence.isCurrent(session) || detail !== detailSeq) return;
     decisionHeading?.focus();
   }
 
@@ -398,7 +398,7 @@
       decisionError = problem;
       return;
     }
-    const session = sessionSeq;
+    const session = sessionSequence.capture();
     const detail = detailSeq;
     const seq = decisionOutcome.begin();
     deciding = true;
@@ -416,14 +416,14 @@
       decisionOutcome.succeeded(seq);
       // The client already refused a dead session; a cleared screen or a
       // different application means this answer paints nothing here.
-      if (session !== sessionSeq || detail !== detailSeq || !reviewer) return;
+      if (!sessionSequence.isCurrent(session) || detail !== detailSeq || !reviewer) return;
       clearDecision();
       notice = `${ACTION_META[action].label} applied. ${displayHandle(updated.handle)} is now ${STATE_LABELS[updated.state].toLowerCase()}, revision ${updated.revision}.`;
       await openApplication(updated.applicationId, { keepNotice: true, internal: true });
-      if (session !== sessionSeq || !reviewer) return;
+      if (!sessionSequence.isCurrent(session) || !reviewer) return;
       await loadQueue(pageIndex);
     } catch (error) {
-      if (isStaleSessionError(error) || session !== sessionSeq) return;
+      if (isStaleSessionError(error) || !sessionSequence.isCurrent(session)) return;
       // A definitive refusal settles it too. An ambiguous failure stays
       // unsettled through the reload below, and a session ending there
       // carries the unknown-outcome copy onto the cleared screen itself.
@@ -449,7 +449,7 @@
         // with a claim that the latest version is shown.
         clearDecision();
         const reloaded = await openApplication(application.applicationId, { keepNotice: true, internal: true });
-        if (session !== sessionSeq || !reviewer) return;
+        if (!sessionSequence.isCurrent(session) || !reviewer) return;
         detailError = reloaded
           ? `${classified.message} The latest version is shown now — read it again before deciding.`
           : `${classified.message} Reloading it also failed: ${detailError || "the application could not be reloaded."} Reload before deciding anything.`;
@@ -461,7 +461,7 @@
         detailSeq += 1;
         detailError = classified.message;
         const queueReloaded = await loadQueue(pageIndex);
-        if (session !== sessionSeq || !reviewer) return;
+        if (!sessionSequence.isCurrent(session) || !reviewer) return;
         if (queueReloaded) detailError = `${classified.message} The queue has been reloaded.`;
       } else {
         decisionError = classified.message;
@@ -489,17 +489,17 @@
       stepUpError = "Enter the six-digit code from your authenticator app.";
       return;
     }
-    const session = sessionSeq;
+    const session = sessionSequence.capture();
     const detail = detailSeq;
     const seq = ++stepUpSeq;
     steppingUp = true;
     stepUpError = "";
     try {
       await client.stepUpWithTotp(code);
-      if (session !== sessionSeq || detail !== detailSeq || !reviewer) return;
+      if (!sessionSequence.isCurrent(session) || detail !== detailSeq || !reviewer) return;
       stepUpDone();
     } catch (error) {
-      if (isStaleSessionError(error) || session !== sessionSeq) return;
+      if (isStaleSessionError(error) || !sessionSequence.isCurrent(session)) return;
       const classified = report(error);
       if (classified.wipesSession || detail !== detailSeq) return;
       stepUpError = classified.message;
@@ -525,13 +525,12 @@
     const seq = ++stepUpSeq;
     // A re-authentication is a new session, so anything still in flight
     // under the old one — queue, detail, decision — is finished here too.
-    sessionSeq += 1;
-    const session = sessionSeq;
+    const session = sessionSequence.advance();
     steppingUp = true;
     stepUpError = "";
     try {
       const next = await client.signIn(signInEmail, password);
-      if (session !== sessionSeq) return;
+      if (!sessionSequence.isCurrent(session)) return;
       if (next.accountId !== before.accountId) {
         // A different reviewer never inherits the last one's screen.
         clearData();
@@ -544,7 +543,7 @@
       if (detail !== detailSeq) return;
       stepUpDone();
     } catch (error) {
-      if (isStaleSessionError(error) || session !== sessionSeq) return;
+      if (isStaleSessionError(error) || !sessionSequence.isCurrent(session)) return;
       // No decision can be in flight here (the guards refuse it), but a
       // wiping answer goes through the same classifier as every other
       // session ending, so no path can drop an unsettled warning.
