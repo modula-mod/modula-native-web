@@ -5,7 +5,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  collectionName, createCollectionErrorMessage, createCollectionsApi,
+  collectionName, createCollectionErrorMessage, createCollectionNameRefused,
+  createCollectionsApi,
   normalizeSavedCollectionItems, normalizeSavedCollections,
 } from "../apps/web/src/lib/app/domains/identity/collections";
 
@@ -210,9 +211,11 @@ test("the make form guards double submits and re-fetches page 1", () => {
   // normalised name, so a raw cap would silently shorten a valid name
   // typed with leading or repeated spaces (review 6363989913).
   assert.doesNotMatch(surface, /maxlength\s*=/i);
-  assert.match(surface, /aria-controls="collection-create-form"/);
+  // aria-controls only while the form exists (review 6364065679): a
+  // closed toggle must not name an absent element.
+  assert.match(surface, /aria-controls=\{createOpen \? "collection-create-form" : undefined\}/);
   assert.match(surface, /id="collection-create-form"/);
-  assert.match(surface, /aria-invalid=\{createError \? "true" : undefined\}/);
+  assert.match(surface, /aria-invalid=\{createErrorInvalid \? "true" : undefined\}/);
   assert.match(surface, /id="collection-name-error" class="inline-error" role="alert"/);
   // Focus lands in the opened form, back in the input on a refusal, and
   // on the list heading when success replaces the form.
@@ -265,4 +268,49 @@ test("a raw input cap can never shorten a valid collection name", async () => {
   ]);
   await assert.rejects(() => api.create("  " + "x".repeat(121), "k"), /between 1 and 120/);
   assert.equal(calls.length, 1);
+});
+
+test("the make form tells a refused name from a failed request", () => {
+  // Review 6364065679 caveats, proven codes only: VALIDATION_FAILED is
+  // the contract's 400 for a refused name; a duplicate 409, a disabled
+  // gate, a 429 and a lost connection mark nothing invalid.
+  const coded = (code: string) => Object.assign(new Error(code), { code });
+  assert.equal(createCollectionNameRefused(coded("VALIDATION_FAILED")), true);
+  for (const code of ["CONFLICT", "CAPABILITY_DISABLED", "RATE_LIMITED",
+    "NETWORK_ERROR", "SERVER_ERROR", "FORBIDDEN"])
+    assert.equal(createCollectionNameRefused(coded(code)), false, code);
+  assert.equal(createCollectionNameRefused(new Error("lost")), false);
+  assert.equal(createCollectionNameRefused(null), false);
+
+  const surface = readFileSync("apps/web/src/lib/app/domains/identity/SavedCollections.svelte", "utf8");
+  const start = surface.indexOf("async function create(");
+  const body = surface.slice(start, surface.indexOf("onMount(", start));
+  assert.ok(start >= 0);
+  // The local refusal is invalid; the request branch asks the helper.
+  assert.ok(body.indexOf("createErrorInvalid = true") < body.indexOf("await api.create"));
+  assert.match(body, /createErrorInvalid = createCollectionNameRefused\(e\);/);
+  // A server error refocuses the input only after the busy flag is
+  // cleared (a disabled input cannot take focus), and only while this
+  // write is still current with the form open over the list.
+  const unbusy = body.indexOf("if (isCurrent()) createBusy = false;");
+  const refocus = body.indexOf("if (failed && isCurrent() && createOpen && !selected)");
+  assert.ok(unbusy >= 0 && refocus > unbusy);
+  assert.match(body.slice(refocus),
+    /await tick\(\);\s*if \(isCurrent\(\) && createOpen && !selected\) nameInput\?\.focus\(\);/);
+  // Typing clears the stale error and its invalid mark together.
+  assert.match(surface,
+    /oninput=\{\(\) => \{ createError = ""; createErrorInvalid = false; \}\}/);
+  // A confirmed make whose reload fails keeps its name for the error
+  // state; only a successful reload clears it, and the list's own
+  // retry stays the one door.
+  assert.match(body, /const made = await api\.create\(name, createKey\);/);
+  assert.ok(body.indexOf("await loadList()") <
+    body.indexOf('if (isCurrent() && listState === "error") madeName = made.name;'));
+  const listStart = surface.indexOf("async function loadList()");
+  const loadList = surface.slice(listStart, surface.indexOf("async function moreList", listStart));
+  assert.ok(loadList.indexOf('listState = "ready"') < loadList.indexOf('madeName = "";'));
+  assert.equal((loadList.match(/madeName = "";/g) || []).length, 1);
+  assert.match(surface, /\{#if madeName\}[\s\S]*?was made\. Your collections did not reload,/);
+  assert.ok(surface.indexOf('listState === "error"') < surface.indexOf("{#if madeName}"));
+  assert.equal((surface.match(/retry=\{loadList\}/g) || []).length, 1);
 });

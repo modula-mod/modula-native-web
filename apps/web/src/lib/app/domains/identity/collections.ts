@@ -106,6 +106,16 @@ export function createCollectionErrorMessage(error: unknown): string {
   return appErrorMessage(error);
 }
 
+/** Only a proven VALIDATION_FAILED answer (400 in the contract's HTTP
+ *  mapping) says the name itself was refused, so only that marks the
+ *  input aria-invalid. A duplicate 409, a disabled gate, a 429 or a
+ *  lost connection say nothing about the typed name being malformed,
+ *  and the local refusal in collectionName never reaches here: the
+ *  form knows that one before any request. */
+export function createCollectionNameRefused(error: unknown): boolean {
+  return row(error).code === "VALIDATION_FAILED";
+}
+
 export function normalizeSavedCollectionItems(
   value: unknown,
 ): CollectionPage<SavedCollectionItem> {

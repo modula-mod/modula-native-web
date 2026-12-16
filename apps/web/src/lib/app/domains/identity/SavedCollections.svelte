@@ -12,7 +12,8 @@
   import SectionState from "../../SectionState.svelte";
   import type { SurfaceProps } from "../contract";
   import {
-    collectionName, createCollectionErrorMessage, createCollectionsApi,
+    collectionName, createCollectionErrorMessage, createCollectionNameRefused,
+    createCollectionsApi,
     type SavedCollection, type SavedCollectionItem,
   } from "./collections";
 
@@ -48,6 +49,14 @@
   let createBusy = $state(false);
   let nameInput = $state<HTMLInputElement | null>(null);
   let createError = $state("");
+  // True only when the name itself was refused (the local check, or a
+  // proven VALIDATION_FAILED answer), never for a duplicate, a
+  // disabled gate, a 429 or a lost connection.
+  let createErrorInvalid = $state(false);
+  // A collection the server confirmed whose page-1 reload then failed:
+  // kept until a reload succeeds, so the error state can still say the
+  // collection was made instead of leaving the person to guess.
+  let madeName = $state("");
   // One idempotency key per name: a retry after a lost answer replays the
   // same make (200, the original collection), while a changed name mints
   // a fresh key, because the same key with a different name is a 409.
@@ -71,6 +80,7 @@
       const page = await api.list();
       if (!isCurrent()) return;
       collections = page.items; listCursor = page.nextCursor; listState = "ready";
+      madeName = ""; // the list itself is the confirmation now
     } catch (e) {
       if (!isCurrent()) return;
       listError = appErrorMessage(e); listState = "error";
@@ -156,7 +166,7 @@
 
   async function toggleCreate() {
     createOpen = !createOpen;
-    createError = "";
+    createError = ""; createErrorInvalid = false;
     if (!createOpen) return;
     await tick();
     nameInput?.focus();
@@ -171,6 +181,7 @@
       // Refused out loud, form open, nothing sent: an over-long
       // normalised name is never quietly shortened into a different one.
       createError = createCollectionErrorMessage(e);
+      createErrorInvalid = true;
       nameInput?.focus();
       return;
     }
@@ -180,24 +191,41 @@
       createKey = newIdempotencyKey(); createKeyName = name;
     }
     const isCurrent = writeRequests.begin();
-    createBusy = true; createError = "";
+    createBusy = true; createError = ""; createErrorInvalid = false;
+    let failed = false;
     try {
-      await api.create(name, createKey);
+      const made = await api.create(name, createKey);
       if (!isCurrent()) return;
       createKey = ""; createKeyName = ""; newName = ""; createOpen = false;
       // Page 1 again, never a stitched cursor: the list is ordered by
       // updatedAt, so the new collection belongs where the server puts
       // it. If that read fails the list says so, never an empty list.
       await loadList();
+      // The server confirmed the collection even if that reload failed,
+      // so keep its name for the error state; a successful reload (this
+      // one or a retry) clears it in loadList. No second door: the one
+      // retry stays the list's own.
+      if (isCurrent() && listState === "error") madeName = made.name;
       // Success replaced the form, so focus would be lost to the body;
       // put it on the list heading, unless a collection is open over it.
       if (isCurrent() && !selected) heading?.focus({ preventScroll: true });
     } catch (e) {
       // No automatic retry: a 429 stops here, a duplicate name keeps the
       // form open with the server's words.
-      if (isCurrent()) createError = createCollectionErrorMessage(e);
+      if (isCurrent()) {
+        createError = createCollectionErrorMessage(e);
+        createErrorInvalid = createCollectionNameRefused(e);
+        failed = true;
+      }
     } finally {
       if (isCurrent()) createBusy = false;
+    }
+    if (failed && isCurrent() && createOpen && !selected) {
+      // The busy-disabled submit dropped focus to the body; now that the
+      // form is enabled again, put focus back in the input beside the
+      // error, unless the person has moved on in the meantime.
+      await tick();
+      if (isCurrent() && createOpen && !selected) nameInput?.focus();
     }
   }
 
@@ -260,6 +288,12 @@
     {#if listState === "loading"}
       <SectionState kind="loading" rows={2} loadingLabel="Loading your collections" />
     {:else if listState === "error"}
+      {#if madeName}
+        <p class="padded-row name" role="status">
+          <bdi>{madeName}</bdi> was made. Your collections did not reload,
+          so try loading them again.
+        </p>
+      {/if}
       <SectionState
         kind="error" title="Your collections did not load" message={listError}
         retry={loadList}
@@ -268,7 +302,7 @@
       <p class="padded-row">
         <button
           class="button secondary" type="button" aria-expanded={createOpen}
-          aria-controls="collection-create-form"
+          aria-controls={createOpen ? "collection-create-form" : undefined}
           disabled={createBusy} onclick={toggleCreate}
         >{createOpen ? "Close" : "New collection"}</button>
       </p>
@@ -283,7 +317,8 @@
             <input
               id="collection-name" autocomplete="off"
               bind:value={newName} bind:this={nameInput} disabled={createBusy}
-              aria-invalid={createError ? "true" : undefined}
+              oninput={() => { createError = ""; createErrorInvalid = false; }}
+              aria-invalid={createErrorInvalid ? "true" : undefined}
               aria-describedby={createError ? "collection-name-error" : undefined}
             />
           </div>
