@@ -321,7 +321,10 @@ test("surface source: read guards, follow busy, Explore jump while loading", () 
   assert.ok(!/\b(load|more)\(\)|disc\./.test(timer), "nothing auto-retries");
   assert.match(svelte, /clearTimeout\(guardTimer\)/);
   // One follow in flight disables every follow button, with the busy one named.
-  assert.match(svelte, /disabled=\{followBusy !== ""\}/);
+  assert.match(svelte, /disabled=\{followBusy !== "" \|\| rateGuarded\}/);
+  // A follow 429 joins the same pause, so its manual retry is guarded too.
+  assert.match(svelte, /guardRateLimit\(e\); followError/);
+  assert.match(svelte, /followBusy \|\| !data \|\| Date\.now\(\) < rateUntil/);
   assert.match(svelte, /aria-busy=\{followBusy === person\.id\}/);
   assert.ok(!svelte.includes('disabled={followBusy === person.id}'));
   // Explore keeps its jump while it alone is loading (its section is shown).

@@ -49,9 +49,9 @@
   let exploreUnavailable = $state<string[]>([]);
   let reelsUnavailable = $state<string[]>([]);
   let collapsed = $state(false);
-  // Read guards, kept apart: a short window in which a manual refresh may
-  // not repeat, and the longer pause a proven 429 asks for, which holds
-  // every Discover read (refresh and paging alike) until it passes.
+  // Request guards, kept apart: a short window in which a manual refresh
+  // may not repeat, and the longer pause a proven 429 asks for, which holds
+  // every Discover request here (refresh, paging and follow) until it passes.
   let refreshUntil = $state(0);
   let rateUntil = $state(0);
   let guardTimer: ReturnType<typeof setTimeout> | undefined;
@@ -135,7 +135,7 @@
     } catch (e) {
       // The cursor is kept: a failed page (429 included) is a pause the
       // person can retry by hand, never the end of Explore or a retry loop.
-      // A 429 also pauses every Discover read for its window first.
+      // A 429 also pauses every Discover request here for its window first.
       guardRateLimit(e);
       if (current()) moreError = appErrorMessage(e);
     } finally {
@@ -147,13 +147,13 @@
   }
 
   async function toggleFollow(person: Identity) {
-    if (!person.id || followBusy || !data) return;
+    if (!person.id || followBusy || !data || Date.now() < rateUntil) return;
     followBusy = person.id; followError = "";
     try {
       const result = await api.follow(person.id, person.followState === "none");
       data = { ...data, people: data.people.map(
         (p) => (p.id === person.id ? withFollowResult(p, result) : p)) };
-    } catch (e) { followError = appErrorMessage(e); }
+    } catch (e) { guardRateLimit(e); followError = appErrorMessage(e); }
     finally { followBusy = ""; }
   }
 
@@ -309,7 +309,7 @@
                     aria-label={person.followState === "pending"
                       ? `Requested — cancel the follow request to ${person.displayName}`
                       : undefined}
-                    disabled={followBusy !== ""} aria-busy={followBusy === person.id}
+                    disabled={followBusy !== "" || rateGuarded} aria-busy={followBusy === person.id}
                     onclick={() => toggleFollow(person)}>
                     {followBusy === person.id ? "Working…" : followButtonLabel(person.followState)}
                   </button>
