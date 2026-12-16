@@ -1715,3 +1715,38 @@ test("navigation succeeds only when the shell confirms with exact true", async (
     assert.equal(await code(session.handle(wire("navigation.open", { route: "home" }))), "INVALID_ROUTE");
   }
 });
+
+test("contribution URL names one host, never a wildcard or quoted hostname", () => {
+  // URL parsing accepts an asterisk or a quote in a hostname, so a
+  // wildcard contribution origin used to pass the distinct-origin check
+  // even though the CSP shell origin and the shell backend API origin
+  // both refuse that shape. One contribution is served by one host:
+  // anything outside the same canonical hostname rule refuses before a
+  // frame can be mounted at an origin no real surface can answer from.
+  for (const bad of [
+    "https://*.modula.digital/x",
+    "https://modules.*.digital/x",
+    "https://*/x",
+    "https://modules'.modula.digital/x",
+    'https://modules".modula.digital/x',
+  ]) {
+    assert.throws(
+      () => validateContributionUrl(bad, "https://app.modula.digital"),
+      JSON.stringify(bad),
+    );
+  }
+  // Legitimate canonical forms keep working: an ordinary https path,
+  // punycode, and a bracketed loopback literal in development.
+  assert.equal(
+    validateContributionUrl("https://modules.modula.digital/x", "https://app.modula.digital").href,
+    "https://modules.modula.digital/x",
+  );
+  assert.equal(
+    validateContributionUrl("https://bücher.example/x", "https://app.modula.digital").origin,
+    "https://xn--bcher-kva.example",
+  );
+  assert.equal(
+    validateContributionUrl("http://[::1]:5174/", "http://[::1]:5173").origin,
+    "http://[::1]:5174",
+  );
+});

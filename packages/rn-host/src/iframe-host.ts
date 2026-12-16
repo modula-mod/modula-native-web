@@ -40,14 +40,8 @@ export function contributionContentSecurityPolicy(shellOrigin: string): string {
   } catch {
     throw new Error("Shell origin must be one valid origin");
   }
-  // URL parsing alone is not enough: it accepts an asterisk or a quote in
-  // a hostname, and an asterisk in a CSP host-source is a wildcard
-  // matching many hosts, not this one shell. The canonical hostname must
-  // be CSP host characters (punycode included) or a bracketed IP literal.
-  const hostnameOk =
-    /^[a-z0-9-]+(\.[a-z0-9-]+)*$/i.test(shell.hostname) || /^\[[0-9a-f:.]+\]$/i.test(shell.hostname);
   if (
-    !hostnameOk ||
+    !canonicalHostname(shell.hostname) ||
     shell.username ||
     shell.password ||
     shell.pathname !== "/" ||
@@ -72,6 +66,15 @@ export function contributionContentSecurityPolicy(shellOrigin: string): string {
   ].join("; ");
 }
 
+/** URL parsing alone is not enough: it accepts an asterisk or a quote in
+ *  a hostname, and an asterisk in a CSP host-source is a wildcard
+ *  matching many hosts, not one shell or one contribution. The canonical
+ *  hostname must be host characters (punycode included) or a bracketed
+ *  IP literal. */
+function canonicalHostname(hostname: string): boolean {
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)*$/i.test(hostname) || /^\[[0-9a-f:.]+\]$/i.test(hostname);
+}
+
 function isLoopback(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
 }
@@ -79,6 +82,9 @@ function isLoopback(hostname: string): boolean {
 /** Fail closed on anything that is not a distinct, trustworthy origin. */
 export function validateContributionUrl(raw: string, shellOrigin: string): URL {
   const url = new URL(raw);
+  if (!canonicalHostname(url.hostname)) {
+    throw new Error("Contribution URL must name one host");
+  }
   if (url.username || url.password) throw new Error("Contribution URL must not carry credentials");
   if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(url.hostname))) {
     throw new Error("Contribution URL must be https (http only on loopback, for development)");
