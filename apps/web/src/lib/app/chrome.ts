@@ -229,3 +229,12 @@ export function waitingPartial(
 ): boolean {
   return hasMore.some(Boolean) || sources.some((s) => s.state !== "ready");
 }
+
+/** Visible badge honesty (review 6362850021): a count from a loaded page
+ *  with another page behind it carries its plus everywhere it is seen,
+ *  not only in the waiting row and not only for screen readers. */
+export function badgeLabel(count: number, partial = false, cap = 99): string {
+  return count > cap ? `${cap}+` : `${count}${partial ? "+" : ""}`;
+}
+export const unreadLabel = (label: string, count: number, partial = false) =>
+  `${label}, ${count} unread on the loaded page${partial ? ", with more activity not loaded" : ""}`;

@@ -19,8 +19,8 @@
   import Icon from "./Icon.svelte";
   import { appErrorMessage, type FeedMode } from "./api";
   import {
-    HOME_MODES, documentTitle, feedModeLabel, headerCapsuleLayout, nextTabsAway,
-    pickerFeeds, viewTitle, type ChromeLoaders, type Go, type OpenPanel, type Thing,
+    HOME_MODES, badgeLabel, documentTitle, feedModeLabel, headerCapsuleLayout, nextTabsAway,
+    pickerFeeds, unreadLabel, viewTitle, type ChromeLoaders, type Go, type OpenPanel, type Thing,
   } from "./chrome";
   import type { ShellView } from "./registry";
   import { activeFeedFilterCount, type FeedFilters } from "./workspace";
@@ -28,7 +28,7 @@
   let {
     view, companionName = null, feedMode, onFeedMode, feedFilters,
     onFeedFilter, feedPrefsState, feedPrefsError = "", filterError = "",
-    unread = 0, activityLoaded = false, sidebarOpen = false, onOpenSidebar,
+    unread = 0, activityLoaded = false, activityMore = false, sidebarOpen = false, onOpenSidebar,
     go, openPanel, loadFeeds,
   }: {
     view: ShellView;
@@ -42,6 +42,7 @@
     filterError?: string;
     unread?: number;
     activityLoaded?: boolean;
+    activityMore?: boolean;
     sidebarOpen?: boolean;
     onOpenSidebar: (event: Event) => void;
     go: Go;
@@ -162,10 +163,10 @@
         <Icon name="search" size={19} />
       </button>
       <button type="button" class="action-cell"
-        aria-label={activityLoaded && unread > 0 ? `Activity, ${unread} unread on the loaded page` : "Activity"}
+        aria-label={activityLoaded && unread > 0 ? unreadLabel("Activity", unread, activityMore) : "Activity"}
         onclick={() => go("activity")}>
         <Icon name="activity" size={19} />
-        {#if activityLoaded && unread > 0}<span class="chrome-badge action-badge" aria-hidden="true">{unread > 9 ? "9+" : unread}</span>{/if}
+        {#if activityLoaded && unread > 0}<span class="chrome-badge action-badge" aria-hidden="true">{badgeLabel(unread, activityMore, 9)}</span>{/if}
       </button>
       <button type="button" aria-label="Chats" onclick={() => go("chats")}>
         <Icon name="chat" size={19} />

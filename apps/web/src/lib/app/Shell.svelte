@@ -635,12 +635,32 @@
     if (next === "activity" && activityState === "idle") void loadActivity();
   }
 
+  // Composer morph state (review 6362850021): one transition at a time,
+  // and the pill says so while its chunk loads instead of looking dead.
+  let morphing = false;
+  let composerBusy = $state(false);
+  const canMorph = () => !!document.startViewTransition
+    && !document.documentElement.hasAttribute("data-reduce-motion")
+    && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+
   function go(next: ViewId, nextParams: RouteParams = {}) {
     // Validate first: hashFor throws on a missing required object or a
     // later segment without the earlier one, and that programming error
     // must leave the shell exactly where it was — no cleared panel, no
     // invalid view, no load started, old hash still true.
     const hash = hashFor(next, nextParams);
+    // Reverse morph: leaving compose for Home shrinks the surface back
+    // into the pill. In-app doors only; the browser back button keeps
+    // its own instant hash navigation, and reduced motion stays instant.
+    if (view === "compose" && next === "home" && !morphing && canMorph()) {
+      morphing = true;
+      const transition = document.startViewTransition(async () => {
+        go(next, nextParams);
+        await tick();
+      });
+      void transition.finished.catch(() => {}).finally(() => { morphing = false; });
+      return;
+    }
     if (next === "modules") return void openPanel("modules");
     panel = null;
     if (next === "settings") settingsArrival += 1;
@@ -665,15 +685,26 @@
   // OS or in modula settings, navigation is instant — no fake animation.
   const preloadComposer = () => void import("./domains/compose/Compose.svelte").catch(() => {});
   async function openComposer() {
-    const reduced = document.documentElement.hasAttribute("data-reduce-motion")
-      || matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced || !document.startViewTransition) return go("compose");
-    await import("./domains/compose/Compose.svelte").catch(() => {});
-    document.startViewTransition(async () => {
-      go("compose");
-      await tick();
-      await tick(); // the dispatch await resolves from the warmed chunk
-    });
+    if (composerBusy) return; // repeated taps are one opening
+    if (!canMorph()) return go("compose");
+    composerBusy = true;
+    try {
+      await import("./domains/compose/Compose.svelte").catch(() => {});
+      morphing = true;
+      const transition = document.startViewTransition(async () => {
+        go("compose");
+        // Wait for the real surface, bounded — not two ticks of luck.
+        // A failed chunk still lands on its honest error state.
+        for (let i = 0; i < 30 && !document.querySelector(".compose-morph .compose"); i++) {
+          await tick();
+          await new Promise((r) => setTimeout(r, 16));
+        }
+      });
+      await transition.finished.catch(() => {});
+    } finally {
+      morphing = false;
+      composerBusy = false;
+    }
   }
   const openPost = (id: string) => {
     if (!id) return;
@@ -928,7 +959,7 @@
 
 <div class="shell" class:collapsed class:shell-home={view === "home"} inert={sidebarOpen} aria-hidden={sidebarOpen || undefined}>
   <Rail
-    {view} {panel} {collapsed} {unread} activityLoaded={activityState === "ready"} {me} {myHandle}
+    {view} {panel} {collapsed} {unread} activityLoaded={activityState === "ready"} {activityMore} {me} {myHandle}
     companionName={companion?.name ?? null}
     viewingOwnIdentity={view === "identity" && viewingHandle === myHandle}
     {go} {openPanel} onIdentity={openIdentity} onToggleSidebar={toggleSidebar}
@@ -939,7 +970,7 @@
     <CentreHead
       {view} companionName={companion?.name ?? null} {feedMode} onFeedMode={setFeedMode}
       {feedFilters} onFeedFilter={setFeedFilter} {feedPrefsState} {feedPrefsError} {filterError}
-      {unread} activityLoaded={activityState === "ready"} {sidebarOpen} onOpenSidebar={openSidebar}
+      {unread} activityLoaded={activityState === "ready"} {activityMore} {sidebarOpen} onOpenSidebar={openSidebar}
       {go} {openPanel} loadFeeds={v3.feeds}
     />
 
@@ -972,9 +1003,10 @@
 
     {#if view === "home"}
       <button type="button" class="composer-prompt" onclick={openComposer}
+        disabled={composerBusy} aria-busy={composerBusy}
         onpointerenter={preloadComposer} onfocus={preloadComposer}>
         {#if me}<Avatar identity={me} size={36} />{/if}
-        <span>What's on your mind?</span>
+        <span>{composerBusy ? "Opening compose…" : "What's on your mind?"}</span>
         <Icon name="compose" size={18} />
       </button>
       {#if postError}<p class="inline-error padded" role="alert">{postError}</p>{/if}
@@ -1439,11 +1471,11 @@
   </aside>
   {/if}
 
-  <TabBar {view} {panel} hidden={chromeHide.hidden} {unread} activityLoaded={activityState === "ready"} {me} {myHandle} {go} {openPanel} onIdentity={openIdentity} />
+  <TabBar {view} {panel} hidden={chromeHide.hidden} {unread} activityLoaded={activityState === "ready"} {activityMore} {me} {myHandle} {go} {openPanel} onIdentity={openIdentity} />
 </div>
 
 {#if sidebarOpen}
-  <Sidebar {view} {panel} {unread} activityLoaded={activityState === "ready"} {me} {myHandle}
+  <Sidebar {view} {panel} {unread} activityLoaded={activityState === "ready"} {activityMore} {me} {myHandle}
     companionName={companion?.name ?? null} {go} {openPanel}
     onIdentity={openIdentity} onClose={closeSidebar} />
 {/if}

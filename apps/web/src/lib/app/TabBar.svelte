@@ -9,11 +9,11 @@
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
   import type { Identity } from "./api";
-  import { chromeDestinations, type Go, type OpenPanel } from "./chrome";
+  import { badgeLabel, chromeDestinations, unreadLabel, type Go, type OpenPanel } from "./chrome";
   import type { ShellView } from "./registry";
 
   let {
-    view, panel, hidden = false, unread, activityLoaded = false, me, myHandle,
+    view, panel, hidden = false, unread, activityLoaded = false, activityMore = false, me, myHandle,
     go, openPanel, onIdentity,
   }: {
     view: ShellView;
@@ -21,6 +21,7 @@
     hidden?: boolean;
     unread: number;
     activityLoaded?: boolean;
+    activityMore?: boolean;
     me: Identity | null;
     myHandle: string;
     go: Go;
@@ -49,12 +50,12 @@
         class="tab-cell"
         class:on={d.id === "modules" ? panel === "modules" : view === d.id && !panel}
         aria-current={d.id !== "modules" && view === d.id && !panel ? "page" : undefined}
-        aria-label={d.id === "activity" && activityLoaded && unread > 0 ? `${d.label}, ${unread} unread on the loaded page` : d.label}
+        aria-label={d.id === "activity" && activityLoaded && unread > 0 ? unreadLabel(d.label, unread, activityMore) : d.label}
         onclick={(e) => (d.id === "modules" ? openPanel("modules", e) : go(d.id))}
       >
         <span class="nav-icon">
           <Icon name={d.icon} size={22} filled={d.id === "home" && view === "home" && !panel} />
-          {#if d.id === "activity" && activityLoaded && unread > 0}<span class="nav-badge" aria-hidden="true">{unread > 99 ? "99+" : unread}</span>{/if}
+          {#if d.id === "activity" && activityLoaded && unread > 0}<span class="nav-badge" aria-hidden="true">{badgeLabel(unread, activityMore)}</span>{/if}
         </span>
         <span class="tab-label">{d.label}</span>
       </button>

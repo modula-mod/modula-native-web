@@ -11,14 +11,14 @@
   import Icon from "./Icon.svelte";
   import { appErrorMessage, type Identity } from "./api";
   import {
-    channelThings, chromeDestinations, communityThings, draftThings,
-    exploreDestinations, firstPageNote, pinnedFeedThings,
+    badgeLabel, channelThings, chromeDestinations, communityThings, draftThings,
+    exploreDestinations, firstPageNote, pinnedFeedThings, unreadLabel,
     type ChromeLoaders, type Go, type OpenPanel, type ThingPage,
   } from "./chrome";
   import type { IconName, ShellView } from "./registry";
 
   let {
-    view, panel, collapsed, unread, activityLoaded = false, me, myHandle, companionName = null,
+    view, panel, collapsed, unread, activityLoaded = false, activityMore = false, me, myHandle, companionName = null,
     viewingOwnIdentity = false, go, openPanel, onIdentity, onToggleSidebar,
     loaders, mainId = "centre",
   }: {
@@ -27,6 +27,7 @@
     collapsed: boolean;
     unread: number;
     activityLoaded?: boolean;
+    activityMore?: boolean;
     me: Identity | null;
     myHandle: string;
     companionName?: string | null;
@@ -55,7 +56,7 @@
     { id: "drafts", label: "Recent drafts", empty: "No drafts yet.",
       load: async () => draftThings(await loaders.drafts()) },
   ];
-  let state = $state<Record<SectionId, { phase: "idle" | "loading" | "ready" | "error"; page: ThingPage; error: string }>>({
+  let sectionState = $state<Record<SectionId, { phase: "idle" | "loading" | "ready" | "error"; page: ThingPage; error: string }>>({
     pinned: { phase: "idle", page: { items: [], hasMore: false }, error: "" },
     channels: { phase: "idle", page: { items: [], hasMore: false }, error: "" },
     communities: { phase: "idle", page: { items: [], hasMore: false }, error: "" },
@@ -63,19 +64,28 @@
   });
 
   async function loadSection(section: (typeof sections)[number]) {
-    const current = state[section.id];
+    const current = sectionState[section.id];
     if (current.phase === "loading" || current.phase === "ready") return;
-    state[section.id] = { ...current, phase: "loading", error: "" };
+    sectionState[section.id] = { ...current, phase: "loading", error: "" };
     try {
-      state[section.id] = { phase: "ready", page: await section.load(), error: "" };
+      sectionState[section.id] = { phase: "ready", page: await section.load(), error: "" };
     } catch (error) {
       // Local and honest: this section failed, the rail did not, and an
       // error is never rendered as an empty list.
-      state[section.id] = { phase: "error", page: { items: [], hasMore: false }, error: appErrorMessage(error) };
+      sectionState[section.id] = { phase: "error", page: { items: [], hasMore: false }, error: appErrorMessage(error) };
     }
   }
+  // 701-900px the icon rail cannot hold the lists, so one door widens
+  // the rail itself over the centre (shell.css) — same real sections,
+  // no second list implementation. Navigation closes it again.
+  let thingsOpen = $state(false);
+  $effect(() => { void view; thingsOpen = false; });
+  function toggleThings() {
+    if (collapsed) onToggleSidebar();
+    thingsOpen = !thingsOpen;
+  }
   const retry = (section: (typeof sections)[number]) => {
-    state[section.id] = { ...state[section.id], phase: "idle" };
+    sectionState[section.id] = { ...sectionState[section.id], phase: "idle" };
     void loadSection(section);
   };
 </script>
@@ -86,18 +96,18 @@
     class="nav-item"
     class:on={id === "modules" ? panel === "modules" : view === id && !panel}
     aria-current={id !== "modules" && view === id && !panel ? "page" : undefined}
-    aria-label={id === "activity" && activityLoaded && unread > 0 ? `${label}, ${unread} unread on the loaded page` : label}
+    aria-label={id === "activity" && activityLoaded && unread > 0 ? unreadLabel(label, unread, activityMore) : label}
     onclick={(e) => (id === "modules" ? openPanel("modules", e) : go(id as ShellView))}
   >
     <span class="nav-icon">
       <Icon name={icon} size={19} filled={id === "home" && view === "home" && !panel} />
-      {#if id === "activity" && activityLoaded && unread > 0}<span class="nav-badge" aria-hidden="true">{unread > 99 ? "99+" : unread}</span>{/if}
+      {#if id === "activity" && activityLoaded && unread > 0}<span class="nav-badge" aria-hidden="true">{badgeLabel(unread, activityMore)}</span>{/if}
     </span>
     <span class="nav-label">{label}</span>
   </button>
 {/snippet}
 
-<aside class="rail" aria-label="modula">
+<aside class="rail" class:things-open={thingsOpen} aria-label="modula">
   <!-- A button, not href="#centre": the hash is the route, and a skip link
        must never rewrite it. -->
   <button type="button" class="skip" onclick={() => document.getElementById(mainId)?.focus()}>
@@ -112,6 +122,12 @@
     <button type="button" class="nav-item" aria-label="Search" onclick={(e) => openPanel("search", e)}>
       <span class="nav-icon"><Icon name="search" size={19} /></span>
       <span class="nav-label">Search</span>
+    </button>
+
+    <button type="button" class="nav-item things-door" aria-label="Your things"
+      aria-expanded={thingsOpen} onclick={toggleThings}>
+      <span class="nav-icon"><Icon name="pin" size={19} /></span>
+      <span class="nav-label">Your things</span>
     </button>
 
     {#if collapsed}
@@ -139,21 +155,21 @@
         {#each sections as section (section.id)}
           <details class="thing-section" ontoggle={(e) => { if (e.currentTarget.open) void loadSection(section); }}>
             <summary>{section.label}</summary>
-            {#if state[section.id].phase === "loading" || state[section.id].phase === "idle"}
+            {#if sectionState[section.id].phase === "loading" || sectionState[section.id].phase === "idle"}
               <p class="thing-note" role="status">Loading…</p>
-            {:else if state[section.id].phase === "error"}
-              <p class="thing-note" role="alert">{section.label} could not be loaded. {state[section.id].error}</p>
+            {:else if sectionState[section.id].phase === "error"}
+              <p class="thing-note" role="alert">{section.label} could not be loaded. {sectionState[section.id].error}</p>
               <button type="button" class="rail-link" onclick={() => retry(section)}>Try again</button>
-            {:else if !state[section.id].page.items.length}
+            {:else if !sectionState[section.id].page.items.length}
               <p class="thing-note">{section.empty}</p>
             {:else}
-              {#each state[section.id].page.items as item (item.key)}
+              {#each sectionState[section.id].page.items as item (item.key)}
                 <button type="button" class="rail-link thing" onclick={() => go(item.view, item.params)}>
                   <bdi>{item.label}</bdi>
                 </button>
               {/each}
-              {#if firstPageNote(state[section.id].page.hasMore)}
-                <p class="thing-note">{firstPageNote(state[section.id].page.hasMore)}</p>
+              {#if firstPageNote(sectionState[section.id].page.hasMore)}
+                <p class="thing-note">{firstPageNote(sectionState[section.id].page.hasMore)}</p>
               {/if}
             {/if}
           </details>

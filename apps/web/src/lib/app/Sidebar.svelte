@@ -12,17 +12,18 @@
   import Brand from "./Brand.svelte";
   import Icon from "./Icon.svelte";
   import type { Identity } from "./api";
-  import { sidebarSections, type Go, type OpenPanel } from "./chrome";
+  import { badgeLabel, sidebarSections, unreadLabel, type Go, type OpenPanel } from "./chrome";
   import type { ShellView } from "./registry";
 
   let {
-    view, panel, unread, activityLoaded, me, myHandle, companionName = null,
+    view, panel, unread, activityLoaded, activityMore = false, me, myHandle, companionName = null,
     go, openPanel, onIdentity, onClose,
   }: {
     view: ShellView;
     panel: "search" | "modules" | null;
     unread: number;
     activityLoaded: boolean;
+    activityMore?: boolean;
     me: Identity | null;
     myHandle: string;
     companionName?: string | null;
@@ -101,12 +102,12 @@
             class:on={d.id === "modules" ? panel === "modules" : view === d.id && !panel}
             aria-current={d.id !== "modules" && view === d.id && !panel ? "page" : undefined}
             aria-label={d.id === "activity" && activityLoaded && unread > 0
-              ? `${d.label}, ${unread} unread on the loaded page` : undefined}
+              ? unreadLabel(d.label, unread, activityMore) : undefined}
             onclick={(e) => choose(() => (d.id === "modules" ? openPanel("modules", e) : go(d.id)))}>
             <span class="sidebar-glyph"><Icon name={d.icon} size={19} /></span>
             <span class="sidebar-label">{d.id === "moliboo" ? companionName?.trim() || d.label : d.label}</span>
             {#if d.id === "activity" && activityLoaded && unread > 0}
-              <span class="chrome-badge" aria-hidden="true">{unread > 99 ? "99+" : unread}</span>
+              <span class="chrome-badge" aria-hidden="true">{badgeLabel(unread, activityMore)}</span>
             {/if}
           </button>
         {/each}

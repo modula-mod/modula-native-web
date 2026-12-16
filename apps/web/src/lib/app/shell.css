@@ -297,6 +297,7 @@
 .rail-wordmark { align-self: flex-start; min-height: 56px; padding: 4px 12px; }
 .rail-nav, .rail-foot { display: grid; gap: 2px; }
 .rail-foot { margin-top: auto; }
+.rail .things-door { display: none; } /* 701-900px only, below */
 .nav-item {
   position: relative;
   display: flex; align-items: center; gap: 12px;
@@ -486,6 +487,14 @@ kbd {
 }
 .composer-prompt, .compose-morph { view-transition-name: composer; }
 ::view-transition-group(composer) { animation-duration: var(--motion-standard); animation-timing-function: var(--ease); }
+/* No ghosting (review 6362850021): the compose side is an opaque canvas
+   surface, and neither snapshot crossfades — the old frame is gone, the
+   new opaque rect alone grows from the pill (and shrinks back). Only the
+   composer starts a view transition, so root here is this morph. */
+.compose-morph { background: var(--canvas); }
+::view-transition-old(root), ::view-transition-old(composer) { animation: none; opacity: 0; }
+::view-transition-new(root), ::view-transition-new(composer) { animation: none; }
+.composer-prompt[aria-busy="true"] { opacity: 0.65; cursor: progress; }
 .composer-prompt:hover { color: var(--text-1); }
 .composer-prompt > span:not(.avatar) { flex: 1; font-size: 0.9375rem; }
 .comment-form textarea {
@@ -1080,11 +1089,24 @@ kbd {
   /* 78px rail: sections go icon-only instead of clipping labels. The
      summary keeps its text for assistive tech and shows only its chevron,
      so a section closed on desktop can still be reopened here; the
-     loaded thing lists do not fit an icon rail and wait for a wider one. */
+     loaded thing lists do not fit an icon rail, so a door widens it. */
   .rail .rail-link { justify-content: center; width: 54px; padding: 0; }
   .rail-link > span:not(.nav-icon), .rail .thing-section { display: none; }
   .rail .rail-section summary { justify-content: center; font-size: 0; padding: 0; }
   .rail .rail-section summary::after { margin-inline-start: 0; }
+  /* The lists get a route back: one door widens the sticky rail over the
+     centre with labels and thing sections restored, same sections. */
+  .rail .things-door { display: flex; }
+  .rail.things-open { width: min(300px, 86vw); z-index: var(--z-menu); align-items: stretch; box-shadow: var(--shadow-high); }
+  .rail.things-open :is(.nav-label, .rail-link > span:not(.nav-icon)) { display: inline; }
+  .rail.things-open .capsule-copy { display: grid; }
+  .rail.things-open .thing-section { display: block; }
+  .rail.things-open :is(.nav-item, .rail-link) { justify-content: flex-start; width: auto; padding: 0 12px; }
+  .rail.things-open .rail-link { width: 100%; }
+  .rail.things-open .rail-link.thing { padding-inline-start: 52px; }
+  .rail.things-open .rail-section summary { justify-content: flex-start; font-size: 0.8125rem; padding: 10px 12px 0; }
+  .rail.things-open .rail-section summary::after { margin-inline-start: auto; }
+  .rail.things-open .identity-capsule { justify-content: flex-start; width: auto; }
   .identity-capsule { justify-content: center; width: 58px; min-height: 58px; padding: 6px; }
   .entry-main { grid-template-columns: 1fr; padding-top: 34px; }
   .entry-card { max-width: 520px; }

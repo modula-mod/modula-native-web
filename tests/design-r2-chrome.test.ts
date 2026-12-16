@@ -7,7 +7,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  headerCapsuleLayout, nextTabsAway, restoreFocus, sidebarSections, waitingPartial,
+  badgeLabel, headerCapsuleLayout, nextTabsAway, restoreFocus, sidebarSections,
+  unreadLabel, waitingPartial,
 } from "../apps/web/src/lib/app/chrome";
 import { DESTINATIONS } from "../apps/web/src/lib/app/registry";
 import { normalizeIdentity } from "../apps/web/src/lib/app/api";
@@ -223,4 +224,44 @@ test("composer: native borderless pill, real morph, reduced motion instant", () 
   // In-app reduced motion stops the tab slide and the active scale too.
   assert.match(css, /:root\[data-reduce-motion\] :is\(\.tab-bar,[^{]*\{transition:none\}/);
   assert.match(css, /:root\[data-reduce-motion\] :is\([^)]*\.tab-cell\):active\{transform:none\}/);
+});
+
+test("bell badges: partial honesty is visible on every bell", () => {
+  assert.equal(badgeLabel(3), "3");
+  assert.equal(badgeLabel(3, true), "3+"); // the reviewed bare 3
+  assert.equal(badgeLabel(120, true), "99+");
+  assert.equal(badgeLabel(9, true, 9), "9+");
+  assert.equal(badgeLabel(12, false, 9), "9+");
+  assert.match(unreadLabel("Activity", 3, true), /more activity not loaded/);
+  assert.doesNotMatch(unreadLabel("Activity", 3), /not loaded/);
+  const shell = read("Shell.svelte");
+  assert.equal(shell.match(/\{activityMore\}/g)?.length, 4); // rail, header, tabs, sidebar
+  for (const f of ["Rail.svelte", "CentreHead.svelte", "TabBar.svelte", "Sidebar.svelte"]) {
+    assert.match(read(f), /badgeLabel\(unread, activityMore/, f);
+    assert.doesNotMatch(read(f), /unread > (99|9) \?/, f);
+  }
+});
+
+test("morph: opaque, no crossfade ghost, busy and repeat guard, reverse", () => {
+  const [css, shell] = [read("shell.css"), read("Shell.svelte")];
+  assert.match(css, /\.compose-morph \{ background: var\(--canvas\); \}/);
+  assert.match(css, /::view-transition-old\(root\), ::view-transition-old\(composer\) \{ animation: none; opacity: 0; \}/);
+  assert.match(css, /::view-transition-new\(composer\) \{ animation: none; \}/);
+  assert.match(shell, /if \(composerBusy\) return;/);
+  assert.match(shell, /disabled=\{composerBusy\} aria-busy=\{composerBusy\}/);
+  assert.match(shell, /Opening compose…/);
+  assert.match(shell, /querySelector\("\.compose-morph \.compose"\)/); // real surface, bounded
+  assert.match(shell, /view === "compose" && next === "home" && !morphing && canMorph\(\)/);
+  assert.match(css, /composer-prompt\[aria-busy="true"\]/);
+});
+
+test("701-900px: thing lists have an in-rail door, not just a wider window", () => {
+  const [css, rail] = [read("shell.css"), read("Rail.svelte")];
+  assert.match(rail, /things-door" aria-label="Your things"\s*aria-expanded=\{thingsOpen\}/);
+  assert.match(rail, /class:things-open=\{thingsOpen\}/);
+  assert.match(rail, /void view; thingsOpen = false/); // navigation closes it
+  const mid = css.slice(css.indexOf("@media (max-width: 900px)"), css.indexOf("@media (max-width: 700px)"));
+  assert.match(mid, /\.rail\.things-open \{ width: min\(300px, 86vw\)/);
+  assert.match(mid, /\.rail\.things-open \.thing-section \{ display: block; \}/);
+  assert.match(css, /\.rail \.things-door \{ display: none; \}/); // desktop keeps its lists
 });
