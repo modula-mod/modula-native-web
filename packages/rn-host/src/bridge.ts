@@ -304,6 +304,18 @@ function validateBridgeSessionConfig(value: unknown): asserts value is BridgeSes
   }
 }
 
+function boundTo<F extends (...args: never[]) => unknown>(fn: F, thisArg: object): F;
+function boundTo<F extends (...args: never[]) => unknown>(
+  fn: F | undefined,
+  thisArg: object,
+): F | undefined;
+function boundTo(
+  fn: ((...args: never[]) => unknown) | undefined,
+  thisArg: object,
+): ((...args: never[]) => unknown) | undefined {
+  return fn === undefined ? undefined : Function.prototype.bind.call(fn, thisArg);
+}
+
 /** The session owns its config from construction on. Validation alone
  *  left the caller's objects held by reference, so a shell mutating them
  *  afterwards -- pushing a collection or a grant, setting textScale to
@@ -315,7 +327,11 @@ function validateBridgeSessionConfig(value: unknown): asserts value is BridgeSes
  *  as their own entries. Handlers and storage may be class instances
  *  whose prototype methods need their original this, private state
  *  included, so each function is captured bound to the object it was
- *  read from -- exactly the this a method call gave it. Their internal
+ *  read from -- exactly the this a method call gave it. Binding goes
+ *  through Function.prototype.bind, never the function's own bind
+ *  property: a custom own bind returning undefined or another function
+ *  must not drop or replace a validated handler. The clock is captured
+ *  the same way, bound to the config it was read from. Their internal
  *  state stays live, as isAccountCurrent and settings storage must;
  *  replacing a field afterwards does not. Each config field is read once
  *  here, and the constructor re-validates the snapshot, so a getter that
@@ -342,26 +358,26 @@ function snapshotBridgeSessionConfig(config: BridgeSessionConfig): BridgeSession
     userID: config.userID,
     initialPath: config.initialPath,
     handlers: {
-      onReady: handlers.onReady?.bind(handlers),
-      onDataReady: handlers.onDataReady?.bind(handlers),
-      onFail: handlers.onFail?.bind(handlers),
-      onNavigate: handlers.onNavigate?.bind(handlers),
-      onClose: handlers.onClose?.bind(handlers),
-      onResizeRequest: handlers.onResizeRequest?.bind(handlers),
-      onShare: handlers.onShare?.bind(handlers),
-      onLog: handlers.onLog?.bind(handlers),
-      backend: handlers.backend?.bind(handlers),
+      onReady: boundTo(handlers.onReady, handlers),
+      onDataReady: boundTo(handlers.onDataReady, handlers),
+      onFail: boundTo(handlers.onFail, handlers),
+      onNavigate: boundTo(handlers.onNavigate, handlers),
+      onClose: boundTo(handlers.onClose, handlers),
+      onResizeRequest: boundTo(handlers.onResizeRequest, handlers),
+      onShare: boundTo(handlers.onShare, handlers),
+      onLog: boundTo(handlers.onLog, handlers),
+      backend: boundTo(handlers.backend, handlers),
       settingsStorage: storage
         ? {
-            read: storage.read.bind(storage),
-            write: storage.write.bind(storage),
-            remove: storage.remove.bind(storage),
+            read: boundTo(storage.read, storage),
+            write: boundTo(storage.write, storage),
+            remove: boundTo(storage.remove, storage),
           }
         : undefined,
-      isAccountCurrent: handlers.isAccountCurrent?.bind(handlers),
+      isAccountCurrent: boundTo(handlers.isAccountCurrent, handlers),
     },
     surfaceToken: config.surfaceToken,
-    now: config.now,
+    now: boundTo(config.now, config),
     limits: limits ? { ...limits } : undefined,
   };
 }

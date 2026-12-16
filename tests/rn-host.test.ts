@@ -1241,3 +1241,117 @@ test("BridgeSession snapshots validated config: later mutation widens and change
     colorScheme: "light", oled: false, accent: "#ffffff", reduceMotion: false, textScale: 1.25,
   });
 });
+
+test("BridgeSession capture ignores a custom own bind on handlers, storage and clock", async () => {
+  // The same real session three ways: normal functions, every function
+  // carrying an own bind that returns undefined, and every one carrying
+  // an own bind that returns a wrong function. Capture must keep the
+  // validated function itself, bound to the object it was read from, so
+  // class/prototype this and live internal state survive in all three.
+  for (const mode of ["normal", "undefined", "wrong"] as const) {
+    const wrong: string[] = [];
+    const shadow = (fn: (...args: never[]) => unknown) => {
+      if (mode === "normal") return;
+      Object.defineProperty(fn, "bind", {
+        configurable: true,
+        value: mode === "undefined"
+          ? () => undefined
+          : () => () => { wrong.push("wrong"); return undefined; },
+      });
+    };
+    class Storage {
+      map = new Map<string, string>();
+      read(key: string) { return this.map.get(key) ?? null; }
+      write(key: string, value: string) { this.map.set(key, value); }
+      remove(key: string) { this.map.delete(key); }
+    }
+    class Shell {
+      seen: string[] = [];
+      current = true;
+      height = 321;
+      settingsStorage = new Storage();
+      onReady() { this.seen.push("ready"); }
+      onDataReady() { this.seen.push("dataReady"); }
+      onFail() { this.seen.push("fail"); }
+      onNavigate() { this.seen.push("navigate"); return true; }
+      onClose() { this.seen.push("close"); }
+      onResizeRequest(height: number) { this.seen.push(`resize:${height}`); return this.height; }
+      onShare(text: string) { this.seen.push(`share:${text}`); return true; }
+      onLog(level: string, entry: string) { this.seen.push(`log:${level}:${entry}`); }
+      async backend(operation: { method: string; path: string; body: Record<string, unknown> | null }) {
+        this.seen.push(operation.method + " " + operation.path);
+        return { items: ["original"] };
+      }
+      isAccountCurrent() { return this.current; }
+    }
+    const shell = new Shell();
+    const config = {
+      moduleID: "digital.modula.diagnostic",
+      collections: ["note"],
+      grantedCapabilities: [...GRANTS, ...V1],
+      accountScope: "account-1",
+      signedIn: true,
+      environment: { colorScheme: "dark" as const, oled: false, accent: "#2f6fed", reduceMotion: false, textScale: 1 },
+      handlers: shell,
+      surfaceToken: TOKEN,
+      time: 1_000,
+      now() { return this.time; },
+      limits: { sessionIdleMs: 1_000 },
+    };
+    for (const fn of [
+      shell.onReady, shell.onDataReady, shell.onFail, shell.onNavigate,
+      shell.onClose, shell.onResizeRequest, shell.onShare, shell.onLog,
+      shell.backend, shell.isAccountCurrent, shell.settingsStorage.read,
+      shell.settingsStorage.write, shell.settingsStorage.remove, config.now,
+    ]) shadow(fn);
+    const session = new BridgeSession(config);
+
+    for (const action of ["diagnostics.ready", "diagnostics.dataReady", "diagnostics.fail"]) {
+      assert.deepEqual(JSON.parse(await session.handle(wire(action))), { ok: true, data: null }, mode);
+    }
+    assert.equal(JSON.parse(await session.handle(wire("navigation.open", { route: "home" }))).ok, true, mode);
+    assert.deepEqual(
+      JSON.parse(await session.handle(wire("backend.records.list", { collection: "note" }))).data,
+      { items: ["original"] }, mode,
+    );
+    assert.deepEqual(
+      JSON.parse(await session.handle(wire("settings.own", { operation: "set", values: { count: 2 } }))).data,
+      { count: 2 }, mode,
+    );
+    assert.deepEqual(JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data, { count: 2 }, mode);
+    assert.deepEqual(JSON.parse(await session.handle(wire("settings.own", { operation: "clear" }))).data, {}, mode);
+    assert.deepEqual(JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data, {}, mode);
+    assert.deepEqual(
+      JSON.parse(await session.handle(wire("surface.resizeRequest", { height: 320 }))).data,
+      { height: 321 }, mode,
+    );
+    assert.deepEqual(JSON.parse(await session.handle(wire("share.host", { text: "A note" }))).data, { presented: true }, mode);
+    assert.deepEqual(
+      JSON.parse(await session.handle(wire("diagnostics.log", { level: "warning", code: "cache.miss" }))),
+      { ok: true, data: null }, mode,
+    );
+    assert.deepEqual(JSON.parse(await session.handle(wire("surface.close"))).data, { closed: true }, mode);
+    assert.deepEqual(shell.seen, [
+      "ready", "dataReady", "fail", "navigate",
+      "GET /v1/modules/digital.modula.diagnostic/records/note?limit=50&recordState=active&sort=updatedAt&direction=desc",
+      "resize:320", "share:A note", "log:warning:cache.miss", "close",
+    ], mode);
+    assert.deepEqual(wrong, [], mode);
+    // Live state, not a frozen copy: the account flipping revokes, and
+    // the construction clock advancing past the idle limit expires.
+    shell.current = false;
+    assert.equal(await code(session.handle(wire("diagnostics.ready"))), "SESSION_REVOKED", mode);
+    shell.current = true;
+    config.time = 2_000;
+    assert.equal(await code(session.handle(wire("diagnostics.ready"))), "SESSION_EXPIRED", mode);
+  }
+
+  // Absent stays absent: no handler, storage or clock is invented.
+  const { session: bare } = v1Session({ handlers: {} });
+  assert.deepEqual(JSON.parse(await bare.handle(wire("diagnostics.ready"))), { ok: true, data: null });
+  assert.deepEqual(JSON.parse(await bare.handle(wire("surface.close"))).data, { closed: false });
+  assert.deepEqual(JSON.parse(await bare.handle(wire("surface.resizeRequest", { height: 320 }))).data, { height: null });
+  assert.deepEqual(JSON.parse(await bare.handle(wire("share.host", { text: "A note" }))).data, { presented: false });
+  assert.equal(await code(bare.handle(wire("settings.own", { operation: "get" }))), "UNSUPPORTED_ACTION");
+  assert.equal(await code(bare.handle(wire("backend.records.list", { collection: "note" }))), "INVALID_BACKEND_REQUEST");
+});
