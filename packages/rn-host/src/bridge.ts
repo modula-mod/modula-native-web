@@ -139,9 +139,13 @@ export function parseRecordsRequest(
         ["limit", "50"],
         ["recordState", "active"],
       ];
-      const sort = params["sort"] ?? "updatedAt";
+      // Only omission defaults: ?? also read an explicit null as
+      // omitted, answering an ordering the contribution never asked
+      // for, while null query or cursor already refuse below.
+      const sort = params["sort"] === undefined ? "updatedAt" : params["sort"];
       if (sort !== "updatedAt" && sort !== "createdAt" && sort !== "title") return null;
-      const direction = params["direction"] ?? (sort === "title" ? "asc" : "desc");
+      const direction =
+        params["direction"] === undefined ? (sort === "title" ? "asc" : "desc") : params["direction"];
       if (direction !== "asc" && direction !== "desc") return null;
       items.push(["sort", sort], ["direction", direction]);
       if (Object.hasOwn(params, "query")) {

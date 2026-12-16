@@ -2761,3 +2761,36 @@ test("client connect rejects, never throws, when its options cannot be read", as
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("legacy records list refuses an explicit null sort or direction", async () => {
+  // sort and direction took their defaults through ??, so an explicit
+  // null on the wire was silently read as omitted and the contribution
+  // got a successfully ordered list it never asked for. Every other
+  // optional list field already refuses null (query and cursor by
+  // presence, and records.query refuses a null sort outright), and a
+  // non-string sort such as 42 refuses here too. Only omission defaults.
+  const { session, seen } = makeSession();
+  for (const params of [
+    { collection: "note", sort: null },
+    { collection: "note", direction: null },
+    { collection: "note", sort: "title", direction: null },
+    { collection: "note", sort: null, direction: "asc" },
+  ]) {
+    assert.equal(
+      await code(session.handle(wire("backend.records.list", params))),
+      "INVALID_BACKEND_REQUEST",
+      JSON.stringify(params),
+    );
+  }
+  assert.equal(seen.length, 0);
+  // Omission still takes the documented defaults, title included, and
+  // explicit legitimate values are used as supplied.
+  for (const [params, ordering] of [
+    [{ collection: "note" }, "sort=updatedAt&direction=desc"],
+    [{ collection: "note", sort: "title" }, "sort=title&direction=asc"],
+    [{ collection: "note", sort: "createdAt", direction: "asc" }, "sort=createdAt&direction=asc"],
+  ] as const) {
+    assert.equal(JSON.parse(await session.handle(wire("backend.records.list", params))).ok, true);
+    assert.ok(seen.at(-1)?.includes(ordering), seen.at(-1));
+  }
+});
