@@ -124,7 +124,7 @@ test("leaf components: lazy loads, no pill, inert hidden bar, honest errors", ()
   assert.match(head, /aria-expanded=\{pickerOpen\}/);
   assert.doesNotMatch(head, /class="feed-tabs"|role="tablist"/);
   assert.match(head, /Open sidebar/);
-  assert.match(head, /feed-capsules/);
+  assert.match(head, /feed-names/);
   assert.match(tabs, /inert=\{effectiveHidden\}/);
   assert.match(tabs, /aria-hidden=\{effectiveHidden/);
 });

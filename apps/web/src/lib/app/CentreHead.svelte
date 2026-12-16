@@ -2,11 +2,13 @@
   // Centre header (web design restart R2, native direction re-read
   // 2026-12-15). No slab, border, visible Home title or flower: the traced
   // wordmark at 26, glass objects, and one top edge treatment. The three
-  // real Home modes are glass capsules in the scroll with Filters and +
-  // beside them; only once they scroll away does the feed name appear in
-  // the bar (exact 8px hysteresis in chrome.ts), so there is never a
-  // duplicate row and never a pinned tab row. This supersedes the earlier
-  // "feed name at every scroll position" reading in this file.
+  // real Home modes are plain text in the scroll (Andrei 2026-12-16: not
+  // buttons or capsules) with Filters and + as equal cells of one shared
+  // glass control beside them; only once they scroll away does the feed
+  // name appear (exact 8px hysteresis in chrome.ts), so there is never a
+  // duplicate row and never a pinned tab row. The one wordmark is always
+  // mounted in the same place: the feed name never replaces, doubles or
+  // shifts it, and on a narrow screen it floats below the bar instead.
   //
   // The picker expands from the header, anchored at the capsule. It is
   // not a liquid melt and does not claim to be one: no layout animation,
@@ -68,7 +70,7 @@
   $effect(() => {
     if (view !== "home") { pickerOpen = false; filtersOpen = false; away = false; }
   });
-  // The capsule unmounts when the capsules return; its picker goes with it.
+  // The feed name unmounts when the plain-text modes return; its picker goes too.
   $effect(() => { if (!away) pickerOpen = false; });
 
   async function loadPinned() {
@@ -141,11 +143,9 @@
     </button>
     {#if view === "home"}
       <h1 class="visually-hidden">Home</h1>
-      {#if capsule !== "replaces-wordmark"}
-        <span class="mobile-wordmark"><Brand flower={0} label="modula" /></span>
-      {/if}
+      <span class="mobile-wordmark"><Brand flower={0} label="modula" /></span>
       {#if capsule !== "hidden"}
-        <button type="button" class="chrome-glass feed-capsule" bind:this={feedButton}
+        <button type="button" class="chrome-glass feed-capsule" class:below={capsule === "below-wordmark"} bind:this={feedButton}
           aria-expanded={pickerOpen} aria-controls="feed-picker" onclick={togglePicker}>
           <span class="feed-capsule-label">{feedModeLabel(feedMode)}</span>
           <svg class:flipped={pickerOpen} width="11" height="11" viewBox="0 0 24 24" fill="none"
@@ -218,15 +218,15 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="feed-row" bind:this={tabsRow}
     onkeydown={(e) => { if (e.key === "Escape" && filtersOpen) { e.stopPropagation(); close(filtersButton); } }}>
-    <nav class="feed-capsules" aria-label="Home feeds">
+    <nav class="feed-names" aria-label="Home feeds">
       {#each HOME_MODES as mode (mode.id)}
-        <button type="button" class="chrome-glass" class:on={feedMode === mode.id}
+        <button type="button" class:on={feedMode === mode.id}
           aria-current={feedMode === mode.id ? "true" : undefined}
           onclick={() => onFeedMode(mode.id)}>{mode.label}</button>
       {/each}
     </nav>
-    <span class="feed-filters">
-      <button type="button" class="chrome-glass chrome-circle filters-button" bind:this={filtersButton}
+    <span class="chrome-glass action-group feed-tools">
+      <button type="button" class="filters-button" bind:this={filtersButton}
         aria-label={filterCount ? `Filters, ${filterCount} on` : "Filters"}
         aria-expanded={filtersOpen} aria-controls="feed-filters"
         onclick={() => { filtersOpen = !filtersOpen; if (filtersOpen) pickerOpen = false; }}>
@@ -236,15 +236,15 @@
         </svg>
         {#if filterCount}<span class="filter-dot" aria-hidden="true"></span>{/if}
       </button>
+      <button type="button" aria-label="Add or pin feeds" onclick={() => go("feeds")}>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+      </button>
       {#if filtersOpen}
         <div class="filter-menu" id="feed-filters" role="group" aria-label="Feed filters">
           {@render filterToggles()}
         </div>
       {/if}
     </span>
-    <button type="button" class="chrome-glass chrome-circle" aria-label="Add or pin feeds" onclick={() => go("feeds")}>
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-        stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-    </button>
   </div>
 {/if}

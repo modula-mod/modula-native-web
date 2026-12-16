@@ -95,9 +95,13 @@ test("tokens carry every contract v3 theme exactly, high contrast included", () 
   assert.equal(value(root, "lavender-mist"), "#f1edff");
   assert.equal(value(root, "lavender"), "#c8bbf6");
   assert.equal(value(root, "lavender-deep"), "#8b78e6");
-  // White on accent is 3.23:1. The accessible filled-action shade is
-  // Andrei's decision, so R0 invents no action fill and no brand recolour.
-  assert.ok(!tokens.includes("--action-fill"));
+  // White on accent is 3.23:1. Andrei chose filled-button shade C
+  // #29757F on 2026-12-16; the accent above stays #369caa for marks.
+  assert.equal(value(root, "action-fill"), "#29757f");
+  assert.ok(contrast("#ffffff", "#29757f") >= 4.5, "white on action fill");
+  assert.ok(contrast("#ffffff", value(root, "accent-strong")) >= 4.5, "filled hover");
+  assert.match(shell, /\.button\.primary \{ background: var\(--action-fill\);/);
+  assert.doesNotMatch(shell, /\.button\.primary \{ background: var\(--accent\)/);
 });
 
 test("body text passes 4.5 to 1 in all eight themes", () => {

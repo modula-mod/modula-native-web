@@ -24,15 +24,22 @@ test("tabs away: exact 8px hysteresis, never both, no flicker", () => {
   assert.equal(nextTabsAway(false, 0, 44), false);
 });
 
-test("320px: capsule replaces the wordmark only while away, never wraps", () => {
+test("320px: one stable logo, feed name below it while away, never wraps", () => {
   assert.equal(headerCapsuleLayout(320, false), "hidden");
-  assert.equal(headerCapsuleLayout(320, true), "replaces-wordmark");
-  assert.equal(headerCapsuleLayout(390, true), "replaces-wordmark"); // screenshot: "F…" is no control
+  assert.equal(headerCapsuleLayout(320, true), "below-wordmark");
+  assert.equal(headerCapsuleLayout(390, true), "below-wordmark"); // screenshot: "F…" is no control
   assert.equal(headerCapsuleLayout(500, true), "beside-wordmark");
   assert.equal(headerCapsuleLayout(1440, true), "beside-wordmark");
-  const css = read("shell.css");
+  const [css, head] = [read("shell.css"), read("CentreHead.svelte")];
   assert.match(css, /\.centre-head-row \{[^}]*flex-wrap: nowrap/);
-  assert.doesNotMatch(read("CentreHead.svelte"), /flex-wrap:\s*wrap/);
+  assert.doesNotMatch(head, /flex-wrap:\s*wrap/);
+  // The logo is unconditional and singular in this header; the scrolled
+  // feed name is out of flow on narrow screens, so it cannot shift it.
+  assert.equal(head.match(/<Brand /g)?.length, 1);
+  assert.doesNotMatch(head, /replaces-wordmark|\{#if capsule !== [^}]*\}\s*<span class="mobile-wordmark"/);
+  assert.match(head, /<span class="mobile-wordmark"><Brand flower=\{0\} label="modula" \/><\/span>/);
+  assert.match(css, /\.feed-capsule\.below \{ position: absolute;/);
+  assert.match(head, /aria-label="Open sidebar"/); // labelled trigger kept
 });
 
 test("sidebar: web-real registry routes only, searchable, no fakes", () => {
@@ -133,8 +140,7 @@ test("capsule shrinks to its cells; Focus dot is the server state", () => {
 
 test("chrome polish: neutral selection, rail icons, disclosure, mid-width", () => {
   const [css, rail, icon] = [read("shell.css"), read("Rail.svelte"), read("Icon.svelte")];
-  assert.doesNotMatch(css, /feed-capsules button\.on::before \{[^}]*--accent/);
-  assert.match(css, /feed-capsules button\.on::before \{[\s\S]*?--text-1\) 9%/);
+  assert.doesNotMatch(css + read("CentreHead.svelte"), /feed-capsules/);
   assert.equal(rail.match(/<Icon name=\{d\.icon\}/g)?.length, 2);
   assert.equal(rail.match(/aria-label=\{d\.label\}/g)?.length, 2); // icon-only rail stays named
   assert.doesNotMatch(icon, /a1\.9 2\.4|5\.6 4l4\.2/); // broken paw and cat face both gone
@@ -196,24 +202,22 @@ test("frost, glass and badges: computed contrast, all themes, black and white me
     assert.ok(ratio(rgb(canvas), rgb(t1)) >= 7, `neutral badge ${canvas}`);
   }
   assert.doesNotMatch(css, /\.chrome-badge[^{]*\{[^}]*--accent/);
-  // Opaque in every preference, selected capsule included: one var set,
-  // and the selected rule reads it, so no cascade hole can reopen.
+  // Opaque in every preference. Plain-text modes carry no selected glass
+  // fill at all, so its old var is gone rather than left to reopen.
   assert.equal(css.match(/--frost-fill: var\(--canvas\);/g)?.length, 5);
-  assert.equal(css.match(/--glass-on: color-mix\(in srgb, var\(--text-1\) 9%, var\(--surface\)\);/g)?.length, 5);
-  assert.match(css, /button\.on::before \{\s*background: var\(--glass-on,/);
+  assert.doesNotMatch(css, /--glass-on/);
   for (const at of ["prefers-reduced-transparency", "data-reduce-transparency",
     "prefers-contrast: more", "data-increase-contrast", "@supports not"]) {
     assert.match(css.slice(css.indexOf(at), css.indexOf(at) + 1400), /--glass-filter: none/, at);
   }
 });
 
-test("composer: native borderless pill, real morph, reduced motion instant", () => {
+test("composer: no card or background, real morph, reduced motion instant", () => {
   const [css, shell] = [read("shell.css"), read("Shell.svelte")];
   const pill = css.match(/\.composer-prompt \{([^}]*)\}/)![1];
-  assert.match(pill, /background: var\(--elevated\)/);
-  assert.match(pill, /border: 0; border-radius: var\(--radius-panel\)/); // 22 in tokens
-  assert.match(read("styles/tokens.css"), /--radius-panel: 22px/);
-  assert.doesNotMatch(pill, /box-shadow|border-bottom|backdrop/);
+  assert.match(pill, /background: none/);
+  assert.match(pill, /border: 0; border-radius: 0;/);
+  assert.doesNotMatch(pill, /box-shadow|border-bottom|backdrop|--elevated|--surface|radius-panel/);
   assert.match(pill, /padding-inline: 10px 14px/); // RTL keeps the avatar edge
   // Same shared name on both rects is what makes it a morph, not a fade.
   assert.match(css, /\.composer-prompt, \.compose-morph \{ view-transition-name: composer; \}/);
@@ -264,4 +268,27 @@ test("701-900px: thing lists have an in-rail door, not just a wider window", () 
   assert.match(mid, /\.rail\.things-open \{ width: min\(300px, 86vw\)/);
   assert.match(mid, /\.rail\.things-open \.thing-section \{ display: block; \}/);
   assert.match(css, /\.rail \.things-door \{ display: none; \}/); // desktop keeps its lists
+});
+
+test("Andrei corrections: plain-text modes, one Filters/+ control, filled shade", () => {
+  const [css, head] = [read("shell.css"), read("CentreHead.svelte")];
+  const names = css.match(/\.feed-names button \{([^}]*)\}/)![1];
+  assert.match(names, /height: var\(--target\)/); // 44px, though invisible
+  assert.match(names, /border: 0; border-radius: 0; background: none; box-shadow: none;/);
+  assert.doesNotMatch(names, /backdrop|chrome-glass/);
+  assert.match(css, /\.feed-names button\.on::after \{[\s\S]*?background: var\(--accent\);/);
+  assert.doesNotMatch(head, /class="chrome-glass" class:on=\{feedMode/);
+  assert.match(head, /aria-current=\{feedMode === mode\.id \? "true" : undefined\}/);
+  // One shared glass control: Filters then + as its two equal action-group
+  // cells (44px each in shell.css), no separate circles.
+  const tools = head.slice(head.indexOf('class="chrome-glass action-group feed-tools"'));
+  assert.ok(tools.indexOf("Filters") < tools.indexOf("Add or pin feeds"));
+  assert.doesNotMatch(tools, /chrome-circle/);
+  assert.match(css, /\.action-group button \{[\s\S]*?width: var\(--target\); height: var\(--target\);/);
+  assert.match(css, /\.feed-tools \{ position: relative; z-index: 10; \}/); // menu over composer
+  assert.match(read("styles/tokens.css"), /--action-fill: #29757f;/);
+  assert.match(read("styles/tokens.css"), /--accent: #369caa;/); // marks untouched
+  for (const f of ["domains/search/SearchPanel.svelte", "domains/identity/IdentityExtra.svelte"]) {
+    assert.match(read(f), /background: var\(--action-fill\)/, f);
+  }
 });

@@ -141,10 +141,10 @@ export function nextChromeHide(
 }
 
 /**
- * Tabs-away hysteresis, native exactly: the feed-name capsule appears in
- * the bar when offset > tabsHeight + 8 and leaves at offset <= tabsHeight,
- * so the in-scroll capsules and the bar capsule are never both the control
- * and the boundary cannot flicker.
+ * Tabs-away hysteresis, native exactly: the feed name appears when
+ * offset > tabsHeight + 8 and leaves at offset <= tabsHeight, so the
+ * in-scroll plain-text modes and the bar feed name are never both the
+ * control and the boundary cannot flicker.
  */
 export function nextTabsAway(away: boolean, offset: number, tabsHeight: number): boolean {
   if (offset > tabsHeight + 8) return true;
@@ -155,16 +155,18 @@ export function nextTabsAway(away: boolean, offset: number, tabsHeight: number):
 /**
  * The 320px joint-width rule (web adaptation): one header row always, never
  * a wrap and never a dropped action. Screenshot-measured: beside the
- * wordmark at 390px the capsule read "F…", which is no control at all, so
- * the replacement band is wider than the map's first estimate. The capsule truncates beside the
- * wordmark, and at <= 430px it replaces the wordmark only while the tabs
- * are away; the sidebar button and the action group never move.
+ * wordmark at 390px the feed name read "F…", which is no control at all.
+ * Andrei's stable-logo correction (2026-12-16) rules out the old answer of
+ * replacing the wordmark: the one logo never unmounts, doubles or shifts
+ * on scroll. So at <= 430px the feed name floats below the bar, out of
+ * flow, while the sidebar button, logo and action group never move; wider
+ * screens keep it beside the wordmark.
  */
 export function headerCapsuleLayout(
   width: number, away: boolean,
-): "hidden" | "beside-wordmark" | "replaces-wordmark" {
+): "hidden" | "beside-wordmark" | "below-wordmark" {
   if (!away) return "hidden";
-  return width <= 430 ? "replaces-wordmark" : "beside-wordmark";
+  return width <= 430 ? "below-wordmark" : "beside-wordmark";
 }
 
 /**

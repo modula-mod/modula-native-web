@@ -27,7 +27,7 @@
   transition: background 0.16s var(--ease), transform 0.16s var(--ease), border-color 0.16s var(--ease);
 }
 .button:active:not(:disabled) { transform: scale(0.98); }
-.button.primary { background: var(--accent); color: var(--on-accent); }
+.button.primary { background: var(--action-fill); color: var(--on-accent); }
 .button.primary:hover:not(:disabled) { background: var(--accent-strong); }
 .button.secondary { background: var(--surface); border-color: var(--separator); color: var(--text-1); }
 .button.secondary:hover:not(:disabled) { background: var(--elevated); }
@@ -247,7 +247,7 @@
 /* Shell layout (R2). Chrome-local glass from R0 tokens only, in this one
    place, until reviewed R1 primitives swap in at integration; class names
    deliberately avoid R1's. Never clear where text must read. */
-.chrome-glass, .chrome-circle::before, .feed-capsules button::before {
+.chrome-glass, .chrome-circle::before {
   /* 86% floor: text-2 keeps 4.5:1 over black or white media in every
      theme (computed in design-r2-chrome.test.ts, not eyeballed). The
      glass, frost and edge vars are set opaque in one place each
@@ -273,8 +273,8 @@
 .chrome-circle::before {
   content: ""; position: absolute; inset: 2px; z-index: -1; border-radius: 999px;
 }
-/* Neutral, never white-on-accent (3.23:1, and the accent shade is still
-   Andrei's open decision): text-1 on canvas text is 13.9:1 or better. */
+/* Neutral, never white-on-accent (3.23:1; filled buttons use Andrei's
+   --action-fill): text-1 on canvas text is 13.9:1 or better. */
 .chrome-badge, .nav-badge {
   display: grid; place-items: center; border-radius: 999px;
   background: var(--text-1); color: var(--canvas);
@@ -378,36 +378,38 @@ kbd {
 .feed-capsule svg { flex: none; transition: transform var(--motion-calm) var(--ease); }
 .feed-capsule svg.flipped { transform: rotate(180deg); }
 @keyframes capsule-in { from { opacity: 0; transform: scale(0.92); } }
+/* Narrow and scrolled: out of flow below the bar, so the one logo, the
+   sidebar trigger and the actions keep their exact places. */
+.feed-capsule.below { position: absolute; z-index: 2; top: calc(100% + 6px); inset-inline-start: 12px; }
+@media (max-width: 430px) { .centre-head .liquid-picker { top: calc(100% + 56px); } }
 .feed-row {
   position: relative; display: flex; align-items: center; gap: 6px;
-  padding: 4px 4px 4px 18px;
+  padding: 4px 12px 4px 9px;
 }
-[dir="rtl"] .feed-row { padding: 4px 18px 4px 4px; }
-.feed-capsules {
-  display: flex; gap: 6px; min-width: 0; flex: 1;
+[dir="rtl"] .feed-row { padding: 4px 9px 4px 12px; }
+/* Plain text, not buttons (Andrei 2026-12-16): no capsule, background,
+   border, radius, shadow or glass. Semantic buttons keep 44px targets,
+   the global focus ring and aria-current; selection is text-1 plus one
+   accent underline mark, at one weight so choosing never shifts a name. */
+.feed-names {
+  display: flex; gap: 2px; min-width: 0; flex: 1;
   overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
 }
-.feed-capsules::-webkit-scrollbar { display: none; }
-.feed-capsules button {
-  position: relative; isolation: isolate; flex: none;
-  height: var(--target); padding: 0 11px; border-radius: 999px;
-  background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none;
+.feed-names::-webkit-scrollbar { display: none; }
+.feed-names button {
+  position: relative; flex: none; height: var(--target); padding: 0 9px;
+  border: 0; border-radius: 0; background: none; box-shadow: none;
   color: var(--text-2); font-size: 0.9375rem; font-weight: 600; white-space: nowrap;
 }
-.feed-capsules button::before {
-  content: ""; position: absolute; inset: 3px 0; z-index: -1; border-radius: 999px;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35),
-    inset 0 0 0 0.7px color-mix(in srgb, var(--text-1) 8%, transparent);
+.feed-names button:hover, .feed-names button.on { color: var(--text-1); }
+.feed-names button.on::after {
+  content: ""; position: absolute; inset-inline: 9px; bottom: 5px;
+  height: 3px; border-radius: 999px; background: var(--accent);
 }
-/* Selection is neutral primary, native 7-9%; accent stays a mark
-   (badge, dot, check), never a teal wash across the capsule. */
-.feed-capsules button, .chrome-circle { transition: color var(--motion-calm) var(--ease), transform var(--motion-calm) var(--ease); }
-.feed-capsules button:active, .chrome-circle:active, .tab-cell:active { transform: scale(0.96); }
-.feed-capsules button.on { color: var(--text-1); font-weight: 600; }
-.feed-capsules button.on::before {
-  background: var(--glass-on, color-mix(in srgb, var(--text-1) 9%, color-mix(in srgb, var(--surface) 88%, transparent)));
-}
-.filters-button { position: relative; }
+.feed-names button, .chrome-circle { transition: color var(--motion-calm) var(--ease), transform var(--motion-calm) var(--ease); }
+.chrome-circle:active, .tab-cell:active { transform: scale(0.96); }
+/* Glass makes a stacking context; lift it so its menu paints over the composer. */
+.feed-tools { position: relative; z-index: 10; }
 .filter-dot {
   position: absolute; top: 5px; inset-inline-end: 5px;
   width: 7px; height: 7px; border-radius: 999px; background: var(--accent);
@@ -472,18 +474,18 @@ kbd {
 .tab-bar { display: none; }
 
 /* Composer prompt and frameless feed (R2 native numbers) */
-/* Native HomeComposerPrompt, restored (Andrei 2026-12-16: borderless,
-   morph open from the pill, not jump): elevated fill, radius 22, no
-   border, shadow or glass, 10 leading / 6 trailing / 6 vertical, 36
-   identity, 44 minimum. Logical padding, so RTL keeps the avatar edge.
-   The shared view-transition name is the morph: this pill and the compose
-   surface are the same element to the browser (Shell openComposer). */
+/* Home composer prompt (Andrei 2026-12-16: no card, no background, no
+   border; morph open, not jump): transparent, square, shadowless and
+   glassless, 36 identity, 44 minimum. Logical padding, so RTL keeps the
+   avatar edge. The shared view-transition name is the morph: this prompt
+   and the compose surface are the same element to the browser (Shell
+   openComposer); the opaque compose rect grows from this rect. */
 .composer-prompt {
   display: flex; align-items: center; gap: 10px;
   width: calc(100% - 36px); min-height: 52px; margin: 8px 18px 4px;
   padding-block: 6px; padding-inline: 10px 14px;
-  border: 0; border-radius: var(--radius-panel);
-  background: var(--elevated); color: var(--text-2); text-align: start;
+  border: 0; border-radius: 0;
+  background: none; color: var(--text-2); text-align: start;
 }
 .composer-prompt, .compose-morph { view-transition-name: composer; }
 ::view-transition-group(composer) { animation-duration: var(--motion-standard); animation-timing-function: var(--ease); }
@@ -1193,11 +1195,9 @@ kbd {
 
 @media (prefers-reduced-transparency: reduce) {
   :root { --glass-fill: var(--surface); --glass-filter: none; --frost-fill: var(--canvas);
-    --glass-on: color-mix(in srgb, var(--text-1) 9%, var(--surface));
     --edge-mask: none; --edge-overhang: 0; }
 }
 :root[data-reduce-transparency] { --glass-fill: var(--surface); --glass-filter: none; --frost-fill: var(--canvas);
-    --glass-on: color-mix(in srgb, var(--text-1) 9%, var(--surface));
     --edge-mask: none; --edge-overhang: 0; }
 
 /* Increased contrast must at least tie the theme selectors in tokens.css:
@@ -1219,10 +1219,8 @@ kbd {
 /* Sibling rules, so the R0 contract pair above stays exactly the pair its
    test pins. Plain :root is enough here: no theme sets these vars. */
 @media (prefers-contrast: more) { :root { --glass-fill: var(--surface); --glass-filter: none; --frost-fill: var(--canvas);
-    --glass-on: color-mix(in srgb, var(--text-1) 9%, var(--surface));
     --edge-mask: none; --edge-overhang: 0; } }
 :root[data-increase-contrast] { --glass-fill: var(--surface); --glass-filter: none; --frost-fill: var(--canvas);
-    --glass-on: color-mix(in srgb, var(--text-1) 9%, var(--surface));
     --edge-mask: none; --edge-overhang: 0; }
 
 /* ---- web v2: real brand, workspace, density, direction ----------------- */
@@ -1274,8 +1272,7 @@ kbd {
   .shell.collapsed { grid-template-columns: 82px minmax(0, var(--readable)); }
 }
 
-/* Filters menu beside the glass capsules. */
-.feed-filters { position: relative; display: flex; flex: none; }
+/* Filters menu from the shared Filters and + glass control. */
 .filter-menu {
   position: absolute; z-index: var(--z-menu); top: calc(100% + 8px); inset-inline-end: 0;
   width: min(300px, 86vw); display: grid; gap: 6px; padding: 16px;
@@ -1429,8 +1426,8 @@ button.v3-card:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--sepa
 :root[data-reduce-motion] .liquid-picker{animation:none}
 /* The in-app setting stops the same chrome motion the OS setting does:
    tab-bar slide, active scale, capsule and chevron transitions. */
-:root[data-reduce-motion] :is(.tab-bar,.feed-capsules button,.chrome-circle,.tab-cell,.feed-capsule svg,summary::after){transition:none}
-:root[data-reduce-motion] :is(.feed-capsules button,.chrome-circle,.tab-cell):active{transform:none}
+:root[data-reduce-motion] :is(.tab-bar,.feed-names button,.chrome-circle,.tab-cell,.feed-capsule svg,summary::after){transition:none}
+:root[data-reduce-motion] :is(.feed-names button,.chrome-circle,.tab-cell):active{transform:none}
 :root[data-reduce-motion] .feed-capsule{animation:sidebar-in .2s ease}
 
 :root[data-increase-contrast] .chrome-glass {
@@ -1443,6 +1440,5 @@ button.v3-card:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--sepa
    the frost or the glass (the fixture shots showed exactly that). */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root { --glass-fill: var(--surface); --glass-filter: none; --frost-fill: var(--canvas);
-    --glass-on: color-mix(in srgb, var(--text-1) 9%, var(--surface));
     --edge-mask: none; --edge-overhang: 0; }
 }

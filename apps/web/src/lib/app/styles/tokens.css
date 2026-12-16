@@ -8,12 +8,14 @@
    Material/glass is reserved for shell chrome and presentations; content
    uses stable surfaces and the feed stays frameless. Accent #369caa marks
    selection, focus, progress and links — it is not a blanket recolour.
-   White on accent is 3.23:1, so no filled-action shade is invented here:
-   that accessible shade is Andrei's decision, approved once. */
+   White on accent is 3.23:1, so filled buttons use Andrei's chosen
+   shade C, #29757F (2026-12-16; white on it is 5.32:1). The accent
+   itself stays untouched for marks. */
 
 :root {
   --accent: #369caa;
   --accent-strong: #2b7f8c;
+  --action-fill: #29757f;
   --on-accent: #fff;
   --white: #fff;
   --black: #000;
