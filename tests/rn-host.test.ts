@@ -2098,3 +2098,113 @@ test("backend failures cross only as a known host error code", async () => {
     errorWire("BACKEND_NOT_FOUND"),
   );
 });
+
+test("mounted surface captures its session and watchdog at mount", async () => {
+  // The URL and title are consumed during mount, but the message, load,
+  // watchdog and teardown paths re-read the caller's options object.
+  // Mutating it afterwards therefore handed this frame a replacement
+  // session's token context, dispatched its requests to that session,
+  // and revoked the replacement instead of the mounted surface --
+  // exactly the later-mutation widening BridgeSession and the shell
+  // backend already refuse. The mounted surface keeps the session and
+  // watchdog callback it was mounted with; their own state stays live.
+  let listener: ((event: unknown) => void) | undefined;
+  let onLoad: (() => void) | undefined;
+  const sent: { data: unknown; origin: string }[] = [];
+  const frameWindow = {
+    postMessage: (data: unknown, origin: string) => void sent.push({ data, origin }),
+  };
+  const iframe = {
+    title: "",
+    referrerPolicy: "",
+    src: "",
+    style: { cssText: "" },
+    contentWindow: frameWindow,
+    setAttribute: () => {},
+    addEventListener: (_type: string, fn: () => void) => void (onLoad = fn),
+    remove: () => {},
+  };
+  for (const [name, value] of [
+    ["location", { origin: "https://app.modula.digital" }],
+    ["document", { createElement: () => iframe }],
+    ["window", {
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => {},
+    }],
+  ] as const) {
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+  try {
+    const { session } = makeSession();
+    const replacement = makeSession({ surfaceToken: "b".repeat(64) }).session;
+    const options = {
+      url: "https://modules.modula.digital/x",
+      session,
+      title: "Diagnostic",
+    };
+    const mounted = mountContribution(
+      { appendChild: () => {} } as unknown as HTMLElement,
+      options,
+    );
+    options.session = replacement;
+    if (!onLoad || !listener) throw new Error("host never listened for the surface");
+    onLoad();
+    assert.equal(sent.length, 1);
+    assert.equal(
+      (sent[0]?.data as { context: { surfaceToken: string } }).context.surfaceToken,
+      TOKEN,
+    );
+    const port = {
+      replies: [] as unknown[],
+      closed: false,
+      postMessage: (value: unknown) => void port.replies.push(value),
+      close: () => void (port.closed = true),
+    };
+    listener({
+      origin: "https://modules.modula.digital",
+      source: frameWindow,
+      data: wire("diagnostics.ready"),
+      ports: [port],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(port.replies, [replyWire()]);
+    assert.equal(session.ready, true);
+    assert.equal(replacement.ready, false);
+    mounted.teardown();
+    assert.equal(session.isLive(), false);
+    assert.equal(replacement.isLive(), true);
+
+    // The watchdog is captured with the session: a replacement callback
+    // installed after mount is not called, and the mounted session, not
+    // its replacement, is the one revoked.
+    const watched = makeSession().session;
+    const watchedReplacement = makeSession({ surfaceToken: "c".repeat(64) }).session;
+    let originalFired = false;
+    let replacementFired = false;
+    const watchedOptions = {
+      url: "https://modules.modula.digital/x",
+      session: watched,
+      title: "Diagnostic",
+      readyWatchdogMs: 1,
+      onWatchdog: () => void (originalFired = true),
+    };
+    const late = mountContribution(
+      { appendChild: () => {} } as unknown as HTMLElement,
+      watchedOptions,
+    );
+    watchedOptions.session = watchedReplacement;
+    watchedOptions.onWatchdog = () => void (replacementFired = true);
+    for (let attempt = 0; attempt < 100 && !originalFired && !replacementFired; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(originalFired, true);
+    assert.equal(replacementFired, false);
+    assert.equal(watched.isLive(), false);
+    assert.equal(watchedReplacement.isLive(), true);
+    late.teardown();
+  } finally {
+    for (const name of ["location", "document", "window"]) {
+      Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});

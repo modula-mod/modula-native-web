@@ -144,6 +144,20 @@ export interface MountedSurface {
 
 export function mountContribution(container: HTMLElement, options: MountOptions): MountedSurface {
   const url = validateContributionUrl(options.url, location.origin);
+  // Captured at mount, never re-read from the caller's object: the URL
+  // and title are consumed here, but the message, load, watchdog and
+  // teardown paths run later, so mutating options afterwards must not
+  // hand this frame a replacement session's token context, dispatch its
+  // requests to that session, or revoke the replacement instead of the
+  // mounted surface -- exactly as BridgeSession and the shell backend
+  // snapshot what they were built with. The watchdog callback keeps the
+  // this a method call gave it, binding through Function.prototype.bind
+  // so a custom own bind cannot replace it. Their own state stays live.
+  const session = options.session;
+  const watchdogHandler = options.onWatchdog;
+  const onWatchdog = watchdogHandler
+    ? (Function.prototype.bind.call(watchdogHandler, options) as () => void)
+    : undefined;
   const iframe = document.createElement("iframe");
   iframe.title = options.title;
   iframe.setAttribute("sandbox", SANDBOX);
@@ -168,7 +182,7 @@ export function mountContribution(container: HTMLElement, options: MountOptions)
     }
     const port = event.ports[0];
     if (!port) return;
-    void options.session
+    void session
       .handle(event.data)
       .then((wire) => {
         if (!torn) port.postMessage(wire);
@@ -189,17 +203,17 @@ export function mountContribution(container: HTMLElement, options: MountOptions)
     // the ready watchdog or teardown is a dead surface, and it is
     // handed no token again. The check does not renew the idle clock.
     // A reload of a live surface still gets its context.
-    if (torn || !options.session.isLive()) return;
+    if (torn || !session.isLive()) return;
     iframe.contentWindow?.postMessage(
-      { type: CONTEXT_MESSAGE, context: options.session.context() },
+      { type: CONTEXT_MESSAGE, context: session.context() },
       url.origin,
     );
   });
 
   const watchdog = setTimeout(() => {
-    if (!torn && !options.session.ready) {
-      options.session.revoke();
-      options.onWatchdog?.();
+    if (!torn && !session.ready) {
+      session.revoke();
+      onWatchdog?.();
     }
   }, options.readyWatchdogMs ?? LIMITS.readyWatchdogMs);
 
@@ -212,7 +226,7 @@ export function mountContribution(container: HTMLElement, options: MountOptions)
       if (torn) return;
       torn = true;
       clearTimeout(watchdog);
-      options.session.revoke();
+      session.revoke();
       window.removeEventListener("message", onMessage);
       iframe.remove();
     },
