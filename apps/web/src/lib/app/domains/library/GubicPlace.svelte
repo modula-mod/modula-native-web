@@ -1,5 +1,6 @@
 <script lang="ts">
-  // Gubic on the web: Discover and Library, native rows, and nothing that
+  // Gubic on the web: Discover, Library and your achievements, native
+  // rows, and nothing that
   // pretends a game runs here. No Play, no install, no lobby, no session,
   // no price, no bundled sample (that is native code, not a web runtime),
   // and no Create tab — creating and submitting games is not on the web.
@@ -10,7 +11,8 @@
   import { appErrorMessage } from "../../api";
   import { createRequestSequencer } from "../../requests";
   import type { Gubic } from "../../v3";
-  import { gubicFilterEmpty, libraryStats, type GubicApi, type GubicLibraryRow } from "./hub";
+  import { achievementWhen, gubicFilterEmpty, libraryStats,
+    type GubicAchievements, type GubicApi, type GubicLibraryRow } from "./hub";
 
   let { gubic, api }: { gubic: Gubic; api: GubicApi } = $props();
   let tab = $state<"discover" | "library">("discover");
@@ -22,6 +24,15 @@
   let busy = $state("");
   let confirming = $state(""); // gameId awaiting a remove confirm
   const requests = createRequestSequencer();
+  let achievements = $state<GubicAchievements | null>(null);
+  let achievementsError = $state("");
+  const achievementRequests = createRequestSequencer();
+  // Titles only from games already loaded here; an unknown gameId is
+  // shown as itself, never claimed unlisted and never fetched per row.
+  const gameTitles = $derived(new Map([
+    ...gubic.games.map((g) => [g.gameId, g.title] as const),
+    ...(library ?? []).flatMap((r) => r.game ? [[r.gameId, r.game.title] as const] : []),
+  ]));
 
   const shown = $derived(gubic.games.filter((g) =>
     (!category || g.categories.includes(category))
@@ -33,7 +44,18 @@
     try { const rows = await api.library(); if (current()) library = rows; }
     catch (e) { if (current()) libraryError = appErrorMessage(e); }
   }
-  function openLibrary() { tab = "library"; if (library === null && !libraryError) void loadLibrary(); }
+  async function loadAchievements() {
+    const current = achievementRequests.begin(); achievementsError = "";
+    try { const rows = await api.achievements(); if (current()) achievements = rows; }
+    catch (e) { if (current()) achievementsError = appErrorMessage(e); }
+  }
+  // Each read keeps its own state: a failed library never blanks the
+  // achievements, and a failed achievements read never blanks the library.
+  function openLibrary() {
+    tab = "library";
+    if (library === null && !libraryError) void loadLibrary();
+    if (achievements === null && !achievementsError) void loadAchievements();
+  }
 
   async function act(row: GubicLibraryRow, run: () => Promise<unknown>, after: () => void) {
     if (busy) return; busy = row.gameId; actionError = "";
@@ -44,7 +66,7 @@
   const patch = (row: GubicLibraryRow, p: { favourite?: boolean; hidden?: boolean }) =>
     act(row, () => api.setLibrary(row.gameId, p),
       () => (library = (library ?? []).map((x) => x.gameId === row.gameId ? { ...x, ...p } : x)));
-  onMount(() => () => { requests.begin(); });
+  onMount(() => () => { requests.begin(); achievementRequests.begin(); });
 </script>
 
 <section class="gubic" aria-label="Gubic">
@@ -164,6 +186,36 @@
       </ul>
       <p class="note">Play counts are app history. Removing a game deletes its library row,
         play count and app history, and keeps its achievements.</p>
+    {/if}
+    <h4>Your most recent achievements</h4>
+    {#if achievementsError}
+      <SectionState kind="error" title="Your achievements did not load"
+        message={achievementsError} retry={loadAchievements} />
+    {:else if achievements === null}
+      <SectionState kind="loading" rows={2} loadingLabel="Loading your achievements" />
+    {:else if !achievements.items.length}
+      <SectionState kind="empty" title="No achievements yet"
+        message="Achievements you earn in the app will live here. Nothing plays in this browser yet." />
+    {:else}
+      <p class="note">{achievements.totalPoints} achievement
+        {achievements.totalPoints === 1 ? "point" : "points"} in all, for your account.
+        Achievement points are not money or a balance. This list is the most recent the
+        server sent, at most 200; the total covers every achievement, including any not
+        listed here.</p>
+      <ul class="rows">
+        {#each achievements.items as a, i (`${a.gameId}:${a.key}:${i}`)}
+          <li class="row">
+            <span class="art" aria-hidden="true"><Icon name="spark" size={24} /></span>
+            <span class="words">
+              <strong dir="auto">{a.title}</strong>
+              <small dir="auto">{[gameTitles.get(a.gameId) ?? `Game ${a.gameId}`,
+                `${a.points} achievement ${a.points === 1 ? "point" : "points"}`,
+                achievementWhen(a.unlockedAt) ? `Unlocked ${achievementWhen(a.unlockedAt)}` : ""]
+                .filter(Boolean).join(" · ")}</small>
+            </span>
+          </li>
+        {/each}
+      </ul>
     {/if}
   {/if}
 </section>

@@ -187,11 +187,44 @@ export function libraryStats(r: GubicLibraryRow): string {
   return parts.join(" · ") || "In your library";
 }
 
+// --- My achievements (gubic/play-service.ts, fd79f336) -----------------------
+// GET /v1/gubic/me/achievements, bearer required, no query: account-level,
+// at most the 200 most recent unlocks in server order, no cursor and no
+// truncation flag. totalPoints covers every unlock, retired definitions
+// included, so it is kept exactly as sent and never recomputed from the
+// rows. Rows carry no game title, description or hidden flag: the surface
+// joins titles only from games already loaded and otherwise shows the
+// gameId, which proves nothing about whether the game is still listed.
+// Points are achievement points only, never money or a spendable balance.
+export interface GubicAchievement {
+  gameId: string; key: string; title: string; points: number; unlockedAt: string;
+}
+export interface GubicAchievements { totalPoints: number; items: GubicAchievement[] }
+export const normalizeGubicAchievements = (v: unknown): GubicAchievements => {
+  const r = row(v);
+  return {
+    totalPoints: num(r.totalPoints),
+    items: rows(r.items).map((a) => ({
+      gameId: str(a.gameId) ?? "", key: str(a.key) ?? "", title: str(a.title) ?? "",
+      points: num(a.points), unlockedAt: str(a.unlockedAt) ?? "",
+    })).filter((a) => a.gameId && a.key && a.title && a.unlockedAt),
+  };
+};
+/** A real unlock date in words, or nothing for a date that does not parse. */
+export function achievementWhen(iso: string): string {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? ""
+    : new Intl.DateTimeFormat("en-GB",
+        { day: "numeric", month: "short", year: "numeric" }).format(at);
+}
+
 export function createGubicApi(session: SessionLike) {
   const send = (p: string, method: string, body?: unknown) =>
     session.authedFetch(p, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   return {
     library: async () => normalizeGubicLibrary(await session.authedJson<unknown>("/v1/gubic/library")),
+    achievements: async () => normalizeGubicAchievements(
+      await session.authedJson<unknown>("/v1/gubic/me/achievements")),
     setLibrary: (gameId: string, patch: { favourite?: boolean; hidden?: boolean }) =>
       send(`/v1/gubic/library/${enc(gameId)}`, "PUT", patch),
     removeFromLibrary: (gameId: string) => send(`/v1/gubic/library/${enc(gameId)}`, "DELETE"),

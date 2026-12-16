@@ -4,9 +4,10 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { Installed, Product } from "../apps/web/src/lib/app/api";
 import {
-  catalogueEmpty, createGubicApi, createHubDetailApi, discoverSections, gubicDoorNote,
-  gubicFilterEmpty, hubRail, isVerified, libraryStats,
-  normalizeGubicLibrary, normalizeRelationships, productInitial, sortProducts,
+  achievementWhen, catalogueEmpty, createGubicApi, createHubDetailApi, discoverSections,
+  gubicDoorNote, gubicFilterEmpty, hubRail, isVerified, libraryStats,
+  normalizeGubicAchievements, normalizeGubicLibrary, normalizeRelationships,
+  productInitial, sortProducts,
 } from "../apps/web/src/lib/app/domains/library/hub";
 
 const p = (moduleId: string, productKind = "module", installable = true, extra: Partial<Product> = {}): Product => ({
@@ -179,4 +180,42 @@ test("relationships API is one encoded read of the canonical id, nothing else", 
   assert.match(hub, /not a promise it will work on the web, and nothing installs or runs here/);
   assert.match(hub, /No published release is listed for this now/);
   assert.doesNotMatch(hub, /relatedRows[\s\S]{0,600}<a /);
+});
+
+test("my achievements: server order and total kept, never recomputed", () => {
+  const a = normalizeGubicAchievements({ totalPoints: 500, items: [
+    { gameId: "gone", key: "first", title: "First light", points: 10,
+      unlockedAt: "2026-12-02T12:00:00Z" },
+    { gameId: "lantern", key: "keeper", title: "Keeper", points: 1,
+      unlockedAt: "2026-12-01T12:00:00Z" },
+    { gameId: "x", key: "", title: "Dropped", points: 5, unlockedAt: "2026-12-01T12:00:00Z" },
+  ] });
+  // Most recent first exactly as sent; 500 is not the 11 points listed,
+  // because the total covers unlocks beyond the 200 rows the server sends.
+  assert.equal(a.totalPoints, 500);
+  assert.deepEqual(a.items.map((x) => x.key), ["first", "keeper"]);
+  assert.deepEqual(normalizeGubicAchievements({ totalPoints: 0, items: [] }),
+    { totalPoints: 0, items: [] });
+  assert.match(achievementWhen("2026-12-01T12:00:00Z"), /2026/);
+  assert.equal(achievementWhen("not a date"), "");
+});
+
+test("my achievements API is one account read; surface stays honest", async () => {
+  const calls: string[] = [];
+  const api = createGubicApi({
+    authedJson: async <T>(path: string) => { calls.push(`GET ${path}`);
+      return { totalPoints: 0, items: [] } as T; },
+    authedFetch: async () => { throw new Error("no write in this slice"); },
+  });
+  assert.deepEqual(await api.achievements(), { totalPoints: 0, items: [] });
+  assert.deepEqual(calls, ["GET /v1/gubic/me/achievements"]);
+  const gubic = readFileSync("apps/web/src/lib/app/domains/library/GubicPlace.svelte", "utf8");
+  assert.match(gubic, /Your most recent achievements/);
+  assert.match(gubic, /at most 200; the total covers every achievement/);
+  assert.match(gubic, /Achievement points are not money or a balance/);
+  assert.match(gubic, /gameTitles\.get\(a\.gameId\) \?\? `Game \$\{a\.gameId\}`/);
+  assert.match(gubic, /Your achievements did not load/);
+  // Own sequencer, loaded on open beside the library, never polled.
+  assert.match(gubic, /const achievementRequests = createRequestSequencer\(\);/);
+  assert.doesNotMatch(gubic, /setInterval|setTimeout/);
 });
