@@ -5,8 +5,9 @@ import test from "node:test";
 import type { Installed, Product } from "../apps/web/src/lib/app/api";
 import {
   achievementWhen, catalogueEmpty, createGubicApi, createHubDetailApi, discoverSections,
-  gubicDoorNote, gubicFilterEmpty, hubRail, isVerified, libraryStats,
-  normalizeGubicAchievements, normalizeGubicLibrary, normalizeRelationships,
+  gameAvailability, gubicDoorNote, gubicFilterEmpty, hubRail, isVerified, libraryStats,
+  normalizeGubicAchievements, normalizeGubicGameDetail, normalizeGubicLibrary,
+  normalizeRelationships,
   productInitial, sortProducts,
 } from "../apps/web/src/lib/app/domains/library/hub";
 
@@ -217,5 +218,58 @@ test("my achievements API is one account read; surface stays honest", async () =
   assert.match(gubic, /Your achievements did not load/);
   // Own sequencer, loaded on open beside the library, never polled.
   assert.match(gubic, /const achievementRequests = createRequestSequencer\(\);/);
+  assert.doesNotMatch(gubic, /setInterval|setTimeout/);
+});
+
+test("game detail: bare listing kept, machinery and guesses dropped", () => {
+  const d = normalizeGubicGameDetail({
+    gameId: "lantern", title: "Lantern", description: "A quiet fixture game.",
+    publisher: { publisherId: "works", displayName: "Lantern Works", verified: true },
+    origin: "independent-publisher", genre: "Puzzle",
+    categories: ["Calm", "Puzzle"],
+    runtime: { category: "html5-javascript", engine: null, streamed: false },
+    bridge: { version: 1, capabilities: ["lifecycle"] },
+    release: { releaseId: "r1", version: "1.2.0", channel: "stable",
+      publishedAt: "2026-12-01T12:00:00Z" },
+    compatibility: { platforms: ["ios"] },
+    sizes: { downloadBytes: 1234, installedSizeEstimateBytes: 5678, nativeCacheBytes: null },
+    ageClassification: { rating: "12+" }, availability: "coming-soon",
+    publicationStatus: "published", featured: true, featuredRank: 1,
+    presentation: { screenshots: [{ url: "/fixture.png" }] },
+    trust: { verified: true, releaseSha256: "deadbeef", signatureState: "signed" },
+  });
+  assert.deepEqual(d, { gameId: "lantern", title: "Lantern",
+    description: "A quiet fixture game.", publisherName: "Lantern Works",
+    publisherVerified: true, genre: "Puzzle", categories: ["Calm", "Puzzle"],
+    availability: "coming-soon", version: "1.2.0",
+    publishedAt: "2026-12-01T12:00:00Z" });
+  // No Featured, bridge, sizes, age guess, art or trust machinery survives.
+  assert.ok(!JSON.stringify(d).match(/featured|bridge|downloadBytes|12\+|deadbeef|screenshots|ios/));
+  assert.equal(normalizeGubicGameDetail({ title: "No id" }), null);
+  assert.equal(normalizeGubicGameDetail({ gameId: "x" }), null);
+  assert.equal(gameAvailability("available"), "Listed as available");
+  assert.equal(gameAvailability("region-restricted"), "Region restricted");
+  assert.equal(gameAvailability("something-new"), "");
+});
+
+test("game detail API is one encoded read; surface never promises play", async () => {
+  const calls: string[] = [];
+  const api = createGubicApi({
+    authedJson: async <T>(path: string) => { calls.push(`GET ${path}`);
+      return { gameId: "a b", title: "A B" } as T; },
+    authedFetch: async () => { throw new Error("no write in this slice"); },
+  });
+  assert.equal((await api.game("a b")).title, "A B");
+  assert.deepEqual(calls, ["GET /v1/gubic/games/a%20b"]);
+  const gubic = readFileSync("apps/web/src/lib/app/domains/library/GubicPlace.svelte", "utf8");
+  assert.match(gubic, /const detailRequests = createRequestSequencer\(\);/);
+  assert.match(gubic, /This game did not load/);
+  assert.match(gubic, /carries\s+no account or identity state/);
+  assert.match(gubic, /never means a game can be\s+played here/);
+  assert.match(gubic, /has not written a description/);
+  // Doors only where a listed game already loaded; no play-shaped door.
+  assert.match(gubic, /aria-label="Details for \{g\.title\}"/);
+  assert.match(gubic, /aria-label="Details for \{r\.game\.title\}"/);
+  assert.doesNotMatch(gubic, />\s*(Play|Continue|Resume|Install|Download|Join|Open game)\s*</);
   assert.doesNotMatch(gubic, /setInterval|setTimeout/);
 });

@@ -9,7 +9,7 @@
 // are earned by count alone and every product appears exactly once.
 import type { Installed, Product, SessionLike } from "../../api";
 import { normalizeGubicGame, type GubicGame } from "../../v3";
-import { bool, enc, num, row, rows, str } from "../contract";
+import { bool, enc, num, row, rows, str, strings } from "../contract";
 
 /** Native kind rail, stable and complete. Games are Gubic (its own place,
  *  under the existing capability gate), so "game" is not a chip. Empty
@@ -218,6 +218,48 @@ export function achievementWhen(iso: string): string {
         { day: "numeric", month: "short", year: "numeric" }).format(at);
 }
 
+// --- Game detail (modules/gubic-service.ts, fd79f336) ------------------------
+// GET /v1/gubic/games/:gameId, no query: the bare published summary and
+// nothing more — no ratings, reviews, player counts or release notes exist
+// in this read, and not in the published/verified set is a 404, so there is
+// no empty detail. Registry off is a 403 first. The listing carries no
+// account or identity state. Dropped unread here: featured and its rank (no
+// Featured shelf is derived on the web), bridge machinery, raw compatibility
+// and age records (no keys are guaranteed, so no age rating or platform list
+// is guessed), sizes (never a web download or install), presentation art (no
+// proven media seam in this place) and the trust block beyond the publisher's
+// own verified flag. Availability is the server's listing label only: an
+// available game still does not install or run in this browser.
+export interface GubicGameDetail {
+  gameId: string; title: string; description: string;
+  publisherName: string; publisherVerified: boolean;
+  genre: string; categories: string[]; availability: string;
+  version: string; publishedAt: string | null;
+}
+export const normalizeGubicGameDetail = (v: unknown): GubicGameDetail | null => {
+  const r = row(v), publisher = row(r.publisher), release = row(r.release);
+  const gameId = str(r.gameId) ?? "", title = str(r.title) ?? "";
+  if (!gameId || !title) return null;
+  return {
+    gameId, title,
+    description: typeof r.description === "string" ? r.description : "",
+    publisherName: str(publisher.displayName) ?? "",
+    publisherVerified: bool(publisher.verified),
+    genre: str(r.genre) ?? "", categories: strings(r.categories),
+    availability: str(r.availability) ?? "",
+    version: str(release.version) ?? "",
+    publishedAt: str(release.publishedAt) ?? null,
+  };
+};
+/** The four listing labels the handler sends, in words; anything else is
+ *  omitted rather than printed raw or guessed at. */
+export const gameAvailability = (availability: string): string => ({
+  "available": "Listed as available",
+  "coming-soon": "Coming soon",
+  "unavailable": "Listed, but not available right now",
+  "region-restricted": "Region restricted",
+}[availability] ?? "");
+
 export function createGubicApi(session: SessionLike) {
   const send = (p: string, method: string, body?: unknown) =>
     session.authedFetch(p, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -225,6 +267,14 @@ export function createGubicApi(session: SessionLike) {
     library: async () => normalizeGubicLibrary(await session.authedJson<unknown>("/v1/gubic/library")),
     achievements: async () => normalizeGubicAchievements(
       await session.authedJson<unknown>("/v1/gubic/me/achievements")),
+    // Read fresh on open, never polled; a record this page cannot read is
+    // an error, never an empty game.
+    game: async (gameId: string): Promise<GubicGameDetail> => {
+      const detail = normalizeGubicGameDetail(
+        await session.authedJson<unknown>(`/v1/gubic/games/${enc(gameId)}`));
+      if (!detail) throw new Error("modula sent a game record this page could not read.");
+      return detail;
+    },
     setLibrary: (gameId: string, patch: { favourite?: boolean; hidden?: boolean }) =>
       send(`/v1/gubic/library/${enc(gameId)}`, "PUT", patch),
     removeFromLibrary: (gameId: string) => send(`/v1/gubic/library/${enc(gameId)}`, "DELETE"),

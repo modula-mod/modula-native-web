@@ -11,8 +11,9 @@
   import { appErrorMessage } from "../../api";
   import { createRequestSequencer } from "../../requests";
   import type { Gubic } from "../../v3";
-  import { achievementWhen, gubicFilterEmpty, libraryStats,
-    type GubicAchievements, type GubicApi, type GubicLibraryRow } from "./hub";
+  import { achievementWhen, gameAvailability, gubicFilterEmpty, libraryStats,
+    type GubicAchievements, type GubicApi, type GubicGameDetail,
+    type GubicLibraryRow } from "./hub";
 
   let { gubic, api }: { gubic: Gubic; api: GubicApi } = $props();
   let tab = $state<"discover" | "library">("discover");
@@ -27,6 +28,13 @@
   let achievements = $state<GubicAchievements | null>(null);
   let achievementsError = $state("");
   const achievementRequests = createRequestSequencer();
+  // One game listing at a time, read fresh from the row that opened it,
+  // with its own sequencer: a failed detail never blanks the games or the
+  // library behind it, and a stale answer never lands on a newer game.
+  let detailId = $state("");
+  let detail = $state<GubicGameDetail | null>(null);
+  let detailError = $state("");
+  const detailRequests = createRequestSequencer();
   // Titles only from games already loaded here; an unknown gameId is
   // shown as itself, never claimed unlisted and never fetched per row.
   const gameTitles = $derived(new Map([
@@ -66,7 +74,16 @@
   const patch = (row: GubicLibraryRow, p: { favourite?: boolean; hidden?: boolean }) =>
     act(row, () => api.setLibrary(row.gameId, p),
       () => (library = (library ?? []).map((x) => x.gameId === row.gameId ? { ...x, ...p } : x)));
-  onMount(() => () => { requests.begin(); achievementRequests.begin(); });
+  async function loadDetail(gameId: string) {
+    detailId = gameId; detail = null; detailError = "";
+    const current = detailRequests.begin();
+    try { const game = await api.game(gameId); if (current()) detail = game; }
+    catch (e) { if (current()) detailError = appErrorMessage(e); }
+  }
+  function closeDetail() {
+    detailRequests.begin(); detailId = ""; detail = null; detailError = "";
+  }
+  onMount(() => () => { requests.begin(); achievementRequests.begin(); detailRequests.begin(); });
 </script>
 
 <section class="gubic" aria-label="Gubic">
@@ -79,6 +96,54 @@
     </div>
   </header>
 
+  {#if detailId}
+    <p><button type="button" class="quiet" onclick={closeDetail}>
+      Back to {tab === "library" ? "your library" : "games"}</button></p>
+    {#if detailError}
+      <SectionState kind="error" title="This game did not load" message={detailError}
+        retry={() => loadDetail(detailId)} />
+    {:else if detail === null}
+      <SectionState kind="loading" rows={3} loadingLabel="Loading this game" />
+    {:else}
+      <section class="gubic" aria-label="Game details">
+        <header class="head">
+          <span class="mark" aria-hidden="true"><Icon name="spark" size={30} /></span>
+          <div>
+            <h4 dir="auto">{detail.title}</h4>
+            <p>{[detail.genre, detail.publisherName,
+              detail.publisherVerified ? "Verified publisher" : ""]
+              .filter(Boolean).join(" · ") || "Game"}</p>
+          </div>
+        </header>
+        {#if detail.description}
+          <p dir="auto">{detail.description}</p>
+        {:else}
+          <p class="note">The publisher has not written a description for this game.</p>
+        {/if}
+        <ul class="rows">
+          {#if gameAvailability(detail.availability)}
+            <li class="row"><span class="words"><strong>Listing</strong>
+              <small>{gameAvailability(detail.availability)}</small></span></li>
+          {/if}
+          {#if detail.version || detail.publishedAt}
+            <li class="row"><span class="words"><strong>Release</strong>
+              <small>{[detail.version ? `Version ${detail.version}` : "",
+                detail.publishedAt && achievementWhen(detail.publishedAt)
+                  ? `Published ${achievementWhen(detail.publishedAt)}` : ""]
+                .filter(Boolean).join(" · ")}</small></span></li>
+          {/if}
+          {#if detail.categories.length}
+            <li class="row"><span class="words"><strong>Categories</strong>
+              <small dir="auto">{detail.categories.join(" · ")}</small></span></li>
+          {/if}
+        </ul>
+        <p class="note">This is the game's listing, read fresh from modula, and it carries
+          no account or identity state. Games do not install or run in this browser yet:
+          a listing, a library row or an available label never means a game can be
+          played here.</p>
+      </section>
+    {/if}
+  {:else}
   <div class="places" role="group" aria-label="Gubic">
     <button type="button" aria-pressed={tab === "discover"} class:on={tab === "discover"}
       onclick={() => (tab = "discover")}>Discover</button>
@@ -127,6 +192,10 @@
                 <small>{[g.genre, g.publisherName].filter(Boolean).join(" · ") || "Game"}</small>
                 {#if g.availability || g.version}<small>{[g.availability, g.version ? `version ${g.version}` : ""].filter(Boolean).join(" · ")}</small>{/if}
               </span>
+              <span class="actions">
+                <button type="button" class="quiet" aria-label="Details for {g.title}"
+                  onclick={() => loadDetail(g.gameId)}>Details</button>
+              </span>
             </li>
           {/each}
         </ul>
@@ -157,6 +226,8 @@
             </span>
             <span class="actions">
               {#if r.game}
+                <button type="button" class="quiet" aria-label="Details for {r.game.title}"
+                  onclick={() => loadDetail(r.gameId)}>Details</button>
                 <button type="button" class="quiet" disabled={!!busy} aria-pressed={r.favourite}
                   aria-label="{r.favourite ? "Remove favourite" : "Favourite"} {r.game.title}"
                   onclick={() => patch(r, { favourite: !r.favourite })}>
@@ -217,6 +288,7 @@
         {/each}
       </ul>
     {/if}
+  {/if}
   {/if}
 </section>
 
