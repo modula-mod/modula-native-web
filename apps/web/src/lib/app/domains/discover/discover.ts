@@ -33,6 +33,30 @@ import { bool, num, row, rows, str } from "../contract";
 export const EXPLORE_LIMIT = 24;
 export const PEOPLE_PAGE = 6;
 export const TOPIC_CAP = 12;
+/** A manual Discover refresh (both reads) may not repeat inside this
+ *  window; paging keeps its own busy flag and is not held by it. */
+export const REFRESH_GUARD_MS = 5_000;
+/** The 429 pause when the server names no usable Retry-After. */
+export const RATE_LIMIT_GUARD_MS = 30_000;
+
+/** When Discover reads may be offered again after a failure, or 0 when the
+ *  failure was not a proven rate limit. Duck-typed ApiError, the
+ *  mediaUnavailable precedent: status 429 or the client's two rate-limit
+ *  codes only, so a network or 5xx error never becomes a long pause. The
+ *  server's own wait is honoured in full (never capped down), with the
+ *  refresh window as the floor; a missing or unusable wait takes the
+ *  default. This only names a time — nothing retries by itself, the
+ *  person asks again once the window has passed. */
+export function rateLimitGuardUntil(e: unknown, now: number): number {
+  const r = row(e);
+  if (r.status !== 429 && r.code !== "RATE_LIMITED" && r.code !== "TOO_MANY_REQUESTS") {
+    return 0;
+  }
+  const wait = typeof r.retryAfterSeconds === "number" &&
+    Number.isFinite(r.retryAfterSeconds) && r.retryAfterSeconds > 0
+    ? r.retryAfterSeconds * 1000 : RATE_LIMIT_GUARD_MS;
+  return now + Math.max(REFRESH_GUARD_MS, wait);
+}
 
 export function explorePath(cursor?: string | null, limit = EXPLORE_LIMIT): string {
   const params = new URLSearchParams({

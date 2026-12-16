@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  capLabel, createDiscoverApi, explorePath, isMosaic, mediaUnavailable, mergeExplore,
-  nextCollapsed, normalizeDiscover, normalizeExploreCell, normalizeExplorePage,
-  tileSpan,
+  RATE_LIMIT_GUARD_MS, REFRESH_GUARD_MS, capLabel, createDiscoverApi, explorePath,
+  isMosaic, mediaUnavailable, mergeExplore, nextCollapsed, normalizeDiscover,
+  normalizeExploreCell, normalizeExplorePage, rateLimitGuardUntil, tileSpan,
 } from "../apps/web/src/lib/app/domains/discover/discover";
 import type { SessionLike } from "../apps/web/src/lib/app/api";
 
@@ -276,4 +276,54 @@ test("tile contrast: failed note is text-1, scrim plateau behind the whole bylin
   const ratio = (fg: number) => (lin(fg) + 0.05) / (lin(bg) + 0.05);
   assert.ok(ratio(1) >= 4.5, `byline ${ratio(1)}`);
   assert.ok(ratio(0.85 + 0.15 * bg) >= 4.5, `likes ${ratio(0.85 + 0.15 * bg)}`);
+});
+
+test("429 guard: the server wait in full, a default without one, nothing else pauses", () => {
+  const now = 1_000_000;
+  assert.equal(rateLimitGuardUntil({ status: 429, retryAfterSeconds: 12 }, now), now + 12_000);
+  // Never capped down: a long Retry-After is honoured as written.
+  assert.equal(rateLimitGuardUntil({ status: 429, retryAfterSeconds: 3600 }, now), now + 3_600_000);
+  assert.equal(rateLimitGuardUntil({ status: 429 }, now), now + RATE_LIMIT_GUARD_MS);
+  assert.equal(rateLimitGuardUntil({ code: "TOO_MANY_REQUESTS" }, now), now + RATE_LIMIT_GUARD_MS);
+  // A wait shorter than the refresh window still holds for that window.
+  assert.equal(rateLimitGuardUntil({ code: "RATE_LIMITED", retryAfterSeconds: 1 }, now),
+    now + REFRESH_GUARD_MS);
+  // An unusable wait takes the default, never zero and never a guess.
+  for (const retryAfterSeconds of [0, -5, Number.NaN, Number.POSITIVE_INFINITY, "9"]) {
+    assert.equal(rateLimitGuardUntil({ status: 429, retryAfterSeconds }, now),
+      now + RATE_LIMIT_GUARD_MS, String(retryAfterSeconds));
+  }
+  // Only a proven rate limit pauses: server, session, network and anything
+  // statusless (or a string status) leave the manual retry offered.
+  for (const e of [{ status: 401 }, { status: 404 }, { status: 500 }, { status: "429" },
+    { code: "NETWORK_ERROR" }, new Error("offline"), null, undefined, "429"]) {
+    assert.equal(rateLimitGuardUntil(e, now), 0, JSON.stringify(e));
+  }
+});
+
+test("surface source: read guards, follow busy, Explore jump while loading", () => {
+  const svelte = readFileSync(
+    "apps/web/src/lib/app/domains/discover/Discover.svelte", "utf8");
+  // Refresh may not repeat inside its window, a 429 holds paging too, and
+  // the controls say so instead of staying inert.
+  assert.match(svelte, /if \(Date\.now\(\) < Math\.max\(refreshUntil, rateUntil\)\) return;/);
+  assert.match(svelte, /refreshUntil = Date\.now\(\) \+ REFRESH_GUARD_MS;/);
+  assert.match(svelte, /moreBusy \|\| Date\.now\(\) < rateUntil/);
+  assert.match(svelte, /guardRateLimit\(r\.reason\)/);
+  assert.match(svelte, /disabled=\{moreBusy \|\| rateGuarded\}/);
+  assert.match(svelte, /disabled=\{refreshGuarded \|\|/);
+  assert.equal((svelte.match(/retry=\{refreshGuarded \? undefined : load\}/g) ?? []).length, 3);
+  assert.ok(!svelte.includes("retry={load}"), "no unguarded manual retry");
+  // The guard timer only re-offers controls: no request hides inside it.
+  const timer = svelte.slice(svelte.indexOf("function scheduleGuards"),
+    svelte.indexOf("function guardRateLimit"));
+  assert.ok(timer.includes("setTimeout"));
+  assert.ok(!/\b(load|more)\(\)|disc\./.test(timer), "nothing auto-retries");
+  assert.match(svelte, /clearTimeout\(guardTimer\)/);
+  // One follow in flight disables every follow button, with the busy one named.
+  assert.match(svelte, /disabled=\{followBusy !== ""\}/);
+  assert.match(svelte, /aria-busy=\{followBusy === person\.id\}/);
+  assert.ok(!svelte.includes('disabled={followBusy === person.id}'));
+  // Explore keeps its jump while it alone is loading (its section is shown).
+  assert.match(svelte, /cells\.length \|\| explorePhase !== "ready"/);
 });

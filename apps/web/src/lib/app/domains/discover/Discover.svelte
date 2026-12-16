@@ -21,8 +21,8 @@
   import type { SurfaceProps, ViewId } from "../contract";
   import DiscoverTile from "./DiscoverTile.svelte";
   import {
-    PEOPLE_PAGE, TOPIC_CAP, capLabel, createDiscoverApi, isMosaic, mergeExplore,
-    nextCollapsed, postCountLabel, tileSpan,
+    PEOPLE_PAGE, REFRESH_GUARD_MS, TOPIC_CAP, capLabel, createDiscoverApi, isMosaic,
+    mergeExplore, nextCollapsed, postCountLabel, rateLimitGuardUntil, tileSpan,
     type DiscoverData, type ExploreCell,
   } from "./discover";
 
@@ -49,6 +49,14 @@
   let exploreUnavailable = $state<string[]>([]);
   let reelsUnavailable = $state<string[]>([]);
   let collapsed = $state(false);
+  // Read guards, kept apart: a short window in which a manual refresh may
+  // not repeat, and the longer pause a proven 429 asks for, which holds
+  // every Discover read (refresh and paging alike) until it passes.
+  let refreshUntil = $state(0);
+  let rateUntil = $state(0);
+  let guardTimer: ReturnType<typeof setTimeout> | undefined;
+  const rateGuarded = $derived(rateUntil > 0);
+  const refreshGuarded = $derived(refreshUntil > 0 || rateGuarded);
 
   const visible = $derived(cells.filter((c) => !exploreUnavailable.includes(c.id)));
   const people = $derived((data?.people ?? []).slice(0, peopleShown));
@@ -63,7 +71,9 @@
     !data?.people.length && !data?.topics.length && !data?.reels.length,
   );
   const sections = $derived([
-    ...(cells.length || explorePhase === "error" ? [["explore", "Explore"]] : []),
+    // The Explore section is shown while it alone is still loading, so its
+    // jump is offered then too, not only once cells or an error arrive.
+    ...(cells.length || explorePhase !== "ready" ? [["explore", "Explore"]] : []),
     ...(topics.length ? [["trending", "Trending"]] : []),
     ...(people.length ? [["people", "People"]] : []),
     ...(data?.reels.length ? [["reels", "Reels"]] : []),
@@ -74,13 +84,35 @@
     ["packs", "My Starter Packs", "Packs you made"], ["stories", "Stories", "Right now"],
   ];
 
+  // The timer only re-offers the manual controls when a window ends; it
+  // never makes a request, so nothing here auto-retries.
+  function scheduleGuards() {
+    clearTimeout(guardTimer);
+    const now = Date.now();
+    if (refreshUntil <= now) refreshUntil = 0;
+    if (rateUntil <= now) rateUntil = 0;
+    const next = Math.min(...[refreshUntil, rateUntil].filter((t) => t > 0));
+    if (!Number.isFinite(next)) return;
+    guardTimer = setTimeout(
+      scheduleGuards, Math.min(Math.max(1, next - now), 2_147_483_647));
+  }
+  function guardRateLimit(e: unknown) {
+    const until = rateLimitGuardUntil(e, Date.now());
+    if (until > rateUntil) { rateUntil = until; scheduleGuards(); }
+  }
+
   async function load() {
+    if (Date.now() < Math.max(refreshUntil, rateUntil)) return;
+    refreshUntil = Date.now() + REFRESH_GUARD_MS; scheduleGuards();
     const current = requests.begin();
     discoverPhase = "loading"; explorePhase = "loading";
     discoverError = ""; exploreError = ""; moreError = ""; followError = "";
     cursor = null; hasMore = false; moreBusy = false;
     exploreUnavailable = []; reelsUnavailable = []; peopleShown = PEOPLE_PAGE;
     const [found, explore] = await Promise.allSettled([disc.discover(), disc.explore()]);
+    // A 429 pauses the reads even from a superseded request: the server
+    // asked us to slow down, whichever generation heard it.
+    for (const r of [found, explore]) if (r.status === "rejected") guardRateLimit(r.reason);
     if (!current()) return;
     if (found.status === "fulfilled") { data = found.value; discoverPhase = "ready"; }
     else { discoverError = appErrorMessage(found.reason); discoverPhase = "error"; }
@@ -91,7 +123,7 @@
   }
 
   async function more() {
-    if (!cursor || !hasMore || moreBusy) return;
+    if (!cursor || !hasMore || moreBusy || Date.now() < rateUntil) return;
     const current = requests.capture();
     const at = cursor;
     moreBusy = true; moreError = "";
@@ -103,6 +135,8 @@
     } catch (e) {
       // The cursor is kept: a failed page (429 included) is a pause the
       // person can retry by hand, never the end of Explore or a retry loop.
+      // A 429 also pauses every Discover read for its window first.
+      guardRateLimit(e);
       if (current()) moreError = appErrorMessage(e);
     } finally {
       // A stale page must not clear a newer request's busy flag and
@@ -141,7 +175,7 @@
     void load();
     const onScroll = () => { collapsed = nextCollapsed(collapsed, window.scrollY); };
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    return () => { window.removeEventListener("scroll", onScroll); clearTimeout(guardTimer); };
   });
 </script>
 
@@ -162,7 +196,7 @@
   {:else if empty}
     <SectionState kind="empty" title="Nothing to discover yet"
       message="As people arrive and post, Discover will fill with them — never with invented faces."
-      retry={load} />
+      retry={refreshGuarded ? undefined : load} />
   {:else}
     <div class="glass-bar" class:collapsed>
       <nav aria-label="Discover sections">
@@ -170,7 +204,9 @@
           <button type="button" onclick={() => jump(id)}>{label}</button>
         {/each}
       </nav>
-      <button type="button" class="refresh" aria-label="Refresh Discover" onclick={load}>
+      <button type="button" class="refresh" aria-label="Refresh Discover"
+        disabled={refreshGuarded || discoverPhase === "loading" || explorePhase === "loading"}
+        onclick={load}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4"/></svg>
       </button>
     </div>
@@ -183,7 +219,8 @@
       {#if explorePhase === "loading"}
         <SectionState kind="loading" rows={3} loadingLabel="Loading Explore" />
       {:else if explorePhase === "error"}
-        <SectionState kind="error" title="Explore did not load" message={exploreError} retry={load} />
+        <SectionState kind="error" title="Explore did not load" message={exploreError}
+          retry={refreshGuarded ? undefined : load} />
       {:else if !cells.length}
         <p class="quiet">No photo or video posts to explore yet. Text still lives in your feed.</p>
       {:else if !visible.length}
@@ -210,8 +247,9 @@
       {#if moreError}<p class="inline-error" role="alert">{moreError}</p>{/if}
       {#if hasMore && cursor}
         <p class="load-more">
-          <button class="button secondary" type="button" disabled={moreBusy} onclick={more}>
-            {moreBusy ? "Loading…" : moreError ? "Try loading more again" : "Load more posts"}
+          <button class="button secondary" type="button" disabled={moreBusy || rateGuarded} onclick={more}>
+            {moreBusy ? "Loading…" : rateGuarded ? "Waiting to try again"
+              : moreError ? "Try loading more again" : "Load more posts"}
           </button>
         </p>
       {:else if visible.length >= 3 && explorePhase === "ready"}
@@ -221,7 +259,7 @@
 
     {#if discoverPhase === "error"}
       <SectionState kind="error" title="Topics and people did not load"
-        message={discoverError} retry={load} />
+        message={discoverError} retry={refreshGuarded ? undefined : load} />
     {:else if data}
       {#if topics.length}
         <section id="discover-trending" aria-label="Trending topics" tabindex="-1">
@@ -271,8 +309,9 @@
                     aria-label={person.followState === "pending"
                       ? `Requested — cancel the follow request to ${person.displayName}`
                       : undefined}
-                    disabled={followBusy === person.id} onclick={() => toggleFollow(person)}>
-                    {followButtonLabel(person.followState)}
+                    disabled={followBusy !== ""} aria-busy={followBusy === person.id}
+                    onclick={() => toggleFollow(person)}>
+                    {followBusy === person.id ? "Working…" : followButtonLabel(person.followState)}
                   </button>
                 {/if}
               </article>
@@ -364,6 +403,7 @@
     border-radius: 999px; background: none; color: var(--text-1); font-weight: 620;
   }
   .glass-bar nav button:hover { background: color-mix(in srgb, var(--text-1) 7%, transparent); }
+  .glass-bar button:disabled { opacity: 0.45; }
   .glass-bar .refresh { margin-inline-start: auto; color: var(--text-1); display: grid; place-items: center; width: var(--target); padding: 0; }
   .section-head {
     display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
