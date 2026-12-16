@@ -122,6 +122,24 @@ test("legal drafts read publicly and stay drafts (fixtures, not production)", as
   assert.doesNotMatch(page, /setTimeout|setInterval/);
   assert.match(page, /draftOnly = \$derived\(loadState === "ready" && nothingInForce\(docs\)\)/);
   assert.doesNotMatch(page, /<title>Draft/);
+  // Each Read/Close toggle names its document, visible word first and
+  // contiguous, so a screen-reader button list can tell them apart;
+  // aria-expanded tracks the open document and aria-controls is only
+  // set while the panel with that real id is rendered. Source pins
+  // only for the markup: no render, click or screen-reader proof here.
+  assert.match(page, /aria-expanded=\{open === doc\.documentId\}/);
+  assert.match(page, /aria-label=\{open === doc\.documentId \? `Close: \$\{doc\.title\}` : `Read: \$\{doc\.title\}`\}/);
+  assert.match(page, /aria-controls=\{open === doc\.documentId \? `legal-doc-panel-\$\{i\}` : undefined\}/);
+  assert.match(page, /<div id=\{`legal-doc-panel-\$\{i\}`\}>/);
+  assert.match(page, /\{#each docs as doc, i \(doc\.documentId\)\}/);
+  // The title in that name cannot be blank (real normaliser, not a pin):
+  // a blank or missing title falls back to the non-empty documentId.
+  const untitled = await createLegalApi(stub({ documents: [
+    { documentId: "terms", effectiveVersion: null, versions: [{ version: "d1", status: "draft", title: "   " }] },
+    { documentId: "privacy", effectiveVersion: null, versions: [{ version: "d1", status: "draft" }] },
+    { documentId: "  ", effectiveVersion: null, versions: [] },
+  ] }), "https://api.example").policies();
+  assert.deepEqual(untitled.map((d) => d.title), ["terms", "privacy"]);
   await assert.rejects(() => createLegalApi(stub({ versions: [] })).policyText("terms"));
 });
 

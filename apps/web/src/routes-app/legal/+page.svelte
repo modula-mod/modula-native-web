@@ -81,15 +81,22 @@
     {:else if docs.length === 0}
       <SectionState kind="empty" title="No policy texts are listed" message="modula has not published a terms or privacy text here yet." />
     {:else}
-      {#each docs as doc (doc.documentId)}
+      {#each docs as doc, i (doc.documentId)}
         <article class="legal-doc">
           <header>
             <div><h2 tabindex="-1" bind:this={docTitles[doc.documentId]}>{doc.title}</h2><small>{policyStatusLabel(doc)}</small></div>
-            <button class="button secondary" type="button" aria-expanded={open === doc.documentId} onclick={() => void read(doc.documentId)}>
+            <!-- Document-specific name so a button list can tell the
+                 documents apart; the visible word stays first and
+                 contiguous for voice control. The title cannot be blank:
+                 the normaliser falls back to the non-empty documentId.
+                 aria-controls is only set while the panel it names is
+                 actually rendered. -->
+            <button class="button secondary" type="button" aria-expanded={open === doc.documentId} aria-controls={open === doc.documentId ? `legal-doc-panel-${i}` : undefined} aria-label={open === doc.documentId ? `Close: ${doc.title}` : `Read: ${doc.title}`} onclick={() => void read(doc.documentId)}>
               {open === doc.documentId ? "Close" : "Read"}
             </button>
           </header>
           {#if open === doc.documentId}
+            <div id={`legal-doc-panel-${i}`}>
             {#if textError}
               <p class="inline-error" role="alert">{textError}</p>
               <button class="button secondary" type="button" aria-label={`Try again: load ${doc.title}`} onclick={() => void retry(doc.documentId)}>Try again</button>
@@ -107,6 +114,7 @@
             {:else}
               <SectionState kind="loading" rows={2} loadingLabel="Loading that text" />
             {/if}
+            </div>
           {/if}
         </article>
       {/each}
