@@ -103,6 +103,19 @@ export function normalizeBonding(v: unknown): Bonding {
  *  is only used to mark buttons done, and the POST answer always wins. */
 export const utcToday = (now = new Date()): string => now.toISOString().slice(0, 10);
 
+/** Milliseconds from `now` until the next UTC midnight, so a page left
+ *  open across the server's day boundary can roll its own day over
+ *  instead of refusing the new day until a reload (review 6364376388).
+ *  Always in (0, 86_400_000]: at midnight exactly the next boundary is
+ *  a full day away, and a timer that fires a hair early simply
+ *  reschedules for the remainder. setUTCHours rather than Date.UTC,
+ *  which would map years 0-99 onto the 1900s. */
+export function msUntilUtcMidnight(now = new Date()): number {
+  const next = new Date(now);
+  next.setUTCHours(24, 0, 0, 0);
+  return next.getTime() - now.getTime();
+}
+
 /** Which web care actions the loaded history already shows for a UTC date. */
 export function careDoneOn(actions: CareEntry[], date: string): Set<string> {
   return new Set(actions.filter((a) => a.performedAt === date).map((a) => a.action));
@@ -153,12 +166,18 @@ export function validCareDate(v: unknown): string | null {
 export function careDateLabel(date: string | null): string {
   const valid = validCareDate(date);
   if (!valid) return "Date unreadable";
-  return new Date(`${valid}T00:00:00.000Z`).toLocaleDateString("en-GB", {
+  // Day and month from Intl, the year as the contract's own four digits
+  // (review 6364376388): Intl renders the strictly valid 0000-02-29 as
+  // "29 February 1", indistinguishable from year 1, and drops the
+  // leading zeros below 1000. No plausibility range is invented and no
+  // era is claimed -- 0000, 0099 and 9999 all read as the server sent
+  // them, and every ordinary date is unchanged.
+  const dayMonth = new Date(`${valid}T00:00:00.000Z`).toLocaleDateString("en-GB", {
     day: "numeric",
     month: "long",
-    year: "numeric",
     timeZone: "UTC",
   });
+  return `${dayMonth} ${valid.slice(0, 4)}`;
 }
 
 /** An unreadable row claims no care at all; every other row keeps the

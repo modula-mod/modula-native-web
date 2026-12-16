@@ -15,6 +15,7 @@
     careDateLabel,
     careDoneOn,
     careEntryLabel,
+    msUntilUtcMidnight,
     utcToday,
     type Bonding,
     type CareEntry,
@@ -40,7 +41,13 @@
   // button stays done even before history is re-read.
   let confirmed = $state<Record<string, string>>({});
 
-  const today = utcToday();
+  // Not fixed at creation (review 6364376388): this rolls over at UTC
+  // midnight below, so a page left open across the server's day boundary
+  // frees its buttons for the new day instead of refusing it until a
+  // reload. Only the day rolls -- history and totals stay the server
+  // read as loaded, and yesterday's confirmed actions fall out of the
+  // done set by their own date.
+  let today = $state(utcToday());
   const done = $derived(
     new Set([
       ...careDoneOn(history, today),
@@ -55,6 +62,14 @@
     play: { label: "Play", doneLabel: "Played today", hint: "Time together, on their terms" },
     groom: { label: "Groom", doneLabel: "Groomed today", hint: "Brushed, tidy, themselves" },
   };
+
+  function refreshToday() {
+    const next = utcToday();
+    if (next === today) return;
+    today = next;
+    // Yesterday's "today looked after" must not stand over the new day.
+    notice = "";
+  }
 
   async function load() {
     const isCurrent = sequencer.begin();
@@ -103,6 +118,11 @@
 
   async function care(action: WebCareAction) {
     if (busy) return;
+    // A background tab's midnight timer can be delayed, so re-read the
+    // day before judging anything; if the rollover shows this action
+    // already done on the new day, there is no POST to make.
+    refreshToday();
+    if (done.has(action)) return;
     busy = action;
     notice = "";
     careError = "";
@@ -126,7 +146,18 @@
     }
   }
 
-  onMount(() => void load());
+  onMount(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      timer = setTimeout(() => {
+        refreshToday();
+        schedule();
+      }, msUntilUtcMidnight());
+    };
+    schedule();
+    void load();
+    return () => clearTimeout(timer);
+  });
 </script>
 
 <section class="care" aria-label="Care and bonding">

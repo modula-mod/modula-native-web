@@ -10,6 +10,7 @@ import {
   careLabel,
   createMolibooApi,
   inventoryStatusLabel,
+  msUntilUtcMidnight,
   normalizeReward,
   questPercent,
   rewardLabel,
@@ -585,4 +586,76 @@ test("care POST honesty: another valid day, padded and unknown actions claim not
   assert.match(careFn, /applyCareResult\(history, confirmed, result, today\)/);
   assert.doesNotMatch(careFn, /nextCursor|hasMore/);
   assert.match(care, /careDoneOn\(history, today\)/);
+});
+
+test("care day rollover and year honesty: UTC midnight, 0000 stays 0000", async () => {
+  // Review 6364376388 minor caveats only. Today was fixed at component
+  // creation, so a page open across UTC midnight refused the new server
+  // day until a reload; and Intl rendered the strictly valid 0000-02-29
+  // as "29 February 1", indistinguishable from year 1. No plausibility
+  // range, contract or dedupe change -- a valid date is still simply the
+  // day on screen or not, and reads as the server sent it.
+  assert.equal(msUntilUtcMidnight(new Date("2026-12-15T23:59:59.500Z")), 500);
+  assert.equal(msUntilUtcMidnight(new Date("2026-12-15T23:59:59.999Z")), 1);
+  assert.equal(msUntilUtcMidnight(new Date("2026-12-16T00:00:00.000Z")), 86_400_000);
+  assert.equal(msUntilUtcMidnight(new Date("2026-12-15T12:00:00.000Z")), 43_200_000);
+  // The boundary it lands on is the real next UTC day, leap day and new
+  // year included, and never a local midnight.
+  for (const [at, next] of [
+    ["2026-12-15T23:30:00.000Z", "2026-12-16"],
+    ["2024-02-28T23:59:00.000Z", "2024-02-29"],
+    ["2026-12-31T23:00:00.000Z", "2027-01-01"],
+  ] as const) {
+    const now = new Date(at);
+    assert.equal(utcToday(new Date(now.getTime() + msUntilUtcMidnight(now))), next, at);
+    // A hair before the boundary is still the old day, so an early timer
+    // reschedules for the remainder instead of rolling over twice.
+    assert.equal(utcToday(new Date(now.getTime() + msUntilUtcMidnight(now) - 1)), utcToday(now), at);
+  }
+
+  assert.equal(careDateLabel("0000-02-29"), "29 February 0000");
+  assert.equal(careDateLabel("0001-02-28"), "28 February 0001");
+  assert.notEqual(careDateLabel("0000-02-29"), careDateLabel("0001-02-28"));
+  assert.equal(careDateLabel("0099-12-31"), "31 December 0099");
+  assert.equal(careDateLabel("9999-12-31"), "31 December 9999");
+  assert.equal(careDateLabel("2024-02-29"), "29 February 2024");
+  assert.equal(careDateLabel("2026-12-15"), "15 December 2026");
+  assert.equal(careDateLabel("2026-02-31"), "Date unreadable");
+
+  // Through the POST path itself: 0000-02-29 is named as sent, is not the
+  // day on screen, and three taps still add no row and mark nothing done.
+  const older: CareEntry = { action: "play", performedAt: "2026-12-14", createdAt: "2026-12-14T08:00:00.000Z", unreadable: false };
+  const f = fake({
+    [`POST /v1/me/moliboos/${ID}/care`]: {
+      instanceId: ID, action: "feed", performedAt: "0000-02-29", created: true, bonding,
+    },
+  });
+  const api = createMolibooApi(f.session);
+  let state = { history: [older], confirmed: {} as Record<string, string>, notice: "" };
+  for (let tap = 0; tap < 3; tap++) {
+    const result = await api.recordCare(ID, "feed");
+    assert.equal(result.bonding.totalCareActions, 27);
+    state = applyCareResult(state.history, state.confirmed, result, "2026-12-15");
+  }
+  assert.equal(f.calls.length, 3);
+  assert.deepEqual(state.history, [older]);
+  assert.deepEqual(state.confirmed, {});
+  assert.deepEqual([...careDoneOn(state.history, "2026-12-15")], []);
+  assert.ok(state.notice.includes("29 February 0000"), state.notice);
+  assert.match(state.notice, /not the day this page is showing/);
+  assert.doesNotMatch(state.notice, /today/i);
+
+  // Wiring, the part no helper can prove: today is state, a midnight
+  // timer rolls it and is cleared on unmount, and the care path re-reads
+  // the day first in case a background timer was delayed. There is still
+  // no rendered-component proof here.
+  const care = readFileSync("apps/web/src/lib/app/domains/moliboo/MolibooCare.svelte", "utf8");
+  assert.match(care, /let today = \$state\(utcToday\(\)\);/);
+  assert.doesNotMatch(care, /const today =/);
+  assert.match(care, /\}, msUntilUtcMidnight\(\)\);/);
+  assert.match(care, /return \(\) => clearTimeout\(timer\);/);
+  const careFn = care.slice(care.indexOf("async function care("), care.indexOf("onMount("));
+  assert.match(careFn, /refreshToday\(\);/);
+  assert.ok(careFn.indexOf("refreshToday();") < careFn.indexOf("api.recordCare"));
+  assert.match(careFn, /applyCareResult\(history, confirmed, result, today\)/);
 });
