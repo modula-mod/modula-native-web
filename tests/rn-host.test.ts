@@ -1355,3 +1355,68 @@ test("BridgeSession capture ignores a custom own bind on handlers, storage and c
   assert.equal(await code(bare.handle(wire("settings.own", { operation: "get" }))), "UNSUPPORTED_ACTION");
   assert.equal(await code(bare.handle(wire("backend.records.list", { collection: "note" }))), "INVALID_BACKEND_REQUEST");
 });
+
+test("BridgeSession clock readings fail closed: expiry and quotas cannot be disabled", async () => {
+  // Limit overrides are already required finite because NaN or infinity
+  // would silently disable a comparison; an unchecked clock reading did
+  // exactly that to the idle check, and a NaN quota timestamp cleared the
+  // request window it was filtered against. No bounds are invented: any
+  // finite number is still a clock, negative and fractional included.
+  for (const value of [
+    Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY,
+    "1000", null, undefined,
+  ]) {
+    assert.throws(
+      () => makeSession({ now: () => value } as never),
+      { message: "Invalid BridgeSession config: now" },
+      String(value),
+    );
+  }
+  const { session: odd } = makeSession({ now: () => -1.5 });
+  assert.deepEqual(JSON.parse(await odd.handle(wire("diagnostics.ready"))), { ok: true, data: null });
+
+  // A clock that stops returning a finite number after construction
+  // admits nothing: the request is expired before any handler runs.
+  for (const value of [
+    Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY,
+    "1000", null, undefined,
+  ]) {
+    let time: unknown = 1_000;
+    let ready = 0;
+    const { session } = makeSession({
+      now: () => time,
+      handlers: { onReady: () => { ready += 1; } },
+    } as never);
+    time = value;
+    assert.equal(await code(session.handle(wire("diagnostics.ready"))), "SESSION_EXPIRED", String(value));
+    assert.equal(ready, 0, String(value));
+    assert.equal(session.ready, false, String(value));
+  }
+
+  // The refused reading neither clears nor joins the quota window: back
+  // on a finite clock inside the same window, the one admitted request
+  // still counts.
+  let time: unknown = 1_000;
+  const { session: capped } = makeSession({
+    now: () => time,
+    limits: { maxRequestsPerWindow: 1 },
+  } as never);
+  assert.equal(JSON.parse(await capped.handle(wire("diagnostics.ready"))).ok, true);
+  time = Number.NaN;
+  assert.equal(await code(capped.handle(wire("diagnostics.ready"))), "SESSION_EXPIRED");
+  time = 1_000;
+  assert.equal(await code(capped.handle(wire("diagnostics.ready"))), "HOST_RATE_LIMITED");
+
+  // And a clock that breaks while a backend reply is in flight discards
+  // that reply, exactly like an account change.
+  let backendTime: unknown = 1_000;
+  const { session: inFlight } = makeSession({
+    now: () => backendTime,
+    handlers: {
+      backend: async () => ((backendTime = Number.NaN), { items: ["stale data"] }),
+    },
+  } as never);
+  const reply = await inFlight.handle(wire("backend.records.list", { collection: "note" }));
+  assert.equal(JSON.parse(reply).error.code, "SESSION_REVOKED");
+  assert.ok(!reply.includes("stale data"));
+});

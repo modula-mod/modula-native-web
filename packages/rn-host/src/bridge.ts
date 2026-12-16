@@ -401,7 +401,20 @@ export class BridgeSession {
     this.limits = { ...LIMITS, ...this.config.limits };
     this.now = this.config.now ?? Date.now;
     this.surfaceToken = this.config.surfaceToken ?? newSurfaceToken();
-    this.lastActiveAt = this.now();
+    const startedAt = this.clock();
+    if (startedAt === null) throw new Error("Invalid BridgeSession config: now");
+    this.lastActiveAt = startedAt;
+  }
+
+  /** One validated clock reading. Limits are required finite because NaN
+   *  or infinity would silently disable a comparison; an unchecked
+   *  reading did the same to the idle check, and a NaN quota timestamp
+   *  cleared the window it was filtered against. Any finite number is
+   *  still a clock -- no bounds are invented -- and anything else is no
+   *  reading at all, which every caller treats as fail-closed. */
+  private clock(): number | null {
+    const value: unknown = this.now();
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
   }
 
   context(): ModuleContext {
@@ -427,8 +440,9 @@ export class BridgeSession {
 
   private live(renew: boolean): "ok" | "expired" | "revoked" {
     if (this.revoked || this.config.handlers.isAccountCurrent?.() === false) return "revoked";
-    if (this.now() - this.lastActiveAt >= this.limits.sessionIdleMs) return "expired";
-    if (renew) this.lastActiveAt = this.now();
+    const now = this.clock();
+    if (now === null || now - this.lastActiveAt >= this.limits.sessionIdleMs) return "expired";
+    if (renew) this.lastActiveAt = now;
     return "ok";
   }
 
@@ -471,7 +485,9 @@ export class BridgeSession {
 
     // Quotas after authorisation, before any executor: a denied caller
     // learns nothing about limits, and an admitted request counts once.
-    const now = this.now();
+    // The timestamp is the validated reading that just renewed the
+    // session, never a second unchecked one.
+    const now = this.lastActiveAt;
     this.requestTimes = this.requestTimes.filter((t) => now - t < this.limits.windowMs);
     const needsSlot =
       action.startsWith("backend.records.") || BRIDGE_V1_BACKEND_ACTIONS.has(action);
