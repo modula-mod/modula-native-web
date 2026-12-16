@@ -717,7 +717,7 @@
      22/8 bubble runs, glass only on controls (the shared .chrome-glass,
      so blur, reduce-transparency and no-backdrop fallbacks stay one
      implementation). Logic above is untouched. */
-  .chats { display: grid; gap: 14px; padding: 20px var(--inset) 32px; min-inline-size: 0; }
+  .chats { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 20px var(--inset) 32px; min-inline-size: 0; }
   .chats h2 { font-size: 1.0625rem; font-weight: 600; overflow-wrap: anywhere; }
   .chats h2.large { font-size: 2.125rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
   .quiet { color: var(--text-3); font-size: 0.8125rem; margin: 2px 0 0; }
@@ -736,7 +736,9 @@
   .rows, .messages { list-style: none; margin: 0; padding: 0; display: grid; }
   .row { position: relative; display: flex; gap: 12px; align-items: center; padding: 10px 2px; border-block-end: 1px solid var(--separator); min-inline-size: 0; }
   .row-main { flex: 1; min-inline-size: 0; }
-  .row-top { display: flex; align-items: baseline; gap: 8px; min-inline-size: 0; }
+  /* Wrap the row, not the name: a phone-only mark and time drop below a
+     short name instead of splitting it across two lines. */
+  .row-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-inline-size: 0; }
   .row-top strong { font-weight: 500; overflow-wrap: anywhere; }
   .row.unread .row-title, .row.unread strong { font-weight: 700; }
   .when { margin-inline-start: auto; flex: none; color: var(--text-3); font-size: 0.75rem; }

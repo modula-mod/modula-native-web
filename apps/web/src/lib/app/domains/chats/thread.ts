@@ -33,9 +33,15 @@ export function dayLabel(iso: string, now = new Date(), tz?: string) {
   return fmt(d, { weekday: "long", day: "numeric", month: "long", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) }, tz);
 }
 const who = (m: ChatMessage) => m.isOwn ? "you" : m.sender.id || m.sender.handle || m.sender.displayName;
-/** A run is consecutive messages from one sender on one day; the joined
- *  corners tighten to 8, the avatar and meta sit on its last bubble. */
-export const joins = (a?: ChatMessage, b?: ChatMessage) =>
-  !!a && !!b && who(a) === who(b) && dayKey(a.sentAt) === dayKey(b.sentAt) && dayKey(a.sentAt) !== "";
+/** A run is consecutive messages from one sender on one day, each within
+ *  five minutes of the one before; the joined corners tighten to 8, the
+ *  avatar and meta sit on its last bubble. A longer pause starts a new
+ *  run, so an earlier time is never hidden behind a whole day of bubbles. */
+export const joins = (a?: ChatMessage, b?: ChatMessage) => {
+  const x = a && at(a.sentAt), y = b && at(b.sentAt);
+  if (!a || !b || !x || !y || who(a) !== who(b)) return false;
+  const gap = y.getTime() - x.getTime();
+  return dayKey(a.sentAt) === dayKey(b.sentAt) && gap >= 0 && gap <= 5 * 60_000;
+};
 /** Native unread: nothing, a dot for one, a capped capsule for more. */
 export const unreadLabel = (n: number) => (n > 99 ? "99+" : String(n));

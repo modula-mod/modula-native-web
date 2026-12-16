@@ -9,12 +9,21 @@ const msg = (over: Partial<ChatMessage> = {}): ChatMessage => ({
   body: "hi", sentAt: "2026-12-16T10:00:00Z", isOwn: false, delivery: "sent", kind: "text",
   attachments: [], replyTo: null, reactions: [], editedAt: null, deleted: false, ...over,
 });
-test("R3 runs join one sender on one day only", () => {
+test("R3 runs join one sender on one day, five minutes apart at most", () => {
   assert.equal(joins(msg(), msg({ id: "m2" })), true);
   assert.equal(joins(msg(), msg({ isOwn: true })), false);
   assert.equal(joins(msg(), msg({ sentAt: "2026-12-17T10:00:00Z" })), false);
   assert.equal(joins(msg({ sentAt: "nope" }), msg({ sentAt: "nope" })), false);
   assert.equal(joins(undefined, msg()), false);
+  // A longer pause breaks the run, so the earlier bubble keeps its own
+  // time instead of hiding behind a whole day of joined bubbles.
+  assert.equal(joins(msg(), msg({ sentAt: "2026-12-16T10:05:00Z" })), true);
+  assert.equal(joins(msg(), msg({ sentAt: "2026-12-16T10:05:01Z" })), false);
+  assert.equal(joins(msg(), msg({ sentAt: "2026-12-16T18:00:00Z" })), false);
+  assert.equal(joins(msg(), msg({ sentAt: "2026-12-16T09:59:00Z" })), false);
+  // The list row wraps its mark and time rather than splitting a name.
+  const chats = readFileSync("apps/web/src/lib/app/domains/chats/Chats.svelte", "utf8");
+  assert.match(chats, /\.row-top \{[^}]*flex-wrap: wrap/);
 });
 test("R3 times are concise and unread caps at 99+", () => {
   const now = new Date("2026-12-16T12:00:00Z");
