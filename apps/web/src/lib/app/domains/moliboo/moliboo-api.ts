@@ -277,6 +277,50 @@ export function applyCareResult(
   };
 }
 
+/** Append one earlier care page without repeating a row already loaded
+ *  (review 6364478849: more() appended pages without dedupe, so an
+ *  overlapping cursor page, or the real row behind an optimistic today
+ *  row, could show the same care twice).
+ *
+ *  The identity is exactly the one applyCareResult already dedupes on --
+ *  action plus performedAt -- and it is provable only where the contract
+ *  makes it unique: bonding care is one of each contract action (feed,
+ *  play, groom, and the app-recorded chat) per UTC day, on a strictly
+ *  valid date. A row outside that -- unknown or blank action, no readable
+ *  date, or unreadable -- has no identity this page can prove, so it is
+ *  always kept, however often an identical-looking shell arrives:
+ *  collapsing those could drop real server rows and understate the
+ *  history against the totals. Duplicates inside the incoming page
+ *  itself fall out the same way. The cursor is not this helper's to
+ *  touch; the caller advances it from the page as sent, so a page that
+ *  dedupes to nothing still cannot strand the history. */
+export function appendCarePage(history: CareEntry[], page: CareEntry[]): CareEntry[] {
+  const identity = (entry: CareEntry): string | null => {
+    if (entry.performedAt === null || validCareDate(entry.performedAt) !== entry.performedAt)
+      return null;
+    switch (entry.action) {
+      case "feed":
+      case "play":
+      case "groom":
+      case "chat":
+        return `${entry.action} ${entry.performedAt}`;
+      default:
+        return null;
+    }
+  };
+  const seen = new Set(history.map(identity).filter((id) => id !== null));
+  const kept: CareEntry[] = [];
+  for (const entry of page) {
+    const id = identity(entry);
+    if (id !== null) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+    }
+    kept.push(entry);
+  }
+  return kept.length ? [...history, ...kept] : history;
+}
+
 // --- Wardrobe items (domains/moliboo-game/service.ts itemDto) ----------------
 // Items carry iconKey and palette, never an artwork URL. The palette is the
 // item's own colours and may be shown as colour; no artwork is invented.

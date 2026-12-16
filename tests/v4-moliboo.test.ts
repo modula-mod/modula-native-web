@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import {
   WEB_CARE_ACTIONS,
+  appendCarePage,
   applyCareResult,
   careDateLabel,
   careDoneOn,
@@ -653,9 +654,75 @@ test("care day rollover and year honesty: UTC midnight, 0000 stays 0000", async 
   assert.match(care, /let today = \$state\(utcToday\(\)\);/);
   assert.doesNotMatch(care, /const today =/);
   assert.match(care, /\}, msUntilUtcMidnight\(\)\);/);
-  assert.match(care, /return \(\) => clearTimeout\(timer\);/);
+  assert.match(care, /clearTimeout\(timer\);/);
   const careFn = care.slice(care.indexOf("async function care("), care.indexOf("onMount("));
   assert.match(careFn, /refreshToday\(\);/);
   assert.ok(careFn.indexOf("refreshToday();") < careFn.indexOf("api.recordCare"));
   assert.match(careFn, /applyCareResult\(history, confirmed, result, today\)/);
+});
+
+test("care return refresh and page dedupe: stale done frees, rows never repeat", () => {
+  // Review 6364478849 residuals. (1) If the UTC-midnight callback has not
+  // run after the boundary, a button already disabled as done cannot
+  // reach the care path re-read, so returning to the page must re-read
+  // today. (2) more() appended pages without dedupe.
+  const row = (action: string, performedAt: string | null, unreadable = false): CareEntry =>
+    ({ action, performedAt, createdAt: "", unreadable });
+  const loaded = [
+    row("feed", "2026-12-15"),
+    row("chat", "2026-12-15"),
+    row("dance", "2026-12-15"),
+    row("", null, true),
+    row("play", null),
+    row("", "2026-12-15"),
+  ];
+  const page = [
+    row("feed", "2026-12-15"), // overlap with loaded: dropped
+    row("chat", "2026-12-15"), // app-recorded contract action: dropped
+    row("feed", "2026-12-14"), // another day: kept
+    row("feed", "2026-12-14"), // duplicate inside the page: dropped
+    row("groom", "2026-12-15"), // another action that day: kept
+    row("dance", "2026-12-15"), // unknown: no provable identity, kept
+    row("", null, true), // unreadable shell: kept, never collapsed
+    row("play", null), // undated: kept
+    row("", "2026-12-15"), // blank dated: kept
+  ];
+  assert.deepEqual(appendCarePage(loaded, page), [
+    ...loaded,
+    row("feed", "2026-12-14"),
+    row("groom", "2026-12-15"),
+    row("dance", "2026-12-15"),
+    row("", null, true),
+    row("play", null),
+    row("", "2026-12-15"),
+  ]);
+  // A page that is only overlap changes nothing, and an empty page neither.
+  assert.equal(appendCarePage(loaded, [row("feed", "2026-12-15")]), loaded);
+  assert.equal(appendCarePage(loaded, []), loaded);
+  // The optimistic today row applyCareResult inserts is the same identity,
+  // so the real row arriving on a later page does not repeat it.
+  const applied = applyCareResult([], {}, {
+    action: "feed", performedAt: "2026-12-16", created: true,
+    bonding: { currentStreak: 1, longestStreak: 1, totalCareDays: 1, totalCareActions: 1, lastCareDate: "2026-12-16", bondLevel: 1 },
+  }, "2026-12-16");
+  assert.deepEqual(appendCarePage(applied.history, [row("feed", "2026-12-16")]), applied.history);
+
+  // Wiring, the part no helper can prove; still no rendered proof.
+  const care = readFileSync("apps/web/src/lib/app/domains/moliboo/MolibooCare.svelte", "utf8");
+  const moreFn = care.slice(care.indexOf("async function more("), care.indexOf("async function care("));
+  assert.match(moreFn, /history = appendCarePage\(history, page\.actions\);/);
+  assert.doesNotMatch(moreFn, /\[\.\.\.history, \.\.\.page\.actions\]/);
+  // The cursor advances from the page as sent, after the dedupe.
+  assert.ok(moreFn.indexOf("appendCarePage") < moreFn.indexOf("nextCursor = page.nextCursor;"));
+  const mount = care.slice(care.indexOf("onMount("));
+  assert.match(mount, /document\.addEventListener\("visibilitychange", onReturn\);/);
+  assert.match(mount, /window\.addEventListener\("focus", onReturn\);/);
+  assert.match(mount, /if \(document\.visibilityState !== "visible"\) return;/);
+  const onReturn = mount.slice(mount.indexOf("const onReturn"), mount.indexOf("document.addEventListener"));
+  assert.match(onReturn, /refreshToday\(\);/);
+  assert.ok(onReturn.indexOf("refreshToday();") < onReturn.indexOf("schedule();"));
+  // Both listeners and the timer are released on unmount.
+  assert.match(mount, /document\.removeEventListener\("visibilitychange", onReturn\);/);
+  assert.match(mount, /window\.removeEventListener\("focus", onReturn\);/);
+  assert.match(mount, /return \(\) => \{\s+clearTimeout\(timer\);/);
 });

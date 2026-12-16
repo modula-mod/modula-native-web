@@ -11,6 +11,7 @@
   import { createRequestSequencer } from "../../requests";
   import {
     WEB_CARE_ACTIONS,
+    appendCarePage,
     applyCareResult,
     careDateLabel,
     careDoneOn,
@@ -106,7 +107,10 @@
     try {
       const page = await api.careHistory(instanceId, nextCursor);
       if (!isCurrent()) return;
-      history = [...history, ...page.actions];
+      // Deduped against what is already loaded (review 6364478849);
+      // the cursor still advances from the page as sent below, so a
+      // page that dedupes to nothing cannot strand the history.
+      history = appendCarePage(history, page.actions);
       nextCursor = page.nextCursor;
       hasMore = page.hasMore && !!page.nextCursor;
     } catch (e) {
@@ -155,8 +159,26 @@
       }, msUntilUtcMidnight());
     };
     schedule();
+    // Review 6364478849: if the midnight callback has not run after the
+    // boundary -- a background tab, a sleeping machine -- a button
+    // already disabled as done cannot reach the care path's own re-read,
+    // so returning to the page re-reads the day itself. The timer is
+    // re-armed from the clock as it stands now, so the next boundary is
+    // scheduled from a fresh reading rather than a stale delay.
+    const onReturn = () => {
+      if (document.visibilityState !== "visible") return;
+      refreshToday();
+      clearTimeout(timer);
+      schedule();
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("focus", onReturn);
     void load();
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
+    };
   });
 </script>
 
