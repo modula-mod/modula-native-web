@@ -21,6 +21,7 @@
     type SessionLike,
   } from "./api";
   import { session as webSession } from "../session.svelte";
+  import { brandCase } from "./workspace";
   import MolibooCare from "./domains/moliboo/MolibooCare.svelte";
   import MolibooShelf from "./domains/moliboo/MolibooShelf.svelte";
   import { createMolibooApi } from "./domains/moliboo/moliboo-api";
@@ -116,6 +117,10 @@
   }
 
   const family = $derived(companion?.dna?.lineage?.family);
+  // The certificate origin is server-pinned system copy, not a person's
+  // data, and the server capitalises the brand in it. words() would put
+  // that capital back, so the lowercase brand treatment runs last, on
+  // this field only; the proper words around it stay as they are.
   const certificateFields = $derived(
     companion?.certificate
       ? (
@@ -123,7 +128,7 @@
             ["Registry", companion.certificate.registryId],
             ["Born", companion.certificate.bornAt ? longDate(companion.certificate.bornAt) : ""],
             ["Family", companion.certificate.family ? words(companion.certificate.family) : ""],
-            ["Origin", companion.certificate.origin ? words(companion.certificate.origin) : ""],
+            ["Origin", companion.certificate.origin ? brandCase(words(companion.certificate.origin)) : ""],
             ["Bond", companion.certificate.bond ? words(companion.certificate.bond) : ""],
             ["Issued", companion.certificate.issuedAt ? longDate(companion.certificate.issuedAt) : ""],
           ] as Array<[string, string]>

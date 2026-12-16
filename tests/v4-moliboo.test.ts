@@ -14,6 +14,7 @@ import {
 } from "../apps/web/src/lib/app/domains/moliboo/moliboo-api";
 import type { SessionLike } from "../apps/web/src/lib/app/api";
 import { MOLIBOO_SCENES, sceneById, sceneSrcset } from "../apps/web/src/lib/app/domains/moliboo/scenes";
+import { brandCase } from "../apps/web/src/lib/app/workspace";
 
 // Fixtures are the deployed fd79f336 DTOs field for field:
 // domains/moliboo-bonding/service.ts (recordCare/getBonding/listCare) and
@@ -242,4 +243,21 @@ test("R3 home: seven real native paintings, measured ground, visit-only choice",
   const care = readFileSync("apps/web/src/lib/app/domains/moliboo/MolibooCare.svelte", "utf8");
   assert.match(care, /data-reduce-motion\]\) \.action \{ transition: none/);
   assert.match(care, /data-reduce-motion\]\).*transform: none/s);
+});
+
+test("certificate origin: server capitalised brand renders lowercase, proper words kept", () => {
+  // Contract (fd79f336): certificate origin is the DB-pinned server string
+  // "Modula Genesis". words() in Moliboo.svelte capitalises every word, so
+  // its output for that string (and for a slug form of it) is exactly the
+  // capitalised string below; the brand treatment has to run after it.
+  assert.equal(brandCase("Modula Genesis"), "modula Genesis");
+  assert.equal(brandCase("MODULA Genesis"), "modula Genesis");
+  // Only the brand word changes: other proper data is not lowercased, and
+  // a longer word that merely contains the brand is not rewritten.
+  assert.equal(brandCase("Modula Genesis, Andrei"), "modula Genesis, Andrei");
+  assert.equal(brandCase("Modularity Genesis"), "Modularity Genesis");
+  const home = readFileSync("apps/web/src/lib/app/Moliboo.svelte", "utf8");
+  assert.match(home, /\["Origin", companion\.certificate\.origin \? brandCase\(words\(companion\.certificate\.origin\)\) : ""\]/);
+  // Scoped to the origin: no other certificate or DNA field is brand-cased.
+  assert.equal(home.match(/brandCase\(/g)?.length, 1);
 });
