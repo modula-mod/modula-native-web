@@ -253,11 +253,11 @@
   <section class="compose" aria-label="Compose">
     <p class="who">Posting as <strong>@{myHandle}</strong>, your primary identity. The web cannot act as another identity yet.</p>
 
-    <div class="field">
-      <label for="compose-text">{draft ? "Your draft" : "Your post"}</label>
+    <div class="field editor">
+      <label class="visually-hidden" for="compose-text">{draft ? "Your draft" : "Your post"}</label>
       <textarea id="compose-text" rows="7" bind:value={text} disabled={Boolean(publishedId)}
-        placeholder="Say it in your own words…" aria-describedby="compose-count"></textarea>
-      <small id="compose-count">{text.trim().length.toLocaleString("en-GB")} / {TEXT_MAX.toLocaleString("en-GB")}</small>
+        placeholder="What's on your mind?" aria-describedby="compose-count"></textarea>
+      <small class="count" class:over={text.trim().length > TEXT_MAX} id="compose-count">{text.trim().length.toLocaleString("en-GB")} / {TEXT_MAX.toLocaleString("en-GB")}</small>
     </div>
 
     {#if tag && !publishedId}
@@ -388,7 +388,7 @@
         <button class="button secondary" type="button" onclick={() => onPost(publishedId)}>Open your post</button>
       </div>
     {:else}
-      <div class="row">
+      <div class="row publish">
         <button class="button primary" type="button" disabled={Boolean(busy)} onclick={publish}>
           {busy === "post" ? "Posting…" : draft ? "Publish draft" : "Post"}
         </button>

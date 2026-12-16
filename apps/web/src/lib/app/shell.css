@@ -485,7 +485,7 @@ kbd {
   width: calc(100% - 36px); min-height: 52px; margin: 8px 18px 4px;
   padding-block: 6px; padding-inline: 10px 14px;
   border: 0; border-radius: 0;
-  background: none; color: var(--text-2); text-align: start;
+  background: none; box-shadow: none; color: var(--text-2); text-align: start;
 }
 .composer-prompt, .compose-morph { view-transition-name: composer; }
 ::view-transition-group(composer) { animation-duration: var(--motion-standard); animation-timing-function: var(--ease); }

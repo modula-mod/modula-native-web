@@ -311,7 +311,7 @@
       </section>
     {/if}
 
-    <section aria-label="Replies">
+    <section aria-label="Replies" class="replies">
       <h3>Replies</h3>
       {#if commentsState === "loading"}
         <SectionState kind="loading" rows={3} />
@@ -339,7 +339,7 @@
       {/if}
 
       {#if commentsState === "ready" && replyTo}
-        <form class="box" onsubmit={(e) => { e.preventDefault(); void run("reply", async () => {
+        <form class="reply-box" onsubmit={(e) => { e.preventDefault(); void run("reply", async () => {
           await postApi.addReply(replyTo!.commentId, replyDraft);
           const root = replyTo!.rootId; replyTo = null; replyDraft = "";
           await loadReplies(root); await refreshComments(); }); }}>
@@ -352,10 +352,10 @@
         </form>
       {/if}
       {#if commentsState === "ready"}
-      <form class="box" onsubmit={(e) => { e.preventDefault(); void run("comment", async () => {
+      <form class="reply-box" onsubmit={(e) => { e.preventDefault(); void run("comment", async () => {
         await postApi.addComment(id, draft); draft = ""; await refreshComments(); }); }}>
         <label for="new-reply">Reply to this post</label>
-        <textarea id="new-reply" bind:value={draft} rows="3" maxlength="5000"></textarea>
+        <textarea id="new-reply" bind:value={draft} rows="3" maxlength="5000" placeholder="Write a reply"></textarea>
         <button class="button primary small" type="submit" disabled={!draft.trim() || busy === "comment"}>Reply</button>
       </form>
       {/if}

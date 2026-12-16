@@ -198,39 +198,47 @@ state icon keep a real border instead of becoming blank space. */
 }
 
 /* Compose (domains/compose/Compose.svelte) */
-.compose { display: grid; gap: 18px; padding: 20px 18px 48px; max-width: 720px; margin-inline: auto; }
-.compose .who, .compose .quiet { color: var(--text-2); font-size: 0.94rem; line-height: 1.45; }
+/* #40 no-card compose re-expressed in the #43 surfaces model. .centred-row stays unscoped: Compose renders it in the already-published draft branch outside section.compose, and the class is Compose-only. */
+.compose { display: grid; gap: 16px; padding: 12px var(--inset) 48px; max-width: var(--readable); margin-inline: auto; box-sizing: border-box; animation: compose-in 0.28s var(--ease); }
+@keyframes compose-in {from { opacity: 0; transform: translateY(8px); }}
+@media (prefers-reduced-motion: reduce) {
+.compose { animation: none; }
+}
+:root[data-reduce-motion] .compose { animation: none; }
+.compose .who, .compose .quiet { color: var(--text-2); font-size: 0.9375rem; line-height: 1.45; margin: 0; }
 .compose .break { overflow-wrap: anywhere; }
-.compose .warn { color: var(--warning); font-size: 0.94rem; }
-.compose .domain-card {
-  display: grid; gap: 12px; padding: 16px; border: 1px solid var(--separator);
-  border-radius: var(--radius-l); background: var(--surface);
-}
-.compose .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
-.compose .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.compose .honest-note { border: 0; border-radius: var(--radius-panel); }
+.compose .warn { color: var(--warning); font-size: 0.9375rem; }
+.compose .editor { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.compose .editor textarea { border: 0; background: none; padding: 0; min-height: 132px; font-size: var(--type-body); line-height: var(--leading-body); box-shadow: none; }
+.compose .editor textarea:focus { outline: none; box-shadow: none; }
+.compose .editor:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.compose .count { justify-self: end; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.compose .count.over { color: var(--danger); font-weight: 600; }
+.compose .domain-card { display: grid; gap: 12px; padding: 16px 0 0; border-block-start: 1px solid var(--separator); }
+.compose .field input, .compose .field select { border: 0; border-radius: var(--radius-tile); background: var(--elevated); min-height: var(--target); box-sizing: border-box; }
+.compose .field input:focus, .compose .field select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; box-shadow: none; }
+.compose .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px; }
+.compose .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .compose .spread { justify-content: space-between; }
-.compose .grow { flex: 1; min-width: 200px; }
-/* Unscoped on purpose: Compose renders this in the already-published
-   draft branch too, outside section.compose, and the class is used
-   nowhere else in the app. Root-scoping it left Open the post at the
-   start edge (review 6362838403). */
+.compose .publish .button.primary { min-height: var(--target); padding-inline: 24px; font-weight: 600; }
+.compose .button.primary { background: var(--action-fill); }
+.compose .button.secondary { border-color: transparent; background: var(--elevated); }
+.compose .grow { flex: 1; min-width: min(200px, 100%); }
 .centred-row { display: flex; justify-content: center; }
-.compose .check { display: flex; gap: 10px; align-items: center; min-height: 44px; font-weight: 650; }
+.compose .check { display: flex; gap: 10px; align-items: center; min-height: var(--target); font-weight: 600; }
 .compose .check input { width: 20px; height: 20px; accent-color: var(--accent); }
-.compose .chip-button {
-  min-height: 44px; padding: 0 14px; border: 1px solid var(--separator);
-  border-radius: 999px; background: var(--surface); color: var(--text-1); font-weight: 650;
-}
-.compose .chip-button.on { background: var(--tint); border-color: var(--accent); }
+.compose .chip-button { min-height: var(--target); padding: 0 14px; border: 0; border-radius: var(--radius-pill); background: var(--elevated); color: var(--text-1); font-weight: 600; }
+.compose .chip-button.on { background: color-mix(in srgb, var(--text-1) 12%, var(--canvas)); }
 .compose .file { position: relative; cursor: pointer; justify-self: start; }
 .compose .file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.compose .file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.compose .file:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .compose .preview { max-width: 100%; max-height: 360px; object-fit: contain; border-radius: var(--radius-m); justify-self: start; }
-.compose .scheduled { display: grid; gap: 12px; }
-.compose .scheduled h3 { margin: 0; }
-.compose .item { display: grid; gap: 6px; padding: 14px 0; border-block-end: 1px solid var(--separator); }
+.compose .scheduled { display: grid; gap: 4px; padding-top: 16px; border-block-start: 1px solid var(--separator); }
+.compose .scheduled h3 { margin: 0; font-size: var(--type-headline); font-weight: 600; }
+.compose .item { display: grid; gap: 4px; padding: 12px 0; border-block-end: 1px solid var(--separator); }
 .compose .item p, .compose .domain-card p { margin: 0; overflow-wrap: anywhere; }
-.compose small { color: var(--text-3); }
+.compose small { color: var(--text-2); }
 
 /* Identity extra (domains/identity/IdentityExtra.svelte) */
 .extra { display: grid; gap: 0.75rem; padding-block: 0.75rem 1rem; }
@@ -400,28 +408,39 @@ state icon keep a real border instead of becoming blank space. */
 .moliboo-shelf .outfits li { display: grid; gap: 3px; padding-block: 11px; border-block-end: 1px solid var(--separator); }
 
 /* Post detail (domains/post/PostDetail.svelte) */
-.detail { padding: 14px 18px 40px; display: grid; gap: 16px; }
-.detail .meta { color: var(--text-3); font-size: 0.9rem; }
+/* #40 frameless detail re-expressed in the #43 surfaces model. */
+.detail { padding: 8px var(--inset) 48px; display: grid; gap: 16px; max-width: var(--readable); margin-inline: auto; box-sizing: border-box; }
+.detail > p { margin: 0; }
+.detail .meta { color: var(--text-2); font-size: 0.8125rem; line-height: 1.4; }
 .detail .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.detail .box {
-  display: grid; gap: 10px; padding: 16px; border: 1px solid var(--separator);
-  border-radius: var(--radius-m); background: var(--surface);
-}
-.detail .poll-option {
-  display: flex; justify-content: space-between; gap: 12px; min-height: 44px;
-  padding: 10px 14px; border: 1px solid var(--separator); border-radius: var(--radius-s);
-  background: var(--canvas); color: var(--text-1); text-align: start; cursor: pointer;
-}
-.detail .poll-option[aria-pressed="true"] { border-color: var(--accent); background: var(--tint); }
-.detail .article { display: grid; gap: 12px; line-height: 1.6; }
+.detail .button.secondary { border-color: transparent; background: var(--elevated); }
+.detail .box, .detail .replies { display: grid; gap: 10px; }
+.detail .replies { padding-top: 16px; border-block-start: 1px solid var(--separator); }
+.detail h3 { margin: 0; font-size: var(--type-headline); font-weight: 600; }
+.detail .box p { margin: 0; overflow-wrap: anywhere; }
+.detail .poll-option { display: flex; justify-content: space-between; gap: 12px; min-height: var(--target); padding: 10px 14px; border: 0; border-radius: var(--radius-tile); background: var(--elevated); color: var(--text-1); text-align: start; cursor: pointer; }
+.detail .poll-option[aria-pressed="true"] { background: color-mix(in srgb, var(--text-1) 12%, var(--canvas)); font-weight: 600; }
+.detail .article { display: grid; gap: 12px; line-height: 1.6; font-size: var(--type-body); }
 .detail .article img { max-width: 100%; border-radius: var(--radius-m); }
 .detail .article pre { overflow-x: auto; padding: 12px; background: var(--elevated); border-radius: var(--radius-s); }
-.detail .quote { border-inline-start: 3px solid var(--accent); padding-inline-start: 12px; color: var(--text-2); }
-.detail .old { color: var(--text-3); text-decoration: line-through; }
+.detail .quote { border-inline-start: 1px solid color-mix(in srgb, var(--text-1) 14%, transparent); padding-inline-start: 12px; color: var(--text-2); }
+.detail .old { color: var(--text-2); text-decoration: line-through; }
 .detail .grow { flex: 1; min-width: 0; }
 .detail .indent { margin-inline-start: 43px; }
+.detail .reply-box { display: grid; gap: 8px; padding: 0; margin-top: 12px; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.detail .reply-box label, .detail .box label { font-size: 0.9375rem; font-weight: 600; }
+.detail .reply-box textarea { border: 0; background: none; padding: 0; font-size: var(--type-body); line-height: var(--leading-body); resize: vertical; }
+.detail .reply-box textarea:focus { outline: none; }
+.detail .reply-box:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.detail .reply-box .button.primary { justify-self: start; }
+.detail .button.primary { background: var(--action-fill); }
+.detail .box textarea, .detail .box select { border: 0; border-radius: var(--radius-tile); background: var(--elevated); padding: 12px 14px; min-height: var(--target); }
+.detail .box textarea:focus, .detail .box select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .detail textarea, .detail select { width: 100%; box-sizing: border-box; }
-.detail button.text-link { min-height: 44px; }
+.detail button.text-link { min-height: var(--target); }
+@media (prefers-contrast: more) {
+.detail .poll-option { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 40%, transparent); }
+}
 
 /* Search panel (domains/search/SearchPanel.svelte) */
 .search-panel { display: grid; gap: 14px; align-content: start; }
