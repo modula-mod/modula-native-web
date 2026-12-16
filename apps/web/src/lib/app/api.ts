@@ -169,6 +169,8 @@ export interface Identity {
   postCount: number;
   joinedAt?: string;
   focusLabel?: string;
+  /** Server focusStatus id: online / idle / invisible / offline. */
+  focusId?: string;
   focusMessage?: string;
   visibility?: string;
   /** Server-confirmed only: true exactly when followState is "following".
@@ -310,6 +312,7 @@ export function normalizeIdentity(value: unknown): Identity {
     postCount: num(r.postCount),
     joinedAt: str(r.joinedAt),
     focusLabel: str(focus.label),
+    focusId: str(focus.id),
     focusMessage: str(focus.message),
     visibility: str(r.visibility),
     // The deployed identity DTO carries only isFollowing, never a pending

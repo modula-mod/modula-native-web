@@ -190,6 +190,20 @@ export function sidebarSections(query = ""): { label: string | null; items: Dest
   })).filter((section) => section.items.length > 0);
 }
 
+/**
+ * Return focus only after the framework has flushed the close. A dialog
+ * trigger still inside an inert shell cannot take focus, so focusing in
+ * the same synchronous handler is a no-op and focus falls to the body
+ * when the dialog unmounts.
+ */
+export async function restoreFocus(
+  flush: () => Promise<unknown>,
+  target: { isConnected: boolean; focus(): void } | null | undefined,
+): Promise<void> {
+  await flush();
+  if (target?.isConnected) target.focus();
+}
+
 /** The loaders B1 wires from the existing v3 client — no new routes. */
 export interface ChromeLoaders {
   /** v3.feeds */

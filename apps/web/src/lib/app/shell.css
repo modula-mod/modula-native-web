@@ -55,11 +55,10 @@
   background: var(--tint); color: var(--accent-strong);
   font-size: 0.8rem; font-weight: 650;
 }
-.chip.quiet { background: var(--elevated); color: var(--text-2); }
+.chip.quiet, .chip.affiliation { background: var(--elevated); color: var(--text-2); }
 .chip.yours { background: var(--accent); color: var(--on-accent); }
 .chip.warn { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); }
 .chip.lavender { background: var(--lavender-stage); color: var(--lavender-deep); }
-.chip.affiliation { background: var(--elevated); color: var(--text-2); }
 .chip-row { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 
 .inline-error { color: var(--danger); font-size: 0.94rem; line-height: 1.4; }
@@ -92,8 +91,10 @@
 .verified.large { width: 22px; height: 22px; }
 .focus-dot {
   display: inline-block; width: 8px; height: 8px; margin-right: 5px;
-  border-radius: 999px; background: var(--accent);
+  border-radius: 999px; background: var(--text-3);
 }
+.focus-dot[data-focus="online"], .identity-focus[data-focus="online"] { background: var(--success); }
+.focus-dot[data-focus="idle"], .identity-focus[data-focus="idle"] { background: var(--warning); }
 
 /* Fields */
 .field { display: grid; gap: 7px; }
@@ -134,12 +135,12 @@
 }
 @keyframes skeleton { to { background-position: -200% 0; } }
 
-.section-state, .search-intro {
+.section-state {
   display: grid; justify-items: center; gap: 10px;
   padding: 56px 28px; text-align: center;
 }
-.section-state h3, .search-intro h2 { font-size: 1.25rem; letter-spacing: -0.01em; }
-.section-state p, .search-intro p { max-width: 42ch; color: var(--text-2); }
+.section-state h3 { font-size: 1.25rem; letter-spacing: -0.01em; }
+.section-state p { max-width: 42ch; color: var(--text-2); }
 .section-state .button { margin-top: 8px; }
 .section-state-icon {
   display: grid; place-items: center; width: 60px; height: 60px;
@@ -246,29 +247,25 @@
 /* Shell layout (R2). Chrome-local glass from R0 tokens only, in this one
    place, until reviewed R1 primitives swap in at integration; class names
    deliberately avoid R1's. Never clear where text must read. */
-.chrome-glass {
-  border: 0; color: var(--text-1);
+.chrome-glass, .chrome-circle::before, .feed-capsules button::before {
   background: color-mix(in srgb, var(--surface) 84%, transparent);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+.chrome-glass, .chrome-circle::before {
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35),
     inset 0 0 0 0.7px color-mix(in srgb, var(--text-1) 8%, transparent),
     0 2px 4px rgb(0 0 0 / 0.06);
 }
+.chrome-glass { border: 0; color: var(--text-1); }
 .chrome-circle {
   position: relative; isolation: isolate; flex: none;
   display: grid; place-items: center; width: var(--target); height: var(--target);
   padding: 0; border-radius: 999px; background: none;
-  backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none;
 }
 .chrome-circle::before {
   content: ""; position: absolute; inset: 2px; z-index: -1; border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35),
-    inset 0 0 0 0.7px color-mix(in srgb, var(--text-1) 8%, transparent),
-    0 2px 4px rgb(0 0 0 / 0.06);
 }
 .chrome-badge {
   min-width: 20px; height: 20px; padding: 0 6px; display: grid; place-items: center;
@@ -339,8 +336,8 @@ kbd {
   pointer-events: none;
   background: linear-gradient(
     color-mix(in srgb, var(--canvas) var(--edge-blur-base-alpha), transparent) 58%, transparent);
-  backdrop-filter: blur(14px) saturate(var(--glass-saturate));
   -webkit-backdrop-filter: blur(14px) saturate(var(--glass-saturate));
+  backdrop-filter: blur(14px) saturate(var(--glass-saturate));
   mask-image: linear-gradient(var(--black) 62%, transparent);
   -webkit-mask-image: linear-gradient(var(--black) 62%, transparent);
 }
@@ -389,14 +386,11 @@ kbd {
 .feed-capsules button {
   position: relative; isolation: isolate; flex: none;
   height: var(--target); padding: 0 11px; border-radius: 999px;
-  background: none; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none;
+  background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none;
   color: var(--text-2); font-size: 0.9375rem; font-weight: 600; white-space: nowrap;
 }
 .feed-capsules button::before {
   content: ""; position: absolute; inset: 3px 0; z-index: -1; border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35),
     inset 0 0 0 0.7px color-mix(in srgb, var(--text-1) 8%, transparent);
 }
@@ -444,8 +438,8 @@ kbd {
 .picker-note { padding: 6px 16px; color: var(--text-3); font-size: 0.9rem; }
 .picker-filters { display: grid; gap: 4px; padding: 0 16px 8px; }
 .picker-filters p { color: var(--text-3); font-size: 0.86rem; }
-.picker-filters label { display: flex; gap: 11px; align-items: center; min-height: 44px; font-weight: 600; }
-.picker-filters input { width: 20px; height: 20px; accent-color: var(--accent); }
+.picker-filters label, .filter-menu label { display: flex; gap: 11px; align-items: center; min-height: 44px; font-weight: 600; }
+.picker-filters input, .filter-menu input { width: 20px; height: 20px; accent-color: var(--accent); }
 
 .context {
   position: sticky; top: 0; height: 100dvh; overflow-y: auto;
@@ -959,8 +953,8 @@ kbd {
   padding-top: calc(10px + env(safe-area-inset-top));
   border-bottom: 1px solid var(--separator);
   background: var(--chrome);
-  backdrop-filter: blur(18px) saturate(1.4);
   -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
 }
 .panel-body {
   flex: 1; overflow-y: auto; width: 100%;
@@ -969,14 +963,6 @@ kbd {
 }
 .search-body { max-width: 780px; }
 .search-form { display: grid; grid-template-columns: 1fr auto; gap: 12px; margin-bottom: 26px; }
-.search-count { margin-bottom: 14px; color: var(--text-3); font-size: 0.92rem; }
-.search-card {
-  display: grid; gap: 8px; justify-items: start;
-  padding: 20px 2px; border-bottom: 1px solid var(--separator);
-}
-.search-card h3 { font-size: 1.16rem; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-.search-card p { color: var(--text-2); overflow-wrap: anywhere; }
-.search-card small { color: var(--text-3); }
 
 
 /* Mobile sidebar: full-viewport frost, never a drawer card. Canvas wash
@@ -984,8 +970,8 @@ kbd {
 .sidebar-frost {
   position: fixed; inset: 0; z-index: var(--z-dialog);
   background: color-mix(in srgb, var(--canvas) 90%, transparent);
-  backdrop-filter: blur(20px) saturate(1.6);
   -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  backdrop-filter: blur(20px) saturate(1.6);
   animation: sidebar-in var(--motion-standard) var(--ease);
 }
 @keyframes sidebar-in {
@@ -1090,16 +1076,18 @@ kbd {
     position: fixed; z-index: var(--z-chrome);
     inset-inline: 12px; bottom: calc(8px + env(safe-area-inset-bottom));
     display: flex; gap: 8px; justify-content: center;
-    transition: transform 0.32s var(--ease), opacity 0.32s var(--ease);
   }
   .tab-bar.tabs-hidden { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
   .tab-capsule {
     display: flex; gap: 2px; height: 60px; padding: 4px;
-    border-radius: 999px; flex: 1; min-width: 0;
+    /* Native: cells cap at 76 and the group centres. Four tabs
+       (TabBar.svelte) x 76 + 3 x 2 gaps + 8 padding = 318, so the
+       capsule never stretches into empty glass at mid widths. */
+    border-radius: 999px; flex: 1; max-width: 318px; min-width: 0;
   }
   .tab-cell {
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 1px; flex: 1; min-width: 0; max-width: 76px; padding: 0 4px;
+    gap: 1px; flex: 1; min-width: 0; padding: 0 4px;
     border: 0; border-radius: 999px; background: none; color: var(--text-2);
   }
   .tab-cell.on { color: var(--text-1); background: color-mix(in srgb, var(--text-1) 8%, transparent); }
@@ -1112,7 +1100,7 @@ kbd {
   .identity-circle.on { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--text-1) 22%, transparent); }
   .identity-focus {
     position: absolute; width: 10px; height: 10px; border-radius: 999px;
-    background: var(--accent); border: 2px solid var(--surface);
+    background: var(--text-3); border: 2px solid var(--surface);
     inset-inline-end: 7px; bottom: 7px;
   }
   .entry-top, .entry-main, .entry-catalogue, .entry-foot { padding-inline: 18px; }
@@ -1127,7 +1115,6 @@ kbd {
   .search-form .button { min-height: 52px; }
   .moliboo-facts p, .trait { grid-template-columns: 92px 1fr; }
   .product-grid { grid-template-columns: 1fr; }
-  .button.small { min-height: 44px; }
 }
 
 /* Accessibility preferences, from the device or the person's modula settings */
@@ -1148,29 +1135,26 @@ kbd {
 @keyframes panel-fade { from { opacity: 0; } }
 
 @media (prefers-reduced-transparency: reduce) {
-  .rail, .panel-head { background: var(--canvas); backdrop-filter: none; -webkit-backdrop-filter: none; }
-  .centre-head::before { background: var(--canvas); backdrop-filter: none; -webkit-backdrop-filter: none; mask-image: none; -webkit-mask-image: none; inset-bottom: 0; }
+  .rail, .panel-head, .sidebar-frost { background: var(--canvas); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .centre-head::before { background: var(--canvas); -webkit-backdrop-filter: none; backdrop-filter: none; mask-image: none; -webkit-mask-image: none; inset-bottom: 0; }
   .chrome-glass, .chrome-circle::before, .feed-capsules button::before {
-    background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none;
+    background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
   }
-  .sidebar-frost { background: var(--canvas); backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
 :root[data-reduce-transparency] .rail,
-:root[data-reduce-transparency] .panel-head {
+:root[data-reduce-transparency] .panel-head,
+:root[data-reduce-transparency] .sidebar-frost {
   background: var(--canvas);
-  backdrop-filter: none; -webkit-backdrop-filter: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 :root[data-reduce-transparency] .centre-head::before {
-  background: var(--canvas); backdrop-filter: none; -webkit-backdrop-filter: none;
+  background: var(--canvas); -webkit-backdrop-filter: none; backdrop-filter: none;
   mask-image: none; -webkit-mask-image: none; inset-bottom: 0;
 }
 :root[data-reduce-transparency] .chrome-glass,
 :root[data-reduce-transparency] .chrome-circle::before,
 :root[data-reduce-transparency] .feed-capsules button::before {
-  background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none;
-}
-:root[data-reduce-transparency] .sidebar-frost {
-  background: var(--canvas); backdrop-filter: none; -webkit-backdrop-filter: none;
+  background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 
 /* Increased contrast must at least tie the theme selectors in tokens.css:
@@ -1209,7 +1193,7 @@ kbd {
 /* Logical edges so RTL mirrors the shell, not just the text. */
 .nav-item, .identity-capsule, .activity-row, .district-rail button ,
 .topic, .person-main, .theme-choice { text-align: start; }
-[dir="rtl"] .waiting-row .icon, [dir="rtl"] .command-list .icon { transform: scaleX(-1); }
+[dir="rtl"] .waiting-row .icon { transform: scaleX(-1); }
 [dir="rtl"] .switch.on span { transform: translateX(-22px); }
 /* The mobile rule above removed the centre border; the logical edge here
    must not quietly re-add it. */
@@ -1247,8 +1231,6 @@ kbd {
   max-height: min(70dvh, 430px); overflow-y: auto; overscroll-behavior: contain;
 }
 .filter-menu p { color: var(--text-3); font-size: 0.86rem; margin-bottom: 6px; }
-.filter-menu label { display: flex; gap: 11px; align-items: center; min-height: 44px; font-weight: 600; }
-.filter-menu input { width: 20px; height: 20px; accent-color: var(--accent); }
 
 /* Waiting on you */
 .waiting-card { display: grid; gap: 10px; border-color: color-mix(in srgb, var(--accent) 38%, var(--separator)); }
@@ -1278,18 +1260,6 @@ kbd {
   border: 0; background: none; color: var(--text-1);
 }
 .waiting-strip span { flex: 1; color: var(--text-2); font-size: 0.9rem; }
-
-/* Commands palette, inside the full-body search panel */
-.palette-hint { margin: -12px 0 18px; color: var(--text-3); font-size: 0.92rem; }
-.command-list { display: grid; margin-bottom: 28px; border: 1px solid var(--separator); border-radius: var(--radius-l); overflow: hidden; background: var(--surface); }
-.command-list button {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  min-height: 60px; padding: 10px 18px; border: 0; border-bottom: 1px solid var(--separator);
-  background: none; color: var(--text-1); text-align: start;
-}
-.command-list button:last-child { border-bottom: 0; }
-.command-list button:hover, .command-list button:focus-visible { background: var(--tint); }
-.command-list small { display: block; color: var(--text-3); }
 
 /* Activity tools */
 .activity-tools { display: grid; grid-template-columns: 1fr auto; gap: 10px; padding: 4px 18px 16px; }
@@ -1404,4 +1374,16 @@ button.v3-card:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--sepa
 
 :root[data-increase-contrast] .chrome-glass {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 40%, transparent);
+}
+
+/* Prefixed first, standard last everywhere above: with the standard
+   first the minifier kept only -webkit- and Chrome computed none. */
+/* No backdrop-filter: opaque surfaces, never readable ghost text through
+   the frost or the glass (the fixture shots showed exactly that). */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .sidebar-frost, .panel-head { background: var(--canvas); }
+  .centre-head::before { background: var(--canvas); mask-image: none; -webkit-mask-image: none; inset-bottom: 0; }
+  .chrome-glass, .chrome-circle::before, .feed-capsules button::before { background: var(--surface); }
+  .feed-capsules button.on::before { background: color-mix(in srgb, var(--accent) 24%, var(--surface)); }
+  .liquid-picker { background: var(--surface); }
 }

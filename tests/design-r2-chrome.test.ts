@@ -7,9 +7,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  headerCapsuleLayout, nextTabsAway, sidebarSections,
+  headerCapsuleLayout, nextTabsAway, restoreFocus, sidebarSections,
 } from "../apps/web/src/lib/app/chrome";
 import { DESTINATIONS } from "../apps/web/src/lib/app/registry";
+import { normalizeIdentity } from "../apps/web/src/lib/app/api";
 
 const read = (name: string) =>
   readFileSync(new URL(`../apps/web/src/lib/app/${name}`, import.meta.url), "utf8");
@@ -59,7 +60,13 @@ test("sidebar dialog: frost, trap, Esc, focus return, no edge swipe", () => {
   assert.match(sidebar, /closeButton\?\.focus\(\)/);
   assert.match(sidebar, /document\.body\.style\.overflow = "hidden"/);
   assert.match(shell, /inert=\{sidebarOpen\}/);
-  assert.match(shell, /sidebarInvoker\?\.isConnected\) sidebarInvoker\.focus\(\)/);
+  assert.match(shell, /if \(restore\) void restoreFocus\(tick, target\)/);
+  assert.match(sidebar, /onClose\(false\);/); // row choice: navigation owns focus
+  assert.match(css, /@supports not \(\(backdrop-filter/);
+  assert.match(css, /\.sidebar-frost, \.panel-head \{ background: var\(--canvas\); \}/);
+  // Standard last: standard-first lost the unprefixed declaration in the
+  // minifier and Chrome computed backdrop-filter: none (measured).
+  assert.doesNotMatch(css, /(?<!-)backdrop-filter: [^;]+;\s*-webkit-backdrop-filter/);
   assert.match(css, /\.sidebar-frost \{[^}]*position: fixed; inset: 0/);
   // The browser owns the edges: no touch strip pretending to be native.
   assert.doesNotMatch(sidebar + head, /touchstart|pointerdown.*clientX|edge-swipe/);
@@ -88,4 +95,37 @@ test("header and posts: no slab doors, no Open, chips, share or fake badges", ()
   assert.doesNotMatch(shell, /void loadDiscover\(\);\n    void api\.appearance/);
   assert.doesNotMatch(css, /\.tab-bar \{[^}]*border-top/);
   assert.match(css, /\.shell-home \{ grid-template-columns: 320px minmax\(0, var\(--readable\)\); \}/);
+});
+
+test("focus return waits for the flush: inert trigger cannot take focus", async () => {
+  // The reviewed bug, modelled for real: focus() on an inert element is a
+  // no-op, and only the framework flush removes inert.
+  let inert = true;
+  let focused = false;
+  const trigger = { isConnected: true, focus() { if (!inert) focused = true; } };
+  trigger.focus();
+  assert.equal(focused, false); // synchronous close handler: the old code
+  await restoreFocus(async () => { inert = false; }, trigger);
+  assert.equal(focused, true);
+  let gone = false;
+  await restoreFocus(async () => {}, { isConnected: false, focus() { gone = true; } });
+  assert.equal(gone, false);
+  await restoreFocus(async () => {}, null);
+});
+
+test("capsule shrinks to its cells; Focus dot is the server state", () => {
+  const css = read("shell.css");
+  // 4 cells x 76 native cap + 3 x 2 gaps + 8 padding; browser-measured
+  // in the fixture QA (560px: capsule 318, cells 76, group centred).
+  assert.match(css, /\.tab-capsule \{[^}]*max-width: 318px/);
+  const me = normalizeIdentity({ handle: "mira", focusStatus: { id: "idle", label: "Idle" } });
+  assert.equal(me.focusId, "idle");
+  assert.equal(me.focusLabel, "Idle");
+  assert.match(css, /identity-focus\[data-focus="online"\] \{ background: var\(--success\); \}/);
+  assert.match(read("TabBar.svelte"), /data-focus=\{me\.focusId\}/);
+  // Hub is not on Home: lazy at its door, not in the initial bundle.
+  const shell = read("Shell.svelte");
+  assert.doesNotMatch(shell, /^  import Hub from/m);
+  assert.match(shell, /await import\("\.\/Hub\.svelte"\)/);
+  assert.match(shell, /next === "home" && feedStale/);
 });

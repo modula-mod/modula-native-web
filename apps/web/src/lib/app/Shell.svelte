@@ -14,7 +14,6 @@
   import Avatar from "./Avatar.svelte";
   import Brand from "./Brand.svelte";
   import Dispatch from "./Dispatch.svelte";
-  import Hub from "./Hub.svelte";
   import Icon from "./Icon.svelte";
   import PostRow from "./PostRow.svelte";
   import SectionState from "./SectionState.svelte";
@@ -22,10 +21,11 @@
   import CentreHead from "./CentreHead.svelte";
   import TabBar from "./TabBar.svelte";
   import Sidebar from "./Sidebar.svelte";
-  import { initialChromeHide, nextChromeHide } from "./chrome";
+  import { initialChromeHide, nextChromeHide, restoreFocus } from "./chrome";
   import Settings from "./Settings.svelte";
-  // SearchPanel and Moliboo load lazily at their doors below: neither is on
-  // Home, and the QA initial-bundle budget (scripts/qa) is a real gate.
+  // SearchPanel, Moliboo and the Modules Hub load lazily at their doors
+  // below: none is on Home, and the QA initial-bundle budget (scripts/qa)
+  // is a real gate.
   import {
     appErrorMessage,
     createAppApi,
@@ -130,6 +130,7 @@
   let feedMore = $state(false);
   let loadingMore = $state(false);
   let postError = $state("");
+  let feedStale = false;
 
   // Discover
   let discoverState = $state<Load>("idle");
@@ -622,6 +623,9 @@
   }
 
   function ensure(next: View) {
+    // A post published in compose must be in the feed on return, not
+    // after a reload (which would sign the person out) or a mode switch.
+    if (next === "home" && feedStale) { feedStale = false; void loadFeed(); }
     if (next === "discover" && discoverState === "idle") void loadDiscover();
     if (next === "activity" && activityState === "idle") void loadActivity();
   }
@@ -645,7 +649,11 @@
   }
 
   const openIdentity = (handle: string) => go("identity", handle ? { handle } : {});
-  const openPost = (id: string) => { if (id) go("post", { id }); };
+  const openPost = (id: string) => {
+    if (!id) return;
+    if (view === "compose") feedStale = true; // just published there
+    go("post", { id });
+  };
   const surface = (): SurfaceProps => ({ session, api, v3, myHandle, params, go, onIdentity: openIdentity, onPost: openPost });
 
   function openSidebar(from?: Event) {
@@ -654,10 +662,13 @@
     sidebarInvoker = (from?.currentTarget as HTMLElement) ?? (document.activeElement as HTMLElement);
     sidebarOpen = true;
   }
-  function closeSidebar() {
+  function closeSidebar(restore = true) {
     sidebarOpen = false;
-    if (sidebarInvoker?.isConnected) sidebarInvoker.focus();
+    const target = sidebarInvoker;
     sidebarInvoker = null;
+    // After the flush, not in this handler: the trigger is still inside
+    // the inert shell until Svelte updates the DOM (chrome.ts).
+    if (restore) void restoreFocus(tick, target);
   }
 
   async function openPanel(which: "search" | "modules", from?: Event) {
@@ -1159,7 +1170,7 @@
             @{identity.handle}
             {#if identity.pronouns} · {identity.pronouns}{/if}
             {#if identity.focusLabel}
-              · <span class="focus-dot" aria-hidden="true"></span> {identity.focusLabel}
+              · <span class="focus-dot" data-focus={identity.focusId} aria-hidden="true"></span> {identity.focusLabel}
               {#if identity.focusMessage} — {identity.focusMessage}{/if}
             {/if}
           </p>
@@ -1438,7 +1449,14 @@
       </div>
     {:else}
       <div class="panel-body">
-        <Hub {api} {v3} />
+        {#await import("./Hub.svelte")}
+          <SectionState kind="loading" rows={4} />
+        {:then module}
+          {@const Hub = module.default}
+          <Hub {api} {v3} />
+        {:catch}
+          <SectionState kind="error" title="Modules did not load" message="Close this panel and open Modules again. Nothing was installed." />
+        {/await}
       </div>
     {/if}
   </div>

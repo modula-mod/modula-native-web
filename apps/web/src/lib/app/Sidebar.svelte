@@ -29,7 +29,7 @@
     go: Go;
     openPanel: OpenPanel;
     onIdentity: (handle: string) => void;
-    onClose: () => void;
+    onClose: (restore?: boolean) => void;
   } = $props();
 
   let element = $state<HTMLElement | null>(null);
@@ -39,7 +39,8 @@
   const sections = $derived(sidebarSections(query));
 
   function choose(action: () => void) {
-    onClose();
+    // Navigation owns focus next; never pull it back to the trigger.
+    onClose(false);
     action();
   }
   function trapTab(event: KeyboardEvent) {
@@ -81,7 +82,7 @@
         <Icon name="search" size={17} />
       </button>
       <button type="button" class="chrome-glass chrome-circle" bind:this={closeButton}
-        aria-label="Close sidebar" onclick={onClose}>
+        aria-label="Close sidebar" onclick={() => onClose()}>
         <Icon name="close" size={17} />
       </button>
     </header>

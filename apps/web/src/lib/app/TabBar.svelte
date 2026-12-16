@@ -65,6 +65,6 @@
     aria-label="Identity{me ? `, ${me.displayName}` : ''}{me?.focusLabel ? `, ${me.focusLabel}` : ''}"
     onclick={() => onIdentity(myHandle)}>
     {#if me}<Avatar identity={me} size={40} />{:else}<Icon name="identity" size={23} />{/if}
-    {#if me?.focusLabel}<span class="identity-focus" aria-hidden="true"></span>{/if}
+    {#if me?.focusLabel}<span class="identity-focus" data-focus={me.focusId} aria-hidden="true"></span>{/if}
   </button>
 </nav>

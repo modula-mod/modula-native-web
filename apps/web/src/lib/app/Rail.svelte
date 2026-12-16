@@ -178,7 +178,7 @@
       <span class="capsule-copy">
         <strong><bdi>{me?.displayName ?? `@${myHandle}`}</bdi></strong>
         <small>
-          {#if me?.focusLabel}<span class="focus-dot" aria-hidden="true"></span>{me.focusLabel}
+          {#if me?.focusLabel}<span class="focus-dot" data-focus={me.focusId} aria-hidden="true"></span>{me.focusLabel}
           {:else}@{myHandle}{/if}
         </small>
       </span>
