@@ -2355,3 +2355,73 @@ test("mounted surface refuses a title that names nothing", () => {
     }
   }
 });
+
+test("client request fails closed when the reply cannot be deserialised", async () => {
+  // A MessagePort fires messageerror, not message, when the reply cannot
+  // be deserialised. With no handler for it the request promise stayed
+  // unsettled forever and its port stayed open -- the one reply path the
+  // malformed-wire test cannot reach, because no wire ever arrives.
+  type StubPort = {
+    onmessage?: (event: { data: unknown }) => void;
+    onmessageerror?: () => void;
+    closed: number;
+    close: () => void;
+  };
+  const channels: { port1: StubPort; port2: object }[] = [];
+  class StubChannel {
+    port1: StubPort;
+    port2 = {};
+    constructor() {
+      const port: StubPort = { closed: 0, close: () => void (port.closed += 1) };
+      this.port1 = port;
+      channels.push(this);
+    }
+  }
+  let listener: ((event: unknown) => void) | undefined;
+  const parent = { postMessage: () => {} };
+  const realChannel = globalThis.MessageChannel;
+  Object.defineProperty(globalThis, "MessageChannel", { configurable: true, value: StubChannel });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: { type: "modula.host.context", context: makeSession().session.context() },
+    });
+    const host = await connecting;
+
+    const pending = host.request("diagnostics.ready");
+    const first = channels[0];
+    if (!first) throw new Error("request made no reply channel");
+    assert.equal(typeof first.port1.onmessageerror, "function");
+    first.port1.onmessageerror?.();
+    await assert.rejects(
+      pending,
+      (error: unknown) =>
+        error instanceof HostError &&
+        error.code === "ENCODING_FAILED" &&
+        error.message === "The host reply could not be read.",
+    );
+    assert.equal(first.port1.closed, 1);
+
+    // The ordinary reply path is unchanged.
+    const answered = host.request("diagnostics.ready");
+    const second = channels[1];
+    if (!second) throw new Error("second request made no reply channel");
+    second.port1.onmessage?.({ data: replyWire(null) });
+    assert.equal(await answered, null);
+    assert.equal(second.port1.closed, 1);
+  } finally {
+    Object.defineProperty(globalThis, "MessageChannel", { configurable: true, value: realChannel });
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

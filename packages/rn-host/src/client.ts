@@ -192,6 +192,14 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
               }
               done(result.data as T);
             };
+            // A reply the port cannot deserialise fires messageerror,
+            // not message, so no wire ever reaches parseReply. Answer it
+            // exactly as an unreadable wire -- port closed, one stable
+            // rejection -- never a request left unsettled forever.
+            channel.port1.onmessageerror = () => {
+              channel.port1.close();
+              fail(new HostError("ENCODING_FAILED", "The host reply could not be read."));
+            };
             window.parent.postMessage(wire, shellOrigin, [channel.port2]);
           });
         },
