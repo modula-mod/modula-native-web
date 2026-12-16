@@ -107,7 +107,11 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 export function typeLabel(type: string): string {
-  const known = TYPE_LABELS[type];
+  // Own keys only: the parsers deliberately accept unknown future type,
+  // event and state strings, and a plain lookup would hand back inherited
+  // Object members (a function for "constructor" or "toString", an object
+  // for "__proto__") to render instead of the humanised unknown label.
+  const known = Object.hasOwn(TYPE_LABELS, type) ? TYPE_LABELS[type] : undefined;
   if (known) return known;
   const words = type.replace(/[_-]+/g, " ").trim();
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Unknown type";
@@ -497,7 +501,7 @@ export function historyLabel(type: string): string {
     appeal_accept: "Appeal accepted",
     appeal_deny: "Appeal denied",
   };
-  return known[type] ?? typeLabel(type);
+  return Object.hasOwn(known, type) ? known[type] : typeLabel(type);
 }
 
 export function stateName(value: string | null): string {

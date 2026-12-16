@@ -37,6 +37,7 @@ import {
   sessionExpiry,
   sessionExpiryMessage,
   signOutMessage,
+  stateName,
   transitionProblem,
   transitionTarget,
   typeLabel,
@@ -188,6 +189,20 @@ test("labels stay honest about types, handles and appeal history", () => {
   assert.equal(displayHandle("@fixture.person"), "@fixture.person");
   assert.equal(historyLabel("appeal_created"), "Appeal submitted");
   assert.equal(historyLabel("review_resume"), "Resumed — verification granted");
+});
+
+test("unknown labels named like Object members stay humanised text", () => {
+  // The parsers accept unknown future type, event and state strings, so
+  // these reach the labels as plain data. A plain record lookup returned
+  // inherited members instead: a function for constructor/toString and
+  // an object for __proto__, neither of them renderable label text.
+  assert.equal(typeLabel("constructor"), "Constructor");
+  assert.equal(typeLabel("toString"), "ToString");
+  assert.equal(typeLabel("__proto__"), "Proto");
+  assert.equal(historyLabel("constructor"), "Constructor");
+  assert.equal(historyLabel("toString"), "ToString");
+  assert.equal(historyLabel("__proto__"), "Proto");
+  assert.equal(stateName("constructor"), "Constructor");
 });
 
 test("an empty later queue page never claims the whole queue is empty", () => {
