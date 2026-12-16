@@ -5,7 +5,7 @@
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { BridgeSession, parseRecordsRequest, type SettingsStorage } from "../packages/rn-host/src/bridge";
+import { BackendFailure, BridgeSession, parseRecordsRequest, type SettingsStorage } from "../packages/rn-host/src/bridge";
 import { createShellBackend } from "../packages/rn-host/src/backend";
 import { BRIDGE_V1_ACTIONS, CONTRIBUTION_ROOT, ERROR_MESSAGES, LIMITS, NATIVE_RN_MEDIA_TYPE, RUNTIME_PINS, WEB_RN_MEDIA_TYPE, errorWire, replyWire } from "../packages/rn-host/src/contract";
 import { HostError, connectToHost } from "../packages/rn-host/src/client";
@@ -2043,4 +2043,58 @@ test("mounted surface never re-sends its token context after revocation", async 
       Reflect.deleteProperty(globalThis, name);
     }
   }
+});
+
+test("backend failures cross only as a known host error code", async () => {
+  // BackendFailure promises a stable code only, but its runtime code was
+  // trusted as written: untyped shell code (or a code mutated after
+  // construction, readonly being compile-time only) put arbitrary shell
+  // text in the wire's code field, with the fixed message dropped, and a
+  // name like __proto__ or constructor read an inherited value instead
+  // of a host message. The client rightly refuses such a reply, but a
+  // contribution reading its own port raw still received the text.
+  // Anything that is not one known code is the generic backend failure;
+  // a known code still crosses exactly.
+  const failure = (value: unknown) =>
+    new BackendFailure(value as ConstructorParameters<typeof BackendFailure>[0]);
+  for (const bad of ["shell detail that must not cross", "__proto__", "constructor", "", 404, null]) {
+    const { session } = makeSession({
+      handlers: {
+        backend: async () => {
+          throw failure(bad);
+        },
+      },
+    });
+    const reply = await session.handle(wire("backend.records.list", { collection: "note" }));
+    assert.equal(reply, errorWire("BACKEND_REQUEST_FAILED"), String(bad));
+    assert.equal(reply.includes("shell detail"), false);
+  }
+
+  // Mutated after construction, on the bridge-v1 backend path too.
+  const mutated = failure("BACKEND_NOT_FOUND");
+  (mutated as { code: unknown }).code = "shell detail that must not cross";
+  const v1 = makeSession({
+    grantedCapabilities: [...GRANTS, "records.query"],
+    handlers: {
+      backend: async () => {
+        throw mutated;
+      },
+    },
+  }).session;
+  assert.equal(
+    await v1.handle(wire("records.query", { collection: "note" })),
+    errorWire("BACKEND_REQUEST_FAILED"),
+  );
+
+  const known = makeSession({
+    handlers: {
+      backend: async () => {
+        throw failure("BACKEND_NOT_FOUND");
+      },
+    },
+  }).session;
+  assert.equal(
+    await known.handle(wire("backend.records.list", { collection: "note" })),
+    errorWire("BACKEND_NOT_FOUND"),
+  );
 });

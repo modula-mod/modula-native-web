@@ -250,7 +250,17 @@ export function replyWire(data: unknown = null): string {
 }
 
 export function errorWire(code: HostErrorCode): string {
-  return JSON.stringify({ ok: false, error: { code, message: ERROR_MESSAGES[code] } });
+  // The one place an error crosses, so the code is checked here rather
+  // than trusted from its type: a BackendFailure built (or mutated) by
+  // untyped shell code could otherwise put arbitrary shell text in the
+  // code field, or name __proto__ / constructor and read an inherited
+  // value as the message. Own keys only; anything else is the generic
+  // backend failure, with its fixed host text.
+  const known =
+    typeof code === "string" && Object.hasOwn(ERROR_MESSAGES, code)
+      ? code
+      : "BACKEND_REQUEST_FAILED";
+  return JSON.stringify({ ok: false, error: { code: known, message: ERROR_MESSAGES[known] } });
 }
 
 /** 256-bit surface token, 64 lowercase hex chars (host-request schema). */
