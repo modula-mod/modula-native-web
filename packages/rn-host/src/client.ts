@@ -150,8 +150,16 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
   // non-number from untyped code, before any listener or timer exists,
   // as a rejected promise like every other connect failure. An omitted
   // timeout still takes the default; no shorter bound is invented for
-  // a real duration.
-  const requestedTimeoutMs: unknown = options.timeoutMs;
+  // a real duration. Reading the options is itself guarded: a null
+  // options value or a throwing timeoutMs getter from untyped code
+  // rejects with that same stable error, never a synchronous throw
+  // past the caller's .catch.
+  let requestedTimeoutMs: unknown;
+  try {
+    requestedTimeoutMs = options.timeoutMs;
+  } catch {
+    return Promise.reject(new Error("The host connect timeout must be a timer duration"));
+  }
   let timeoutMs = 20_000;
   if (requestedTimeoutMs !== undefined) {
     if (

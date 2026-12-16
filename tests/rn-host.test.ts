@@ -2713,3 +2713,51 @@ test("client connect refuses a timeout no timer can honour", async () => {
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("client connect rejects, never throws, when its options cannot be read", async () => {
+  // Reading options.timeoutMs before the Promise exists let a null
+  // options value or a throwing timeoutMs getter from untyped code
+  // throw synchronously, past a caller using .catch. Both must reject
+  // with the same stable timeout error as an invalid duration, before
+  // any listener or timer is registered.
+  let listened = 0;
+  let timers = 0;
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent: {},
+      addEventListener: () => void (listened += 1),
+      removeEventListener: () => undefined,
+    },
+  });
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
+    timers += 1;
+    return realSetTimeout(...args);
+  }) as typeof setTimeout;
+  try {
+    const throwingGetter = Object.defineProperty({}, "timeoutMs", {
+      get() {
+        throw new Error("getter boom");
+      },
+    });
+    for (const options of [null, throwingGetter]) {
+      let connecting: Promise<unknown> | undefined;
+      assert.doesNotThrow(() => {
+        connecting = connectToHost(options as { timeoutMs?: number });
+      });
+      if (!connecting) throw new Error("connectToHost returned no promise");
+      await assert.rejects(
+        connecting,
+        (error: unknown) =>
+          error instanceof Error &&
+          error.message === "The host connect timeout must be a timer duration",
+      );
+    }
+    assert.equal(listened, 0);
+    assert.equal(timers, 0);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
