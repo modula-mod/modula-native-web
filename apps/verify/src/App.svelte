@@ -19,7 +19,7 @@
     STATE_LABELS,
     VERIFICATION_STATES,
     actionsFor,
-    classifyError,
+    classifyConsoleError,
     classifyTransitionError,
     decisionWindowRemainingMs,
     displayHandle,
@@ -27,6 +27,7 @@
     formatDateTime,
     historyLabel,
     sessionExpiryMessage,
+    signOutMessage,
     signInProblem,
     stateName,
     transitionProblem,
@@ -96,9 +97,11 @@
   // True from the moment a decision is sent until its outcome is known:
   // a readable success or a definitive refusal settles it at once, an
   // ambiguous failure keeps it unsettled through the reload that is
-  // meant to establish the truth. If the console clock ends the session
-  // anywhere in that window, the cleared screen must say the outcome is
-  // unknown and to check the application — never that nothing applied.
+  // meant to establish the truth. If the session ends anywhere in that
+  // window — the console clock, a server 401 or 403 wiping it during
+  // the reload, or the reviewer signing out — the cleared screen must
+  // say the outcome is unknown and to check the application, never
+  // that nothing applied.
   let decisionOutcomeUnsettled = false;
 
   let windowMs = $derived.by(() => {
@@ -172,15 +175,17 @@
    *  before returning it. Stale-session errors never reach here: they
    *  belong to a session that no longer exists and change nothing. */
   function report(error: unknown) {
-    const classified = classifyError(error);
+    // Nothing that reaches here is the transition's own answer, so a
+    // wiping error under an unsettled decision — the expired clock, or
+    // a server 401 or 403 answering the reload meant to establish an
+    // ambiguous decision's truth — proves nothing about that decision.
+    // classifyConsoleError carries the unknown-outcome warning onto the
+    // cleared screen; the transition itself is still classified, and
+    // a definitive refusal still settled, in confirmDecision.
+    const classified = classifyConsoleError(error, decisionOutcomeUnsettled);
     if (classified.wipesSession) {
-      // A reload under an unsettled decision can be the request that
-      // meets the expired clock. That is the one wiping error
-      // classifyTransitionError calls outcome unknown, and its copy —
-      // check the application — is what the cleared screen owes.
-      const transition = decisionOutcomeUnsettled ? classifyTransitionError(error) : null;
       client.wipe();
-      clearScreen(transition?.outcomeUnknown ? transition.message : classified.message);
+      clearScreen(classified.message);
     }
     return classified;
   }
@@ -258,15 +263,20 @@
   }
 
   async function signOut() {
-    clearScreen("");
+    // Captured before the clear resets it. Signing out mid-decision
+    // settles nothing — the transition may have been applied and its
+    // late answer paints nothing here — so the unknown-outcome warning
+    // is on the cleared screen at once, before revocation answers, and
+    // the final copy keeps it beside the revocation outcome. An
+    // ordinary sign-out clears plain, exactly as before.
+    const unsettled = decisionOutcomeUnsettled;
+    clearScreen(unsettled ? signOutMessage(null, true) : "");
     const session = sessionSeq;
     const result = await client.signOut();
     // Someone may already be signing in again; a slow revocation must
     // not write over their screen, let alone their session.
     if (session !== sessionSeq || reviewer) return;
-    signInError = result.revocationConfirmed
-      ? "Signed out. The console held nothing back."
-      : "Signed out here. Server revocation could not be confirmed, so that session ends at its own expiry.";
+    signInError = signOutMessage(result.revocationConfirmed, unsettled);
   }
 
   async function loadQueue(page: number): Promise<boolean> {
@@ -423,8 +433,8 @@
       if (isStaleSessionError(error) || session !== sessionSeq) return;
       const classified = classifyTransitionError(error);
       // A definitive refusal settles it too. An ambiguous failure stays
-      // unsettled through the reload below, and a wiping expiry carries
-      // the unknown-outcome copy onto the cleared screen itself.
+      // unsettled through the reload below, and a session ending there
+      // carries the unknown-outcome copy onto the cleared screen itself.
       if (!classified.outcomeUnknown && seq === decisionSeq) decisionOutcomeUnsettled = false;
       if (classified.wipesSession) {
         client.wipe();
@@ -546,7 +556,10 @@
       stepUpDone();
     } catch (error) {
       if (isStaleSessionError(error) || session !== sessionSeq) return;
-      const classified = classifyError(error);
+      // No decision can be in flight here (the guards refuse it), but a
+      // wiping answer goes through the same classifier as every other
+      // session ending, so no path can drop an unsettled warning.
+      const classified = classifyConsoleError(error, decisionOutcomeUnsettled);
       if (classified.wipesSession && !client.signedIn) {
         clearScreen(classified.message);
         return;

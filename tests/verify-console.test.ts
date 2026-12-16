@@ -20,6 +20,7 @@ import {
   actionsFor,
   ContractError,
   buildTransitionBody,
+  classifyConsoleError,
   classifyError,
   classifyTransitionError,
   decisionWindowRemainingMs,
@@ -30,6 +31,7 @@ import {
   parseQueuePage,
   sessionExpiry,
   sessionExpiryMessage,
+  signOutMessage,
   transitionProblem,
   typeLabel,
 } from "../apps/verify/src/domain";
@@ -754,10 +756,87 @@ test("the expiry screen warns only when a decision outcome was unsettled", () =>
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const app = readFileSync(join(root, "apps", "verify", "src", "App.svelte"), "utf8");
   assert.match(app, /clearScreen\(sessionExpiryMessage\(reason, decisionOutcomeUnsettled\)\);/);
-  assert.match(app, /transition\?\.outcomeUnknown \? transition\.message : classified\.message/);
+  assert.match(app, /const classified = classifyConsoleError\(error, decisionOutcomeUnsettled\);/);
   assert.match(app, /deciding = true;\n    decisionOutcomeUnsettled = true;/);
   assert.match(app, /if \(seq === decisionSeq\) decisionOutcomeUnsettled = false;/);
   assert.match(app, /if \(!classified\.outcomeUnknown && seq === decisionSeq\) decisionOutcomeUnsettled = false;/);
+});
+
+test("a server 401 or 403 wiping an ambiguous decision's reload warns outcome unknown", async () => {
+  // The real client both times: the transition answers ambiguously, so
+  // its outcome is unsettled, and the reload meant to establish the
+  // truth is the request the server ends the session on. That answer
+  // is not the transition's, so it proves nothing about the decision.
+  for (const [status, code] of [[401, "UNAUTHENTICATED"], [403, "FORBIDDEN"]] as const) {
+    const h = await signedIn((call) => {
+      if (call.url.includes("/transitions")) return failure(500, "SERVER_ERROR");
+      if (call.url.endsWith("/v1/sessions/refresh")) return failure(401, "UNAUTHENTICATED");
+      return failure(status, code);
+    });
+    const decisionError = await h.client
+      .transition({ applicationId: "application-fixture-1", action: "approve", expectedRevision: 1, reason: "" })
+      .then(() => null, (caught: unknown) => caught);
+    assert.equal(classifyTransitionError(decisionError).outcomeUnknown, true, code);
+    const reloadError = await h.client
+      .application("application-fixture-1")
+      .then(() => null, (caught: unknown) => caught);
+    assert.ok(reloadError instanceof ApiError && reloadError.status === status, code);
+    assert.equal(h.client.signedIn, false, "the session still wipes");
+    const classified = classifyConsoleError(reloadError, true);
+    assert.equal(classified.wipesSession, true, code);
+    assert.ok(classified.message.startsWith(classifyError(reloadError).message), code);
+    assert.match(classified.message, /whether the decision was applied is unknown/);
+    assert.match(classified.message, /check the application's latest state and history/);
+    assert.match(classified.message, /Do not simply confirm it again/);
+    assert.doesNotMatch(classified.message, /nothing was (changed|applied)|was not applied|applied\./i);
+
+    // The same answer with no decision in flight stays plain, and the
+    // same answer to the transition itself still definitively refused
+    // it — the two are never conflated.
+    assert.deepEqual(classifyConsoleError(reloadError), classifyError(reloadError));
+    assert.doesNotMatch(classifyConsoleError(reloadError).message, /decision/);
+    const refused = classifyTransitionError(new ApiError(status, code, "no"));
+    assert.equal(refused.outcomeUnknown, false, code);
+    assert.doesNotMatch(refused.message, /is unknown/);
+  }
+  // A non-wiping reload failure is untouched even unsettled: the screen
+  // already carries the decision's own unknown-outcome copy, and a
+  // failed reload is never warned about twice. The console clock keeps
+  // its existing copy exactly.
+  const network = new ApiError(0, "NETWORK_ERROR", "offline");
+  assert.deepEqual(classifyConsoleError(network, true), classifyError(network));
+  const expired = new ApiError(401, "SESSION_EXPIRED", "ended");
+  assert.equal(classifyConsoleError(expired, true).message, classifyTransitionError(expired).message);
+  assert.doesNotMatch(classifyConsoleError(expired).message, /decision/);
+});
+
+test("manual sign-out mid-decision keeps the unknown-outcome warning; ordinary sign-out stays plain", () => {
+  // From the first moment (revocation still in flight) and beside both
+  // revocation outcomes — never replaced by them, never a claim.
+  for (const confirmed of [null, true, false] as const) {
+    const unsettled = signOutMessage(confirmed, true);
+    assert.ok(unsettled.startsWith(signOutMessage(confirmed)), String(confirmed));
+    assert.match(unsettled, /whether the decision was applied is unknown/);
+    assert.match(unsettled, /check the application's latest state and history/);
+    assert.match(unsettled, /Do not simply confirm it again/);
+    assert.doesNotMatch(unsettled, /nothing was (changed|applied)|was not applied|applied\./i);
+    assert.doesNotMatch(signOutMessage(confirmed), /decision/);
+  }
+  assert.equal(signOutMessage(true), "Signed out. The console held nothing back.");
+  assert.match(signOutMessage(false), /Server revocation could not be confirmed/);
+  assert.match(signOutMessage(false, true), /Server revocation could not be confirmed/);
+  // The component half has no mounted-component seam in this suite, so
+  // it stays source-level, stated honestly: the flag is captured before
+  // the clear resets it, the warning is on the cleared screen before
+  // revocation answers, the final copy keeps it, an ordinary sign-out
+  // still clears plain, and a slow revocation still cannot write over
+  // a newer session.
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const app = readFileSync(join(root, "apps", "verify", "src", "App.svelte"), "utf8");
+  assert.match(app, /const unsettled = decisionOutcomeUnsettled;\n    clearScreen\(unsettled \? signOutMessage\(null, true\) : ""\);/);
+  assert.match(app, /if \(session !== sessionSeq \|\| reviewer\) return;\n    signInError = signOutMessage\(result\.revocationConfirmed, unsettled\);/);
+  // Every non-transition wiping path goes through the one classifier.
+  assert.equal((app.match(/classifyConsoleError\(error, decisionOutcomeUnsettled\)/g) ?? []).length, 2);
 });
 
 test("the build assertion refuses a widened connect-src, not just a missing one", () => {

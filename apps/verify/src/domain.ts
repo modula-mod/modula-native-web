@@ -257,14 +257,17 @@ export function decisionWindowRemainingMs(clock: SessionClock, now: number): num
   return Math.max(0, DECISION_WINDOW_MS - (now - clock.recentAuthenticationAt));
 }
 
-/** The one warning an expired console owes a reviewer whose decision
- *  outcome was never established. The transition may have been applied
- *  before the clock ran out, so this never claims it was not applied,
- *  that nothing changed, or that it succeeded — only a re-read after
- *  signing in again establishes the truth. */
-const DECISION_UNSETTLED_AT_EXPIRY =
+/** The one warning a cleared console owes a reviewer whose decision
+ *  outcome was never established, however the session ended — the
+ *  console clock, a server answer that wipes the session while an
+ *  ambiguous decision is being re-read, or the reviewer signing out
+ *  mid-decision. The transition may have been applied, so this never
+ *  claims it was not applied, that nothing changed, or that it
+ *  succeeded — only a re-read after signing in again establishes the
+ *  truth. Review access is named because a 403 may be why it ended. */
+const DECISION_UNSETTLED_AT_SESSION_END =
   "The session ended before a decision outcome could be established, so whether the decision was applied is unknown. " +
-  "Sign in again and check the application's latest state and history before deciding anything. " +
+  "Sign in again with verification review access and check the application's latest state and history before deciding anything. " +
   "Do not simply confirm it again.";
 
 export function sessionExpiryMessage(
@@ -275,7 +278,7 @@ export function sessionExpiryMessage(
     reason === "idle"
       ? "Signed out after 10 minutes without activity. Everything the console held has been cleared; sign in again to continue."
       : "Signed out at the end of the 60-minute console session. Everything the console held has been cleared; sign in again to continue.";
-  return decisionOutcomeUnsettled ? `${ended} ${DECISION_UNSETTLED_AT_EXPIRY}` : ended;
+  return decisionOutcomeUnsettled ? `${ended} ${DECISION_UNSETTLED_AT_SESSION_END}` : ended;
 }
 
 // --- Contract shapes and parsers -------------------------------------------
@@ -647,7 +650,7 @@ export function classifyTransitionError(error: unknown): TransitionError {
       outcomeUnknown: true,
       message:
         "Your console session ended. Everything the console held has been cleared. " +
-        DECISION_UNSETTLED_AT_EXPIRY,
+        DECISION_UNSETTLED_AT_SESSION_END,
     };
   }
   if (DEFINITIVELY_REFUSED.has(classified.kind)) {
@@ -668,6 +671,60 @@ export function classifyTransitionError(error: unknown): TransitionError {
       `${cause}, so whether the decision was applied is unknown. ` +
       "Do not simply confirm it again — check the application's latest state and history first.",
   };
+}
+
+/** An error that is NOT the transition's own answer — a queue or detail
+ *  read, a step-up — classified with the one fact only the screen knows:
+ *  whether a decision outcome is still unsettled. That distinction is
+ *  the whole point. A server 401 or 403 answering the transition itself
+ *  definitively refused it (classifyTransitionError, unchanged), but
+ *  the same answer to the reload meant to establish an ambiguous
+ *  decision's truth proves nothing about that decision: it may already
+ *  have been applied. So a wiping error under an unsettled decision
+ *  clears the session exactly as classifyError said and carries the
+ *  unknown-outcome warning onto the cleared screen; the console clock
+ *  keeps its existing copy. With no decision unsettled, and for every
+ *  non-wiping error, this is classifyError untouched — a plain read
+ *  never gains decision wording, and a failed reload is never warned
+ *  about twice. */
+export function classifyConsoleError(
+  error: unknown,
+  decisionOutcomeUnsettled = false,
+): VerifyError {
+  const classified = classifyError(error);
+  if (!classified.wipesSession || !decisionOutcomeUnsettled) return classified;
+  if (error instanceof ApiError && error.code === "SESSION_EXPIRED") {
+    return classifyTransitionError(error);
+  }
+  return {
+    ...classified,
+    message: `${classified.message} ${DECISION_UNSETTLED_AT_SESSION_END}`,
+  };
+}
+
+/** Manual sign-out copy. `revocationConfirmed` is null while the server
+ *  revocation is still in flight, then what it proved. Signing out
+ *  mid-decision — the decision sent, or its ambiguous outcome still
+ *  being re-read — settles nothing: the transition may have been
+ *  applied and its late answer paints nothing on the cleared screen.
+ *  The warning is therefore in the copy from the first moment, not
+ *  only once revocation answers, and the final copy keeps it beside
+ *  the revocation outcome instead of replacing it. An ordinary
+ *  sign-out, with no decision unsettled, stays exactly as plain as it
+ *  was. */
+export function signOutMessage(
+  revocationConfirmed: boolean | null,
+  decisionOutcomeUnsettled = false,
+): string {
+  const signedOut =
+    revocationConfirmed === null
+      ? "Signed out here. Everything the console held has been cleared."
+      : revocationConfirmed
+        ? "Signed out. The console held nothing back."
+        : "Signed out here. Server revocation could not be confirmed, so that session ends at its own expiry.";
+  return decisionOutcomeUnsettled
+    ? `${signedOut} ${DECISION_UNSETTLED_AT_SESSION_END}`
+    : signedOut;
 }
 
 /** Sign-in failures get sign-in copy, not console copy. The server gives an

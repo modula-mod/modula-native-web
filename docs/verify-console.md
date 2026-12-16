@@ -75,9 +75,15 @@ this build rather than shipping to the console.
   read — is reported as outcome unknown, never as not applied, and the
   application and queue are reloaded so the reviewer checks the state and
   history instead of confirming again. A failed reload is said plainly.
-  The console clock ending the session while a decision outcome is still
-  unsettled gets the same honesty on the cleared screen: outcome unknown,
-  sign in again and check the application, never a not-applied claim.
+  The session ending while a decision outcome is still unsettled gets
+  the same honesty on the cleared screen, however it ends — the console
+  clock, a server 401 or 403 wiping the session during the reload meant
+  to establish the truth, or the reviewer signing out mid-decision:
+  outcome unknown, sign in again with verification review access and
+  check the application, never a not-applied claim. A 401 or 403
+  answering the transition itself still definitively refused it, and
+  an ordinary sign-out or a plain read with no decision in flight
+  stays plain.
 - **Narrow data.** Response parsers copy only contract fields, so an email or
   account id could not be rendered even if a response one day carried one.
   Requests omit credentials, refuse cache and send no referrer.
