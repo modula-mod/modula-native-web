@@ -57,6 +57,35 @@ async function openSite(t, width, operator = true, { programmeEntry = false, noH
       case "/v1/sessions":
         return ok({ accessToken: "fixture", refreshToken: "fixture", sessionId: "session",
           accessExpiresAt: expiresAt, refreshExpiresAt: expiresAt });
+      case "/v1/modules/test.sample/package-install-plan": {
+        const input = request.postDataJSON();
+        assert.equal(request.method(), "POST");
+        assert.deepEqual(Object.keys(input).sort(), ["hostVersion", "platform", "version"]);
+        assert.equal(input.version, "1.0.0");
+        assert.equal(input.hostVersion, "1.1.0");
+        if (input.platform === "android") return route.fulfill({ status: 409,
+          json: { ok: false, error: { code: "CONFLICT", message: "No compatible package for this platform" } } });
+        const packages = ["test.engine", "test.sample"].map(packageId => ({
+          packageId, version: "1.0.0", platforms: ["ios"], releaseId: "module-release:" + packageId + ":1.0.0",
+          schemaVersion: "modula.package.1", dependencies: packageId === "test.sample" ? [{ packageId: "test.engine" }] : [],
+          trust: {verified: true, publisherVerified: true, revoked: false},
+          signature: {algorithm: "Ed25519", keyId: "key", signature: "test"},
+          artifact: {compressedSizeBytes: 120, sha256: packageId === "test.engine" ? "b".repeat(64) : "c".repeat(64)},
+        }));
+        const lock = {schemaVersion: "modula.package-lock.1", requested: ["test.sample"], packages,
+          aggregateCompressedBytes: 240, aggregateInstalledEstimateBytes: 510};
+        const canonical = JSON.stringify(lock, (_, v) => v && typeof v === "object" && !Array.isArray(v)
+          ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
+        return ok({lock, lockSha256: createHash("sha256").update(canonical).digest("hex")});
+      }
+      case "/v1/registry/releases/module-release%3Atest.sample%3A1.0.0/descriptor":
+        return ok({
+          moduleId: "test.sample", version: "1.0.0", releaseId: "module-release:test.sample:1.0.0", revoked: false,
+          trust: {verified: true, signatureState: "verified", publisherVerified: true, signerRevoked: false},
+          packageDigest: packHash, signature: {algorithm: "Ed25519", keyId: "key", signature: "test"},
+          artifacts: [{digest: "c".repeat(64), size: 120, immutable: true}],
+          provenance: {repository: "test/sample", commit: "a".repeat(40), releaseTag: "sample-v1"},
+        });
       case "/v1/accounts/me":
         return ok({ accountId: "signed-in", primaryHandle: operator ? "modula.digital" : "member", status: "active" });
       case "/v1/developer/board":
@@ -433,3 +462,42 @@ test("builder acknowledges signing and publication separately", async t => {
   assert.deepEqual(writes, ["sign","publish"].map(action => ["/v1/publisher/release-jobs/test-job/" + action, {permissionChangeAcknowledged:true}]));
   assert.deepEqual(errors, []);
 });
+
+for (const width of [390, 1440]) {
+  test("device plan and dependencies match local bytes and clear on target change at " + width + "px", async t => {
+    const { page, open, button, errors, writes } = await openSite(t, width, false);
+    await open("Packages");
+    await page.fill("#plan-product", "test.sample");
+    await page.fill("#plan-version", "1.0.0");
+    await page.selectOption("#plan-platform", "ios");
+    await page.fill("#plan-host", "1.1.0");
+    await button("Check package plan").click();
+    await page.getByText(/Package plan found/).waitFor();
+    await page.getByText("test.engine", {exact: true}).first().waitFor();
+    await page.selectOption("#plan-platform", "android");
+    assert.equal(await page.getByText(/Package plan found/).count(), 0);
+    await button("Check package plan").click();
+    await page.getByText(/No compatible package/).waitFor();
+    assert.equal(await page.getByText("Dependency", {exact: true}).count(), 0);
+    await page.setInputFiles("#package-tgz", { name: "sample.tgz", mimeType: "application/gzip", buffer: Buffer.from("sample") });
+    await page.setInputFiles("#package-proof", { name: "sample-v1.provenance.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ productId: "test.sample", version: "1.0.0", repository: "test/sample",
+        releaseCommit: "a".repeat(40), releaseTag: "sample-v1", packageFile: "sample.tgz", packageChecksum: packHash })) });
+    await button("Check files").click();
+    await page.getByText(/Package and provenance match/).waitFor();
+    await page.selectOption("#plan-platform", "ios");
+    await page.fill("#plan-host", "1.1.0");
+    await button("Check package plan").click();
+    await page.getByText(/Published archive and source match/).waitFor();
+    await page.getByText("Plan and file checksums", {exact: true}).click();
+    await page.getByText("c".repeat(64), {exact: true}).waitFor();
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth));
+    await button("Clear files").click();
+    assert.equal(await page.inputValue("#package-tgz"), "");
+    assert.equal(await page.inputValue("#package-proof"), "");
+    await page.locator("#plan-product").waitFor();
+    assert.equal(await page.getByText(/Published archive and source match/).count(), 0);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(writes, []);
+  });
+}

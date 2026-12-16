@@ -48,7 +48,15 @@ Build and test the project using its own reviewed build instructions. A GitHub U
 
 The current founder exception covers another builder’s eligible first-party release. A founder building their own package still needs a different grantor and an independent reviewer. A proposed change has no effect on these rules.
 
-## 5. Install, download and test
+## 5. Check the device before installation
+
+1. Open [Packages](https://sign.modula.digital/?tab=packages). If you checked the original files, keep them selected to compare the archive, repository, commit and tag with the release. Otherwise enter the product ID and exact version under **Check a device**.
+2. Select iOS, Android or Web. Enter the version of Modula on that device, such as `1.1.0`. Choose **Check package plan**. The browser sends the product ID, versions and platform. Files stay local.
+3. Check the requested version and the dependencies. **Full download** assumes an empty cache. Expand **Plan and file checksums** to see the plan hash and each inner file digest. The archive hash at the top identifies the outer .tgz.
+4. For a game, check the exact engine version in `distribution.dependencies`. Publish a required runtime through its own reviewed job first. For example, a game requiring Phaser `=4.2.1` needs the signed `digital.modula.runtime.phaser` release at that exact version. Register the game in Gubic and obtain catalogue review. A registry signature alone cannot make the game available.
+5. A plan describes available packages for this account and host. Product Hub still checks permissions, device capabilities and entitlements during installation. A private GitHub draft or a legacy release without a package contract has no public package plan.
+
+## 6. Install, download and test
 
 1. For a private test, choose **Install codes**, select the product and optionally its developer release ID. Set 1–90 days and 1–1,000 uses, then choose **Create install code**. Copy it once. Share the product ID and code privately with the tester. Revocation stops new redemptions.
 2. Use a second eligible account on a supported device. For invitations, choose **Redeem code** with the product ID. In Modula, open Product Hub. Verify the publisher and exact version, review permissions and install and enable the product if offered.
