@@ -2661,3 +2661,55 @@ test("mounted surface refuses a ready watchdog no timer can honour", () => {
     }
   }
 });
+
+test("client connect refuses a timeout no timer can honour", async () => {
+  // The mount watchdog already refuses these durations; the client side
+  // did not. NaN, a negative or infinite duration, and anything past
+  // the 32-bit timer maximum all fire almost immediately instead of
+  // after the duration the contribution asked for, so connectToHost
+  // reported that the host never sent a context before the shell could
+  // send one, and a null from untyped code silently took the default.
+  // Refuse before any listener or timer exists, as a rejected promise
+  // like every other connect failure; an omitted timeout still takes
+  // the default, and a real duration, zero and the timer maximum
+  // included, connects unchanged.
+  let listened = 0;
+  let listener: ((event: unknown) => void) | undefined;
+  const parent = {};
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => {
+        listened += 1;
+        listener = fn;
+      },
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    for (const timeoutMs of [-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 2_147_483_648, null, "1", true]) {
+      await assert.rejects(
+        connectToHost({ timeoutMs: timeoutMs as unknown as number }),
+        /The host connect timeout must be a timer duration/,
+        String(timeoutMs),
+      );
+    }
+    assert.equal(listened, 0);
+
+    const context = makeSession().session.context();
+    for (const options of [{}, { timeoutMs: 0 }, { timeoutMs: 2_147_483_647 }]) {
+      const connecting = connectToHost(options);
+      if (!listener) throw new Error("client never listened for its context");
+      listener({
+        source: parent,
+        origin: "https://shell.example",
+        data: { type: "modula.host.context", context },
+      });
+      assert.deepEqual((await connecting).context, context);
+    }
+    assert.equal(listened, 3);
+  } finally {
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

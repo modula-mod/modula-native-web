@@ -142,11 +142,33 @@ function parseReply(value: unknown): HostReply | null {
  *  message. In production the document's frame-ancestors header is what
  *  guarantees only the real shell can embed — and therefore speak — first. */
 export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Host> {
+  // setTimeout does not honour every number the type allows: NaN, a
+  // negative or infinite duration, and anything past the 32-bit timer
+  // maximum all fire almost immediately instead of after the duration
+  // the contribution asked for, reporting that the host never sent a
+  // context before the shell could send one. Refuse those, and a
+  // non-number from untyped code, before any listener or timer exists,
+  // as a rejected promise like every other connect failure. An omitted
+  // timeout still takes the default; no shorter bound is invented for
+  // a real duration.
+  const requestedTimeoutMs: unknown = options.timeoutMs;
+  let timeoutMs = 20_000;
+  if (requestedTimeoutMs !== undefined) {
+    if (
+      typeof requestedTimeoutMs !== "number" ||
+      !Number.isFinite(requestedTimeoutMs) ||
+      requestedTimeoutMs < 0 ||
+      requestedTimeoutMs > 2_147_483_647
+    ) {
+      return Promise.reject(new Error("The host connect timeout must be a timer duration"));
+    }
+    timeoutMs = requestedTimeoutMs;
+  }
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       window.removeEventListener("message", onMessage);
       reject(new Error("The host never sent a surface context"));
-    }, options.timeoutMs ?? 20_000);
+    }, timeoutMs);
 
     const onMessage = (event: MessageEvent) => {
       if (event.source !== window.parent || event.origin === "null") return;
