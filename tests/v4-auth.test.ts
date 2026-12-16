@@ -99,7 +99,17 @@ test("legal drafts read publicly and stay drafts (fixtures, not production)", as
   // and "Draft" in the title is derived from the server's answer, not
   // asserted before anything has loaded or after a version is in force.
   assert.match(page, /Try again/);
-  assert.match(page, /onclick=\{\(\) => void loadText\(doc\.documentId\)\}/);
+  // Voice control needs the visible words in the accessible name,
+  // contiguously and up front, with the document title after them.
+  assert.match(page, /aria-label=\{`Try again: load \$\{doc\.title\}`\}/);
+  assert.doesNotMatch(page, /Try loading/);
+  assert.match(page, /onclick=\{\(\) => void retry\(doc\.documentId\)\}/);
+  // Starting a retry unmounts its button, so focus moves to the
+  // persistent document title before the sequenced load begins —
+  // in that order, with no timer or polling to chase the DOM.
+  assert.match(page, /<strong tabindex="-1" bind:this=\{docTitles\[doc\.documentId\]\}>/);
+  assert.match(page, /docTitles\[id\]\?\.focus\(\);\s+await loadText\(id\);/);
+  assert.doesNotMatch(page, /setTimeout|setInterval/);
   assert.match(page, /draftOnly = \$derived\(loadState === "ready" && nothingInForce\(docs\)\)/);
   assert.doesNotMatch(page, /<title>Draft/);
   await assert.rejects(() => createLegalApi(stub({ versions: [] })).policyText("terms"));

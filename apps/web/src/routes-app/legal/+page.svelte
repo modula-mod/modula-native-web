@@ -18,6 +18,7 @@
   let docs = $state<PolicyDoc[]>([]);
   let open = $state(""), text = $state<PolicyText | null>(null), textError = $state("");
   const latest = createLatestRequest();
+  let docTitles = $state<Record<string, HTMLElement | undefined>>({});
   // "Draft" is only claimed once the server has actually said nothing is
   // in force; before that (and once a version is effective) the title
   // stays neutral instead of asserting a status nobody has stated.
@@ -42,6 +43,13 @@
     } catch (e) {
       if (latest.isCurrent(request)) textError = authFlowError(e, "load");
     }
+  }
+  async function retry(id: string) {
+    // Move focus to the document title first: starting the retry
+    // unmounts the Try again button, and focus must not be lost to
+    // the page body while the loading status is shown.
+    docTitles[id]?.focus();
+    await loadText(id);
   }
   async function read(id: string) {
     if (open === id) { open = ""; text = null; textError = ""; latest.invalidate(); return; }
@@ -76,7 +84,7 @@
       {#each docs as doc (doc.documentId)}
         <article class="legal-doc">
           <header>
-            <span><strong>{doc.title}</strong><small>{policyStatusLabel(doc)}</small></span>
+            <span><strong tabindex="-1" bind:this={docTitles[doc.documentId]}>{doc.title}</strong><small>{policyStatusLabel(doc)}</small></span>
             <button class="button secondary" type="button" aria-expanded={open === doc.documentId} onclick={() => void read(doc.documentId)}>
               {open === doc.documentId ? "Close" : "Read"}
             </button>
@@ -84,7 +92,7 @@
           {#if open === doc.documentId}
             {#if textError}
               <p class="inline-error" role="alert">{textError}</p>
-              <button class="button secondary" type="button" aria-label={`Try loading ${doc.title} again`} onclick={() => void loadText(doc.documentId)}>Try again</button>
+              <button class="button secondary" type="button" aria-label={`Try again: load ${doc.title}`} onclick={() => void retry(doc.documentId)}>Try again</button>
             {:else if text}
               <div class="legal-text">
                 <p class="legal-note">
