@@ -825,6 +825,7 @@ test("client replies fail closed unless they are an exact host wire", async () =
           environment: { colorScheme: "dark", oled: false, accent: "#2f6fed", reduceMotion: false, textScale: 1 },
           userID: null,
           signedIn: true,
+          initialPath: null,
         },
       },
     });
@@ -886,6 +887,129 @@ test("client replies fail closed unless they are an exact host wire", async () =
     }
   } finally {
     for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("client context fails closed unless it is an exact session context", async () => {
+  // The real connectToHost path, not a copy of its parser: a stub shell
+  // window delivers each message synchronously, so a malformed first
+  // message followed by a legitimate one resolves with the legitimate
+  // context only if the malformed one neither connected nor pinned the
+  // shell origin — no timers, no timing flake.
+  let listener: ((event: unknown) => void) | undefined;
+  const parent = {
+    postMessage: () => {
+      throw new Error("this test never sends a request");
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const deliver = async (...messages: unknown[]) => {
+      const connecting = connectToHost();
+      if (!listener) throw new Error("client never listened for its context");
+      const onMessage = listener;
+      for (const data of messages) {
+        onMessage({ source: parent, origin: "https://shell.example", data });
+      }
+      return (await connecting).context;
+    };
+    const message = (context: unknown) => ({ type: "modula.host.context", context });
+
+    // Every context a real BridgeSession sends survives exactly: light and
+    // dark, signed in and out, userID null (ungranted) and a granted
+    // string, initialPath null, a path and the empty string the session
+    // passes through, the module-id bounds, and no format or bounds the
+    // contract does not state — a named accent, a zero text scale.
+    const legitimate = [
+      makeSession().session.context(),
+      makeSession({
+        signedIn: false,
+        environment: { colorScheme: "light", oled: true, accent: "rebeccapurple", reduceMotion: true, textScale: 1.25 },
+        initialPath: "/notes/today",
+      }).session.context(),
+      makeSession({
+        grantedCapabilities: [...GRANTS, "identity.userID"],
+        userID: "identity:42",
+        initialPath: "",
+      }).session.context(),
+      makeSession({ grantedCapabilities: [...GRANTS, "identity.userID"] }).session.context(),
+      makeSession({
+        moduleID: "a1",
+        environment: { colorScheme: "dark", oled: false, accent: "", reduceMotion: false, textScale: 0 },
+      }).session.context(),
+      makeSession({ moduleID: `a${"b".repeat(127)}` }).session.context(),
+    ];
+    for (const context of legitimate) {
+      assert.deepEqual(await deliver(message(context)), context);
+    }
+
+    // Anything BridgeSession.context() cannot send keeps the client
+    // waiting: extra or missing keys at every level (initialPath included
+    // — optional in the type, always sent by the session), a module id
+    // outside the contract rule, and every field off its contract type.
+    const base = () =>
+      ({
+        surfaceToken: TOKEN,
+        moduleID: "digital.modula.diagnostic",
+        bridgeVersion: "0.1.0",
+        environment: { colorScheme: "dark", oled: false, accent: "#2f6fed", reduceMotion: false, textScale: 1 },
+        userID: null,
+        signedIn: true,
+        initialPath: null,
+      }) as Record<string, unknown> & { environment: Record<string, unknown> };
+    const withContext = (change: Record<string, unknown>) => message({ ...base(), ...change });
+    const withEnvironment = (change: Record<string, unknown>) =>
+      message({ ...base(), environment: { ...base().environment, ...change } });
+    const without = (value: Record<string, unknown>, key: string) => {
+      const copy = { ...value };
+      delete copy[key];
+      return copy;
+    };
+    const malformed: unknown[] = [
+      undefined, null, 42, "modula.host.context", [],
+      { context: base() },
+      { type: "modula.host.context" },
+      { type: "modula.host.other", context: base() },
+      { type: "modula.host.context", context: base(), extra: 1 },
+      message(null), message([]), message("context"), message(42),
+      withContext({ extra: 1 }),
+      ...Object.keys(base()).map((key) => message(without(base(), key))),
+      ...["", "a", "Digital.modula", "1digital", "digital_modula", "digital modula", `a${"b".repeat(128)}`, 42, null]
+        .map((moduleID) => withContext({ moduleID })),
+      ...[undefined, 42, true, {}, []].map((userID) => withContext({ userID })),
+      ...[undefined, 42, false, {}, []].map((initialPath) => withContext({ initialPath })),
+      withContext({ signedIn: 1 }),
+      withContext({ signedIn: "true" }),
+      withContext({ bridgeVersion: "0.2.0" }),
+      withContext({ surfaceToken: "A".repeat(64) }),
+      withContext({ surfaceToken: TOKEN.slice(1) }),
+      withContext({ environment: null }),
+      withContext({ environment: [] }),
+      withContext({ environment: "dark" }),
+      withEnvironment({ extra: 1 }),
+      ...Object.keys(base().environment).map((key) =>
+        message({ ...base(), environment: without(base().environment, key) }),
+      ),
+      ...["sepia", "LIGHT", "", null, 42].map((colorScheme) => withEnvironment({ colorScheme })),
+      ...[1, "false", null].map((oled) => withEnvironment({ oled })),
+      ...[0, "true", null].map((reduceMotion) => withEnvironment({ reduceMotion })),
+      ...[42, null, true, {}, []].map((accent) => withEnvironment({ accent })),
+      ...["1", Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, null, true, {}]
+        .map((textScale) => withEnvironment({ textScale })),
+    ];
+    const sentinel = makeSession({ initialPath: "/still-waiting" }).session.context();
+    for (const value of malformed) {
+      assert.deepEqual(await deliver(value, message(sentinel)), sentinel);
+    }
+  } finally {
     Reflect.deleteProperty(globalThis, "window");
   }
 });

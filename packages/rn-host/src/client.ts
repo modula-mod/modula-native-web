@@ -10,6 +10,7 @@ import {
   ERROR_MESSAGES,
   exactKeys,
   isPlainObject,
+  validModuleID,
   type HostAction,
   type HostErrorCode,
   type ModuleContext,
@@ -29,21 +30,78 @@ export interface Host {
   request<T = unknown>(action: HostAction, params?: Record<string, unknown>): Promise<T>;
 }
 
+/** The only context message this host sends (iframe-host.ts wrapping
+ *  BridgeSession.context()): exactly {type, context}, where the context
+ *  carries exactly the seven ModuleContext fields the session builds and
+ *  the environment exactly the five ModuleEnvironment fields. initialPath
+ *  is optional in the native-mirroring type, but the session always sends
+ *  it — null when unset — so a context without it is not one this host
+ *  sent. Every field is checked against the contract and nothing beyond
+ *  it: the module id against contract.ts validModuleID, userID and
+ *  initialPath as string-or-null, accent as a plain string, textScale as
+ *  a finite number, with no format or bounds invented for any of them.
+ *  Anything else reads as null here, so connectToHost keeps waiting
+ *  instead of pinning the shell origin to a malformed first message or
+ *  handing contribution code a context that violates its own type. */
 function parseContext(value: unknown): ModuleContext | null {
-  if (!isPlainObject(value) || value["type"] !== "modula.host.context") return null;
-  const context = value["context"];
   if (
-    !isPlainObject(context) ||
-    typeof context["surfaceToken"] !== "string" ||
-    !/^[0-9a-f]{64}$/.test(context["surfaceToken"]) ||
-    typeof context["moduleID"] !== "string" ||
-    context["bridgeVersion"] !== BRIDGE_VERSION ||
-    !isPlainObject(context["environment"]) ||
-    typeof context["signedIn"] !== "boolean"
+    !isPlainObject(value) ||
+    !exactKeys(value, ["type", "context"]) ||
+    value["type"] !== "modula.host.context"
   ) {
     return null;
   }
-  return context as unknown as ModuleContext;
+  const context = value["context"];
+  if (
+    !isPlainObject(context) ||
+    !exactKeys(context, [
+      "surfaceToken",
+      "moduleID",
+      "bridgeVersion",
+      "environment",
+      "userID",
+      "signedIn",
+      "initialPath",
+    ])
+  ) {
+    return null;
+  }
+  const environment = context["environment"];
+  if (
+    !isPlainObject(environment) ||
+    !exactKeys(environment, ["colorScheme", "oled", "accent", "reduceMotion", "textScale"])
+  ) {
+    return null;
+  }
+  const surfaceToken = context["surfaceToken"];
+  const moduleID = context["moduleID"];
+  const userID = context["userID"];
+  const signedIn = context["signedIn"];
+  const initialPath = context["initialPath"];
+  const colorScheme = environment["colorScheme"];
+  const oled = environment["oled"];
+  const accent = environment["accent"];
+  const reduceMotion = environment["reduceMotion"];
+  const textScale = environment["textScale"];
+  if (typeof surfaceToken !== "string" || !/^[0-9a-f]{64}$/.test(surfaceToken)) return null;
+  if (!validModuleID(moduleID)) return null;
+  if (context["bridgeVersion"] !== BRIDGE_VERSION) return null;
+  if (typeof userID !== "string" && userID !== null) return null;
+  if (typeof signedIn !== "boolean") return null;
+  if (typeof initialPath !== "string" && initialPath !== null) return null;
+  if (colorScheme !== "light" && colorScheme !== "dark") return null;
+  if (typeof oled !== "boolean" || typeof reduceMotion !== "boolean") return null;
+  if (typeof accent !== "string") return null;
+  if (typeof textScale !== "number" || !Number.isFinite(textScale)) return null;
+  return {
+    surfaceToken,
+    moduleID,
+    bridgeVersion: BRIDGE_VERSION,
+    environment: { colorScheme, oled, accent, reduceMotion, textScale },
+    userID,
+    signedIn,
+    initialPath,
+  };
 }
 
 /** The only reply wires the host sends (contract.ts replyWire/errorWire):
