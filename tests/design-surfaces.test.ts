@@ -7,7 +7,7 @@ import test from "node:test";
 // shipped as fifteen CSS files, fourteen of them initial, and the gzip
 // fragmentation alone put QA static at 21,150 against the unchanged
 // 18,000 budget. The styles now live root-scoped in styles/surfaces.css
-// (16,502 gzip, one file, JavaScript still lazy per domain). A fresh
+// (16,498 gzip, one file, JavaScript still lazy per domain). A fresh
 // <style> block in the app re-creates a split CSS file, so it fails here
 // with the reason instead of failing the budget three slices later.
 const app = "apps/web/src/lib/app";
@@ -105,4 +105,48 @@ test("identical within-surface rules stay consolidated, cascade-checked", () => 
   assert.equal(shelf.match(/class="outfits"/g)?.length, 1);
   assert.equal(search.match(/class="save-form"/g)?.length, 1);
   assert.equal(search.match(/class="intro"/g)?.length, 1);
+});
+
+test("identical Moliboo care and shelf rules stay consolidated, cascade-checked", () => {
+  // Re-verified at this head, not carried over: the six classes named
+  // dead on the old #20 build (feed-tabs, search-count, search-card,
+  // palette-hint, command-list, search-intro) are absent from every
+  // stylesheet and from non-CSS source here, so that estimate is zero
+  // in this fork; all 143 surfaces classes are literal in non-CSS
+  // source, and the only shell classes absent literally are the live
+  // dynamic count, panel and theme names. Nothing was deleted as
+  // unused, and no token, shell or cross-domain rule was touched.
+  // These four care/shelf pairs had byte-identical declarations in
+  // source and in the built CSS. Care and shelf are siblings in
+  // Moliboo.svelte and their roots never nest, so no care rule can
+  // match a shelf element. Per moved selector: the shelf block and
+  // its child h3 cross only care rules (and the block rule itself,
+  // which cannot match its own h3); the shelf meta elements carry
+  // that one class and cross only care rules plus the shelf block,
+  // h3 and note rules, none of which can match them; a quests p
+  // crosses the shelf note and meta rules, which are lower
+  // specificity than .moliboo-shelf .quests p, and list and li
+  // rules, which cannot match a p. No media, motion, RTL, forced
+  // colour or transparency rule sits between the two sections.
+  // String pins only: they prove the selectors and current roots,
+  // not the computed cascade in general.
+  for (const rule of [
+    ".care, .moliboo-shelf .block { display: grid; gap: 14px; }",
+    ".care > h3, .moliboo-shelf .block > h3 {",
+    ".care .lede, .moliboo-shelf .quests p { margin: 0; color: var(--text-2); }",
+    ".care .note, .moliboo-shelf .meta { margin: 0; color: var(--text-3); font-size: 0.88rem; }",
+  ]) {
+    assert.ok(surfaces.includes(rule), rule);
+  }
+  assert.doesNotMatch(surfaces, /^\.moliboo-shelf \.block \{/m);
+  assert.doesNotMatch(surfaces, /^\.moliboo-shelf \.block > h3/m);
+  assert.doesNotMatch(surfaces, /^\.moliboo-shelf \.quests p \{/m);
+  assert.doesNotMatch(surfaces, /^\.moliboo-shelf \.meta \{/m);
+  const moliboo = readFileSync(`${app}/Moliboo.svelte`, "utf8");
+  const care = readFileSync(`${app}/domains/moliboo/MolibooCare.svelte`, "utf8");
+  const shelf = readFileSync(`${app}/domains/moliboo/MolibooShelf.svelte`, "utf8");
+  assert.equal(care.match(/class="care"/g)?.length, 1);
+  assert.equal(shelf.match(/class="moliboo-shelf"/g)?.length, 1);
+  assert.ok(!care.includes("MolibooShelf") && !shelf.includes("MolibooCare"));
+  assert.ok(moliboo.includes("<MolibooCare") && moliboo.includes("<MolibooShelf"));
 });

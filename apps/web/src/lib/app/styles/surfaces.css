@@ -338,11 +338,15 @@ state icon keep a real border instead of becoming blank space. */
 .goals .goal-detail { padding: 18px; }
 .goals progress { inline-size: 100%; min-height: 12px; accent-color: var(--accent-strong); }
 
-/* Moliboo care (domains/moliboo/MolibooCare.svelte) */
-.care { display: grid; gap: 14px; }
-.care > h3 { /* child, not descendant: SectionState keeps its own h3 */ margin: 0; font-size: 1.2rem; letter-spacing: -0.02em; }
+/* Moliboo care (domains/moliboo/MolibooCare.svelte). Four rules below
+   also carry the shelf selector whose declarations were byte-identical:
+   care and shelf are siblings in Moliboo.svelte, their roots never nest,
+   and each moved shelf selector was checked against every intervening
+   rule (see tests/design-surfaces.test.ts). */
+.care, .moliboo-shelf .block { display: grid; gap: 14px; }
+.care > h3, .moliboo-shelf .block > h3 { /* child, not descendant: SectionState keeps its own h3 */ margin: 0; font-size: 1.2rem; letter-spacing: -0.02em; }
 .care h4 { margin: 6px 0 0; font-size: 0.95rem; }
-.care .lede { margin: 0; color: var(--text-2); }
+.care .lede, .moliboo-shelf .quests p { margin: 0; color: var(--text-2); }
 .care .facts { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; }
 .care .facts dt { color: var(--text-3); font-size: 0.82rem; }
 .care .facts dd { margin: 2px 0 0; font-weight: 600; }
@@ -356,7 +360,7 @@ state icon keep a real border instead of becoming blank space. */
 .care .action span { color: var(--text-3); font-size: 0.85rem; }
 .care .action.done { background: var(--lavender-stage); border-color: transparent; cursor: default; }
 .care .action:disabled { opacity: 1; }
-.care .note { margin: 0; color: var(--text-3); font-size: 0.88rem; }
+.care .note, .moliboo-shelf .meta { margin: 0; color: var(--text-3); font-size: 0.88rem; }
 .care .notice { margin: 0; color: var(--success); font-weight: 600; }
 .care .history { list-style: none; margin: 0; padding: 0; display: grid; }
 .care .history li {
@@ -366,14 +370,10 @@ state icon keep a real border instead of becoming blank space. */
 .care .history time { color: var(--text-3); font-size: 0.9rem; }
 
 /* Moliboo shelf (domains/moliboo/MolibooShelf.svelte; its .visually-hidden copy is dropped for base.css) */
-.moliboo-shelf .block { display: grid; gap: 14px; }
-.moliboo-shelf .block > h3 { /* child, not descendant: SectionState keeps its own h3 */ margin: 0; font-size: 1.2rem; letter-spacing: -0.02em; }
 .moliboo-shelf .note { margin: 0; color: var(--text-3); font-size: 0.9rem; }
-.moliboo-shelf .meta { margin: 0; color: var(--text-3); font-size: 0.88rem; }
 .moliboo-shelf .quests, .moliboo-shelf .shelf, .moliboo-shelf .outfits { list-style: none; margin: 0; padding: 0; }
 .moliboo-shelf .quests, .moliboo-shelf .outfits { display: grid; }
 .moliboo-shelf .quests li { display: grid; gap: 6px; padding-block: 13px; border-block-end: 1px solid var(--separator); }
-.moliboo-shelf .quests p { margin: 0; color: var(--text-2); }
 .moliboo-shelf .quest-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .moliboo-shelf .bar { height: 8px; border-radius: 999px; background: var(--elevated); overflow: hidden; }
 .moliboo-shelf .bar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
