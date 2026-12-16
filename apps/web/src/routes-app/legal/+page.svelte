@@ -18,6 +18,10 @@
   let docs = $state<PolicyDoc[]>([]);
   let open = $state(""), text = $state<PolicyText | null>(null), textError = $state("");
   const latest = createLatestRequest();
+  // "Draft" is only claimed once the server has actually said nothing is
+  // in force; before that (and once a version is effective) the title
+  // stays neutral instead of asserting a status nobody has stated.
+  const draftOnly = $derived(loadState === "ready" && nothingInForce(docs));
 
   async function load() {
     loadState = "loading"; error = "";
@@ -29,8 +33,7 @@
       loadState = "error";
     }
   }
-  async function read(id: string) {
-    if (open === id) { open = ""; text = null; textError = ""; latest.invalidate(); return; }
+  async function loadText(id: string) {
     open = id; text = null; textError = "";
     const request = latest.begin();
     try {
@@ -40,18 +43,22 @@
       if (latest.isCurrent(request)) textError = authFlowError(e, "load");
     }
   }
+  async function read(id: string) {
+    if (open === id) { open = ""; text = null; textError = ""; latest.invalidate(); return; }
+    await loadText(id);
+  }
   onMount(() => { void load(); });
 </script>
 
-<svelte:head><title>Draft terms and privacy — modula</title></svelte:head>
+<svelte:head><title>{draftOnly ? "Draft terms and privacy" : "Terms and privacy"} — modula</title></svelte:head>
 
 <main class="legal-page">
-  <section class="entry-card legal-card" aria-label="Draft terms and privacy">
+  <section class="entry-card legal-card" aria-label={draftOnly ? "Draft terms and privacy" : "Terms and privacy"}>
     <button type="button" class="wordmark" onclick={() => goto("/")} aria-label="modula home">
       <Brand flower={40} />
     </button>
     <h1>Terms and privacy</h1>
-    {#if loadState === "ready" && nothingInForce(docs)}
+    {#if draftOnly}
       <p class="entry-card-lede">
         These are drafts, published so you can read them. Nothing here is in effect yet.
       </p>
@@ -77,6 +84,7 @@
           {#if open === doc.documentId}
             {#if textError}
               <p class="inline-error" role="alert">{textError}</p>
+              <button class="button secondary" type="button" aria-label={`Try loading ${doc.title} again`} onclick={() => void loadText(doc.documentId)}>Try again</button>
             {:else if text}
               <div class="legal-text">
                 <p class="legal-note">

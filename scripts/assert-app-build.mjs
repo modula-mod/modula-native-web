@@ -88,6 +88,12 @@ const forbiddenMarkers = [
   "'/register'",
   "'/register/",
   "/v1/accounts/register",
+  // The door's own words and the register-only wire fields too: plain
+  // account-creation copy or a rebuilt form in any chunk, not just the
+  // auth surfaces the unit test reads, fails the build.
+  "Create account",
+  "acceptedTerms",
+  "inviteCode",
   // The separate verify console is a different app on a different host; the
   // app's own /verify is email-code entry and shares only the word.
   "verification:review",

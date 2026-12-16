@@ -45,7 +45,8 @@ test("registration is cut from the shipped app, not merely unlinked", () => {
   // The artifact gate says the same thing, plus the verify-console exclusion.
   const assertion = readFileSync("scripts/assert-app-build.mjs", "utf8");
   for (const marker of ['"register.html"', '"register"', '"/v1/accounts/register"',
-    '"verification:review"', '"apps/verify"', '"verify.modula.digital"', '"legal.html"'])
+    '"verification:review"', '"apps/verify"', '"verify.modula.digital"', '"legal.html"',
+    '"Create account"', '"acceptedTerms"', '"inviteCode"'])
     assert.ok(assertion.includes(marker), `assertion is missing ${marker}`);
 });
 
@@ -91,7 +92,16 @@ test("legal drafts read publicly and stay drafts (fixtures, not production)", as
   assert.equal(detail[0].url, "https://api.example/v1/legal/policies/terms");
   assert.equal(text.sections[0].paragraphs[0], "<b>plain text, never markup</b>");
   // The page renders that text as text: no HTML sink anywhere in it.
-  assert.doesNotMatch(src("routes-app/legal/+page.svelte"), /@html|innerHTML/);
+  const page = src("routes-app/legal/+page.svelte");
+  assert.doesNotMatch(page, /@html|innerHTML/);
+  // A failed document has its own retry, re-running the same sequenced
+  // load rather than the Read/Close toggle (which would just close it),
+  // and "Draft" in the title is derived from the server's answer, not
+  // asserted before anything has loaded or after a version is in force.
+  assert.match(page, /Try again/);
+  assert.match(page, /onclick=\{\(\) => void loadText\(doc\.documentId\)\}/);
+  assert.match(page, /draftOnly = \$derived\(loadState === "ready" && nothingInForce\(docs\)\)/);
+  assert.doesNotMatch(page, /<title>Draft/);
   await assert.rejects(() => createLegalApi(stub({ versions: [] })).policyText("terms"));
 });
 
