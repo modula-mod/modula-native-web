@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { BridgeSession, parseRecordsRequest, type SettingsStorage } from "../packages/rn-host/src/bridge";
 import { createShellBackend } from "../packages/rn-host/src/backend";
-import { BRIDGE_V1_ACTIONS, CONTRIBUTION_ROOT, LIMITS, NATIVE_RN_MEDIA_TYPE, RUNTIME_PINS, WEB_RN_MEDIA_TYPE } from "../packages/rn-host/src/contract";
+import { BRIDGE_V1_ACTIONS, CONTRIBUTION_ROOT, ERROR_MESSAGES, LIMITS, NATIVE_RN_MEDIA_TYPE, RUNTIME_PINS, WEB_RN_MEDIA_TYPE, errorWire, replyWire } from "../packages/rn-host/src/contract";
+import { HostError, connectToHost } from "../packages/rn-host/src/client";
 import { parseBridgeV1Request, sanitizedForJavaScript } from "../packages/rn-host/src/bridge-v1";
 import {
   SANDBOX,
@@ -784,4 +785,107 @@ test("bridge v1 backend actions hold in-flight slots and discard stale replies",
   });
   assert.equal(await code(buzzing.handle(wire("haptics.selection"))), "UNSUPPORTED_ACTION");
   assert.equal(await code(buzzing.handle(wire("haptics.confirmation"))), "UNSUPPORTED_ACTION");
+});
+
+test("client replies fail closed unless they are an exact host wire", async () => {
+  // The real client path, not a copy of its parser: a stub shell window
+  // sends the context, then answers each request on the transferred
+  // MessagePort with whatever reply the test names.
+  let listener: ((event: unknown) => void) | undefined;
+  let reply: unknown;
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (_wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(reply);
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: { colorScheme: "dark", oled: false, accent: "#2f6fed", reduceMotion: false, textScale: 1 },
+          userID: null,
+          signedIn: true,
+        },
+      },
+    });
+    const host = await connecting;
+    const request = (value: unknown) => {
+      reply = value;
+      return host.request("diagnostics.ready");
+    };
+
+    // Every legitimate wire survives exactly, falsy and empty data included,
+    // and every error code with its fixed host text.
+    for (const data of [null, false, 0, "", [], {}, { items: [1] }]) {
+      assert.deepEqual(await request(replyWire(data)), data);
+    }
+    for (const errorCode of Object.keys(ERROR_MESSAGES) as (keyof typeof ERROR_MESSAGES)[]) {
+      await assert.rejects(request(errorWire(errorCode)), (error: unknown) =>
+        error instanceof HostError && error.code === errorCode && error.message === ERROR_MESSAGES[errorCode],
+      );
+    }
+
+    // Anything else rejects once as unreadable — never a throw inside
+    // onmessage (JSON null used to leave the promise unsettled), never a
+    // loose acceptance, never backend text dressed as a host error.
+    const denied = ERROR_MESSAGES.REQUEST_DENIED;
+    const malformed: unknown[] = [
+      undefined, null, 42, true, { ok: true, data: null }, [replyWire()],
+      "", "not json", "{", "null", "[]", "42", "true", '"text"',
+      ...[
+        {},
+        { data: null },
+        { ok: "true", data: null },
+        { ok: 1, data: null },
+        { ok: null, data: null },
+        { ok: true },
+        { ok: true, data: null, extra: 1 },
+        { ok: true, data: null, error: { code: "REQUEST_DENIED", message: denied } },
+        { ok: false },
+        { ok: false, error: null },
+        { ok: false, error: "denied" },
+        { ok: false, error: [] },
+        { ok: false, error: {} },
+        { ok: false, error: { message: denied } },
+        { ok: false, error: { code: "REQUEST_DENIED" } },
+        { ok: false, error: { code: 42, message: denied } },
+        { ok: false, error: { code: "NOT_A_CODE", message: denied } },
+        { ok: false, error: { code: "toString", message: denied } },
+        { ok: false, error: { code: "REQUEST_DENIED", message: 42 } },
+        { ok: false, error: { code: "REQUEST_DENIED", message: "row 42 in table secrets" } },
+        { ok: false, error: { code: "REQUEST_DENIED", message: denied, extra: 1 } },
+        { ok: false, error: { code: "REQUEST_DENIED", message: denied }, data: null },
+      ].map((value) => JSON.stringify(value)),
+    ];
+    for (const value of malformed) {
+      await assert.rejects(request(value), (error: unknown) =>
+        error instanceof HostError &&
+        error.code === "ENCODING_FAILED" &&
+        error.message === "The host reply could not be read.",
+      );
+    }
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
 });
