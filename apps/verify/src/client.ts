@@ -444,11 +444,17 @@ export class VerifyClient {
   } = {}): Promise<QueuePage> {
     const params = new URLSearchParams();
     if (input.state) params.set("state", input.state);
-    params.set("limit", String(input.limit ?? QUEUE_PAGE_SIZE));
+    const limit = input.limit ?? QUEUE_PAGE_SIZE;
+    params.set("limit", String(limit));
     if (input.cursor) params.set("cursor", input.cursor);
     const page = parseQueuePage(
       await this.read(`/v1/admin/verification/applications?${params.toString()}`),
     );
+    // The limit asked for is the most applicant data this page may hold.
+    // A longer answer is not the page requested: rendering it would put
+    // unbounded applicant rows in memory and on screen, and its cursor
+    // could not name where this page actually ended.
+    if (page.applications.length > limit) throw new ContractError("a queue");
     // A filtered queue containing another state is not the queue asked
     // for: rendering it under the selected filter would present, for
     // example, a verified identity as part of the pending queue.

@@ -433,6 +433,29 @@ test("a filtered queue answer containing another state is refused", async () => 
   );
 });
 
+test("a queue answer longer than the limit asked for is refused", async () => {
+  let count = 26;
+  const h = await signedIn(() =>
+    envelope({
+      applications: Array.from({ length: count }, (_, index) => ({
+        ...queueRow,
+        applicationId: `application-fixture-${index + 1}`,
+      })),
+      nextCursor: null,
+    }),
+  );
+  // The console asked for its 25-row page. A 26th applicant is not part
+  // of that page, and accepting the answer would let a faulty response
+  // put unbounded applicant rows in memory and on screen.
+  await assert.rejects(
+    () => h.client.listApplications(),
+    (error: unknown) => error instanceof ContractError,
+  );
+  // Exactly the page asked for is a plain success.
+  count = 25;
+  assert.equal((await h.client.listApplications()).applications.length, 25);
+});
+
 test("a queue answer echoing the sent cursor is refused", async () => {
   let nextCursor: string | null = "Y3Vyc29y";
   const h = await signedIn(() => envelope({ applications: [queueRow], nextCursor }));
