@@ -329,35 +329,60 @@ test("the make form tells a refused name from a failed request", () => {
   assert.equal((surface.match(/retry=\{\(\) => void loadList\(true\)\}/g) || []).length, 1);
 });
 
-test("a successful collections retry returns focus to the heading", () => {
-  // Review 6364167446: Try again removed itself while loading, so a
-  // successful list retry left focus on the body. Only that retry asks
-  // loadList to refocus; the first load and the reload after making a
-  // collection do not (making already places focus itself).
+test("a collections retry returns focus whether it loads or fails again", () => {
+  // Reviews 6364167446 and 6364413486: Try again removed itself while
+  // loading, so a list retry left focus on the body when it succeeded
+  // and still did when it failed again. Only that retry asks loadList
+  // to refocus; the first load and the reload after making a collection
+  // do not (making already places focus itself). Source pins only, as
+  // this repo allows for components: no behavioural focus race is
+  // claimed here.
   const surface = readFileSync("apps/web/src/lib/app/domains/identity/SavedCollections.svelte", "utf8");
   const start = at(surface, "async function loadList(");
   const body = surface.slice(start, at(surface, "async function moreList", start));
-  assert.match(body, /async function loadList\(refocusOnSuccess = false\) \{/);
-  // loaded is set once, only for a still-current load that reached
-  // ready, so a staled or failed retry can never refocus.
+  assert.match(body, /async function loadList\(refocusAfterRetry = false\) \{/);
+  assert.match(body, /let settled: "ready" \| "error" \| null = null;/);
+  assert.doesNotMatch(body, /refocusOnSuccess|loaded = true/);
+  // Each settled state is set once, only for a still-current load that
+  // reached that state, so a staled retry can never refocus and a
+  // failed one settles as the error it is, not as a success.
   assert.ok(at(body, "if (!isCurrent()) return;") < at(body, 'listState = "ready"'));
-  assert.ok(at(body, 'listState = "ready"') < at(body, "loaded = true;"));
-  assert.equal((body.match(/loaded = true;/g) || []).length, 1);
+  assert.ok(at(body, 'listState = "ready"') < at(body, 'settled = "ready";'));
+  const failed = at(body, "} catch (e) {");
+  assert.ok(at(body, "if (!isCurrent()) return;", failed) <
+    at(body, 'listState = "error";', failed));
+  assert.ok(at(body, 'listState = "error";', failed) < at(body, 'settled = "error";'));
+  assert.equal((body.match(/settled = "ready";/g) || []).length, 1);
+  assert.equal((body.match(/settled = "error";/g) || []).length, 1);
   // Focus sits after the try/catch (a tick failure cannot error a list
-  // that loaded) and is rechecked after the tick: still current, no
-  // collection open over the list, and the list still ready.
-  assert.ok(at(body, 'listState = "error";') <
-    at(body, "if (loaded && refocusOnSuccess && !selected) {"));
+  // that loaded, or hide an error that did not) and is rechecked after
+  // the tick: still current, no collection open over the list, and the
+  // list still in the state this load settled in.
+  assert.ok(at(body, 'settled = "error";') <
+    at(body, "if (settled && refocusAfterRetry && !selected) {"));
   assert.match(body,
-    /if \(loaded && refocusOnSuccess && !selected\) \{[\s\S]*?await tick\(\);\s*if \(isCurrent\(\) && !selected && listState === "ready"\)\s*heading\?\.focus\(\{ preventScroll: true \}\);\s*\}/);
+    /if \(settled && refocusAfterRetry && !selected\) \{[\s\S]*?await tick\(\);\s*if \(isCurrent\(\) && !selected && listState === settled\)\s*heading\?\.focus\(\{ preventScroll: true \}\);\s*\}/);
   // Unmount stales the list sequencer, so the recheck above is what
   // keeps a retry that lands after unmount from focusing anything.
   assert.match(surface,
     /return \(\) => \{ listRequests\.begin\(\); itemRequests\.begin\(\); writeRequests\.begin\(\); \};/);
-  // One refocusing caller, the list's own retry; the heading it names
-  // is the existing Collections heading, already focusable.
+  // The failed retry keeps its announcement: the list error is still
+  // the shared error state, whose error kind is role="alert", and the
+  // heading focus lands on sits before it in the markup.
+  const section = readFileSync("apps/web/src/lib/app/SectionState.svelte", "utf8");
+  assert.ok(section.includes('role={kind === "error" ? "alert" : "status"}'));
+  const markup = surface.slice(at(surface, "</script>"));
+  assert.ok(at(markup, ">Collections</h3>") <
+    at(markup, '{:else if listState === "error"}'));
+  assert.match(markup,
+    /\{:else if listState === "error"\}[\s\S]*?kind="error" title="Your collections did not load"/);
+  // One refocusing caller, the list's own retry; the first load and
+  // the post-create reload are the only other calls, with no argument.
+  // The heading it names is the existing Collections heading, already
+  // focusable, so no new tab stop appears.
   assert.equal((surface.match(/loadList\(true\)/g) || []).length, 1);
   assert.match(surface, /retry=\{\(\) => void loadList\(true\)\}/);
+  assert.equal((surface.match(/loadList\(\)/g) || []).length, 2);
   assert.match(surface, /void loadList\(\);/);
   assert.match(surface, /await loadList\(\);/);
   assert.match(surface,

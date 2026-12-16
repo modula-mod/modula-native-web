@@ -73,29 +73,33 @@
     return [...held, ...next.filter((entry) => !seen.has(entry.id))];
   };
 
-  async function loadList(refocusOnSuccess = false) {
+  async function loadList(refocusAfterRetry = false) {
     const isCurrent = listRequests.begin();
     listState = "loading"; listError = ""; listMoreError = ""; listMoreBusy = false;
-    let loaded = false;
+    let settled: "ready" | "error" | null = null;
     try {
       const page = await api.list();
       if (!isCurrent()) return;
       collections = page.items; listCursor = page.nextCursor; listState = "ready";
       madeName = ""; // the list itself is the confirmation now
-      loaded = true;
+      settled = "ready";
     } catch (e) {
       if (!isCurrent()) return;
       listError = appErrorMessage(e); listState = "error";
+      settled = "error";
     }
-    if (loaded && refocusOnSuccess && !selected) {
-      // Try again removed itself while loading, so a successful retry
-      // would otherwise leave focus on the body. Put it on the existing
-      // Collections heading, unless this load was staled (a newer load
-      // or unmount), a collection opened, or the list is no longer ready.
-      // The first load and the reload after making a collection never
-      // ask for this, so neither steals focus.
+    if (settled && refocusAfterRetry && !selected) {
+      // Try again removed itself while loading, so a retry would
+      // otherwise leave focus on the body whether it loaded or failed
+      // again. Put it on the existing Collections heading, which sits
+      // before the remounted error, so that error keeps its role="alert"
+      // announcement and the next tab reaches Try again. Never do this
+      // if the load was staled (a newer load or unmount), a collection
+      // opened, or the list no longer shows the state this load settled
+      // in. The first load and the reload after making a collection
+      // never ask for this, so neither steals focus.
       await tick();
-      if (isCurrent() && !selected && listState === "ready")
+      if (isCurrent() && !selected && listState === settled)
         heading?.focus({ preventScroll: true });
     }
   }
