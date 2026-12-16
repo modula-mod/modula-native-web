@@ -304,6 +304,68 @@ function validateBridgeSessionConfig(value: unknown): asserts value is BridgeSes
   }
 }
 
+/** The session owns its config from construction on. Validation alone
+ *  left the caller's objects held by reference, so a shell mutating them
+ *  afterwards -- pushing a collection or a grant, setting textScale to
+ *  NaN, swapping the account scope or a handler -- changed a live
+ *  session that had already passed. Data is copied field by field: the
+ *  arrays without any stray properties, the environment as exactly its
+ *  five contract fields (a non-enumerable field plus an enumerable extra
+ *  could slip the key count, and the extra is never sent now), the limits
+ *  as their own entries. Handlers and storage may be class instances
+ *  whose prototype methods need their original this, private state
+ *  included, so each function is captured bound to the object it was
+ *  read from -- exactly the this a method call gave it. Their internal
+ *  state stays live, as isAccountCurrent and settings storage must;
+ *  replacing a field afterwards does not. Each config field is read once
+ *  here, and the constructor re-validates the snapshot, so a getter that
+ *  changed its answer between the first validation and this copy fails
+ *  closed instead of smuggling an unvalidated value in. */
+function snapshotBridgeSessionConfig(config: BridgeSessionConfig): BridgeSessionConfig {
+  const environment = config.environment;
+  const handlers = config.handlers;
+  const storage = handlers.settingsStorage;
+  const limits = config.limits;
+  return {
+    moduleID: config.moduleID,
+    collections: Array.from(config.collections),
+    grantedCapabilities: Array.from(config.grantedCapabilities),
+    accountScope: config.accountScope,
+    signedIn: config.signedIn,
+    environment: {
+      colorScheme: environment.colorScheme,
+      oled: environment.oled,
+      accent: environment.accent,
+      reduceMotion: environment.reduceMotion,
+      textScale: environment.textScale,
+    },
+    userID: config.userID,
+    initialPath: config.initialPath,
+    handlers: {
+      onReady: handlers.onReady?.bind(handlers),
+      onDataReady: handlers.onDataReady?.bind(handlers),
+      onFail: handlers.onFail?.bind(handlers),
+      onNavigate: handlers.onNavigate?.bind(handlers),
+      onClose: handlers.onClose?.bind(handlers),
+      onResizeRequest: handlers.onResizeRequest?.bind(handlers),
+      onShare: handlers.onShare?.bind(handlers),
+      onLog: handlers.onLog?.bind(handlers),
+      backend: handlers.backend?.bind(handlers),
+      settingsStorage: storage
+        ? {
+            read: storage.read.bind(storage),
+            write: storage.write.bind(storage),
+            remove: storage.remove.bind(storage),
+          }
+        : undefined,
+      isAccountCurrent: handlers.isAccountCurrent?.bind(handlers),
+    },
+    surfaceToken: config.surfaceToken,
+    now: config.now,
+    limits: limits ? { ...limits } : undefined,
+  };
+}
+
 export class BridgeSession {
   readonly surfaceToken: string;
   private readonly config: BridgeSessionConfig;
@@ -318,10 +380,11 @@ export class BridgeSession {
 
   constructor(config: BridgeSessionConfig) {
     validateBridgeSessionConfig(config);
-    this.config = config;
-    this.limits = { ...LIMITS, ...config.limits };
-    this.now = config.now ?? Date.now;
-    this.surfaceToken = config.surfaceToken ?? newSurfaceToken();
+    this.config = snapshotBridgeSessionConfig(config);
+    validateBridgeSessionConfig(this.config);
+    this.limits = { ...LIMITS, ...this.config.limits };
+    this.now = this.config.now ?? Date.now;
+    this.surfaceToken = this.config.surfaceToken ?? newSurfaceToken();
     this.lastActiveAt = this.now();
   }
 
@@ -330,7 +393,8 @@ export class BridgeSession {
       surfaceToken: this.surfaceToken,
       moduleID: this.config.moduleID,
       bridgeVersion: BRIDGE_VERSION,
-      environment: this.config.environment,
+      // A copy, so mutating a delivered context cannot reach the session.
+      environment: { ...this.config.environment },
       userID: this.config.grantedCapabilities.includes("identity.userID")
         ? (this.config.userID ?? null)
         : null,

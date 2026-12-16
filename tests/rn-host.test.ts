@@ -1113,3 +1113,131 @@ test("BridgeSession config fails closed at construction, contract shapes only", 
     });
   }
 });
+
+test("BridgeSession snapshots validated config: later mutation widens and changes nothing", async () => {
+  // Class instances on purpose: prototype methods that need their
+  // original this must keep working after the snapshot, and their
+  // internal state must stay live.
+  class Storage {
+    map = new Map<string, string>();
+    read(key: string) { return this.map.get(key) ?? null; }
+    write(key: string, value: string) { this.map.set(key, value); }
+    remove(key: string) { this.map.delete(key); }
+  }
+  class Shell {
+    seen: string[] = [];
+    current = true;
+    settingsStorage = new Storage();
+    onReady() { this.seen.push("ready"); }
+    onNavigate() { this.seen.push("navigate"); return true; }
+    isAccountCurrent() { return this.current; }
+    async backend(operation: { method: string; path: string; body: Record<string, unknown> | null }) {
+      this.seen.push(operation.method + " " + operation.path);
+      return { items: ["original"] };
+    }
+  }
+  const shell = new Shell();
+  const collections = ["note"];
+  const grants = ["diagnostics.ready", "backend.records.list", "settings.own", "identity.userID"];
+  const environment = {
+    colorScheme: "dark" as "dark" | "light", oled: false, accent: "#2f6fed",
+    reduceMotion: false, textScale: 1,
+  };
+  const limits = { maxRequestsPerWindow: 240 };
+  const config = {
+    moduleID: "digital.modula.diagnostic",
+    collections,
+    grantedCapabilities: grants,
+    accountScope: "account-1",
+    signedIn: true,
+    environment,
+    userID: "user-1",
+    initialPath: "/start",
+    handlers: shell,
+    surfaceToken: TOKEN,
+    now: () => 1_000,
+    limits,
+  };
+  const session = new BridgeSession(config);
+
+  // Every reference the caller still holds, mutated: a wider collection
+  // and grant pushed in, a granted action removed, the environment made
+  // malformed, identity and scope swapped, limits zeroed, handlers and
+  // storage methods replaced.
+  collections.push("secret");
+  grants.push("navigation.open");
+  grants.splice(grants.indexOf("diagnostics.ready"), 1);
+  environment.colorScheme = "light";
+  environment.textScale = Number.NaN;
+  config.moduleID = "digital.modula.other";
+  config.collections = ["secret"];
+  config.grantedCapabilities = ["navigation.open"];
+  config.accountScope = "account-2";
+  config.signedIn = false;
+  config.userID = "user-2";
+  config.initialPath = "/elsewhere";
+  config.surfaceToken = "b".repeat(64);
+  config.now = () => 9_999_999_999;
+  config.handlers = new Shell();
+  limits.maxRequestsPerWindow = 0;
+  shell.backend = async () => ({ items: ["swapped"] });
+  shell.onReady = () => shell.seen.push("swapped-ready");
+  shell.settingsStorage.read = () => JSON.stringify({ swapped: true });
+  shell.settingsStorage.write = () => {};
+
+  assert.deepEqual(session.context(), {
+    surfaceToken: TOKEN,
+    moduleID: "digital.modula.diagnostic",
+    bridgeVersion: "0.1.0",
+    environment: { colorScheme: "dark", oled: false, accent: "#2f6fed", reduceMotion: false, textScale: 1 },
+    userID: "user-1",
+    signedIn: true,
+    initialPath: "/start",
+  });
+  // A delivered context is a copy too.
+  session.context().environment.textScale = Number.NaN;
+  assert.equal(session.context().environment.textScale, 1);
+
+  // The original grant still answers through the original bound handler;
+  // the pushed-in grant and collection were never admitted.
+  assert.deepEqual(JSON.parse(await session.handle(wire("diagnostics.ready"))), { ok: true, data: null });
+  assert.deepEqual(shell.seen, ["ready"]);
+  assert.equal(
+    await code(session.handle(wire("navigation.open", { route: "home" }))),
+    "PERMISSION_DENIED",
+  );
+  assert.deepEqual(
+    JSON.parse(await session.handle(wire("backend.records.list", { collection: "note" }))).data,
+    { items: ["original"] },
+  );
+  assert.equal(
+    await code(session.handle(wire("backend.records.list", { collection: "secret" }))),
+    "INVALID_BACKEND_REQUEST",
+  );
+  // Settings still land in the original storage under the original
+  // account scope and module, never the swapped ones.
+  assert.deepEqual(
+    JSON.parse(await session.handle(wire("settings.own", { operation: "set", values: { count: 2 } }))).data,
+    { count: 2 },
+  );
+  assert.deepEqual(JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data, { count: 2 });
+  assert.deepEqual(
+    [...shell.settingsStorage.map.keys()],
+    ["modula.rn-host.settings.v1:account-1:digital.modula.diagnostic"],
+  );
+  // Bound, not frozen: the shell account changing is still seen live.
+  shell.current = false;
+  assert.equal(await code(session.handle(wire("diagnostics.ready"))), "SESSION_REVOKED");
+
+  // A getter-backed, non-enumerable textScale plus an enumerable extra
+  // slips the key count at validation; the snapshot sends exactly the
+  // five contract fields, at the value construction read.
+  let scale = 1.25;
+  const tricky = { colorScheme: "light", oled: false, accent: "#ffffff", reduceMotion: false, extra: "dropped" };
+  Object.defineProperty(tricky, "textScale", { enumerable: false, get: () => scale });
+  const { session: trickySession } = makeSession({ environment: tricky as never });
+  scale = Number.NaN;
+  assert.deepEqual(trickySession.context().environment, {
+    colorScheme: "light", oled: false, accent: "#ffffff", reduceMotion: false, textScale: 1.25,
+  });
+});
