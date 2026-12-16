@@ -101,7 +101,7 @@ test("legal drafts read publicly and stay drafts (fixtures, not production)", as
   assert.match(page, /Try again/);
   // Voice control needs the visible words in the accessible name,
   // contiguously and up front, with the document title after them.
-  assert.match(page, /aria-label=\{`Try again: load \$\{doc\.title\}`\}/);
+  assert.match(page, /aria-label=\{`Try again: load \$\{displayTitles\[i\]\}`\}/);
   assert.doesNotMatch(page, /Try loading/);
   assert.match(page, /onclick=\{\(\) => void retry\(doc\.documentId\)\}/);
   // Starting a retry unmounts its button, so focus moves to the
@@ -112,7 +112,7 @@ test("legal drafts read publicly and stay drafts (fixtures, not production)", as
   // text h3 under that — no skipped level, no second h1. Source pins
   // only; this is not rendered or screen-reader proof.
   assert.equal((page.match(/<h1[ >]/g) ?? []).length, 1);
-  assert.match(page, /<h2 tabindex="-1" bind:this=\{docTitles\[doc\.documentId\]\}>\{doc\.title\}<\/h2>/);
+  assert.match(page, /<h2 tabindex="-1" bind:this=\{docTitles\[doc\.documentId\]\}>\{displayTitles\[i\]\}<\/h2>/);
   assert.doesNotMatch(page, /<strong tabindex|<span><h2/);
   assert.match(page, /\{#if s\.heading\}<h3>\{s\.heading\}<\/h3>\{\/if\}/);
   // Appearance stays the old strong: the shared entry-card h2 size,
@@ -128,22 +128,28 @@ test("legal drafts read publicly and stay drafts (fixtures, not production)", as
   // set while the panel with that real id is rendered. Source pins
   // only for the markup: no render, click or screen-reader proof here.
   assert.match(page, /aria-expanded=\{open === doc\.documentId\}/);
-  assert.match(page, /aria-label=\{open === doc\.documentId \? `Close: \$\{toggleTitles\[i\]\}` : `Read: \$\{toggleTitles\[i\]\}`\}/);
-  // Duplicate server titles still get distinct toggle names: a unique
-  // title returns unchanged, duplicates take their deterministic
-  // position among that title in list order, and the taken set (seeded
-  // with the unique titles) stops a generated name colliding with a
-  // literal one. The disambiguation itself uses no document id.
-  // Source pins only, as above: no rendered or screen-reader proof.
-  const toggleTitles = page.slice(page.indexOf("const toggleTitles"), page.indexOf("async function load()"));
-  assert.match(toggleTitles, /counts\.set\(doc\.title, \(counts\.get\(doc\.title\) \?\? 0\) \+ 1\)/);
-  assert.match(toggleTitles, /new Set\(docs\.filter\(\(doc\) => counts\.get\(doc\.title\) === 1\)\.map\(\(doc\) => doc\.title\)\)/);
-  assert.match(toggleTitles, /if \(count === 1\) return doc\.title;/);
-  assert.match(toggleTitles, /const position = \(seen\.get\(doc\.title\) \?\? 0\) \+ 1;/);
-  assert.match(toggleTitles, /let title = `\$\{doc\.title\} \(\$\{position\} of \$\{count\}\)`;/);
-  assert.match(toggleTitles, /while \(taken\.has\(title\)\) title = `\$\{title\}, document \$\{position\}`;/);
-  assert.match(toggleTitles, /taken\.add\(title\);/);
-  assert.doesNotMatch(toggleTitles, /documentId/);
+  assert.match(page, /aria-label=\{open === doc\.documentId \? `Close: \$\{displayTitles\[i\]\}` : `Read: \$\{displayTitles\[i\]\}`\}/);
+  // Duplicate server titles still get distinct headings and control
+  // names (the h2, Read/Close and Try again pins above all read
+  // displayTitles[i], never the raw title): titles differing only by
+  // case or surrounding whitespace share one key, a unique title
+  // returns unchanged, duplicates take their deterministic position
+  // among that key in list order, and the taken set (seeded with the
+  // unique keys) stops a generated name colliding, even in another
+  // case or with surrounding whitespace, with a literal one. The
+  // disambiguation itself uses no document id. Source pins only, as
+  // above: no rendered or screen-reader proof.
+  const displayTitles = page.slice(page.indexOf("const displayTitles"), page.indexOf("async function load()"));
+  assert.match(displayTitles, /const titleKey = \(title: string\) => title\.trim\(\)\.toLowerCase\(\);/);
+  assert.match(displayTitles, /counts\.set\(titleKey\(doc\.title\), \(counts\.get\(titleKey\(doc\.title\)\) \?\? 0\) \+ 1\)/);
+  assert.match(displayTitles, /new Set\(docs\.filter\(\(doc\) => counts\.get\(titleKey\(doc\.title\)\) === 1\)\.map\(\(doc\) => titleKey\(doc\.title\)\)\)/);
+  assert.match(displayTitles, /if \(count === 1\) return doc\.title;/);
+  assert.match(displayTitles, /const position = \(seen\.get\(key\) \?\? 0\) \+ 1;/);
+  assert.match(displayTitles, /let title = `\$\{doc\.title\.trim\(\)\} \(\$\{position\} of \$\{count\}\)`;/);
+  assert.match(displayTitles, /while \(taken\.has\(titleKey\(title\)\)\) title = `\$\{title\}, document \$\{position\}`;/);
+  assert.match(displayTitles, /taken\.add\(titleKey\(title\)\);/);
+  assert.doesNotMatch(displayTitles, /documentId/);
+  assert.doesNotMatch(page, /\{doc\.title\}|load \$\{doc\.title\}/);
   assert.match(page, /aria-controls=\{open === doc\.documentId \? `legal-doc-panel-\$\{i\}` : undefined\}/);
   assert.match(page, /<div id=\{`legal-doc-panel-\$\{i\}`\}>/);
   assert.match(page, /\{#each docs as doc, i \(doc\.documentId\)\}/);

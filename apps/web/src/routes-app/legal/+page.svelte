@@ -23,24 +23,29 @@
   // in force; before that (and once a version is effective) the title
   // stays neutral instead of asserting a status nobody has stated.
   const draftOnly = $derived(loadState === "ready" && nothingInForce(docs));
-  // Toggle names must tell documents apart even if the server returns
-  // the same title twice. A unique title stays exactly as stated;
-  // duplicates get their position among that title in list order,
-  // skipping any name a unique title (or an earlier duplicate) already
-  // uses. The disambiguation itself uses no document id.
-  const toggleTitles = $derived.by(() => {
+  // Headings and control names must tell documents apart even if the
+  // server returns the same title twice. Titles differing only by case
+  // or surrounding whitespace can sound the same, so they count as one
+  // title here. A unique title stays exactly as stated; duplicates get
+  // their position among that title in list order, skipping any name a
+  // unique title (or an earlier duplicate) already uses, compared the
+  // same case- and surrounding-whitespace-insensitive way. The
+  // disambiguation itself uses no document id.
+  const displayTitles = $derived.by(() => {
+    const titleKey = (title: string) => title.trim().toLowerCase();
     const counts = new Map<string, number>();
-    for (const doc of docs) counts.set(doc.title, (counts.get(doc.title) ?? 0) + 1);
-    const taken = new Set(docs.filter((doc) => counts.get(doc.title) === 1).map((doc) => doc.title));
+    for (const doc of docs) counts.set(titleKey(doc.title), (counts.get(titleKey(doc.title)) ?? 0) + 1);
+    const taken = new Set(docs.filter((doc) => counts.get(titleKey(doc.title)) === 1).map((doc) => titleKey(doc.title)));
     const seen = new Map<string, number>();
     return docs.map((doc) => {
-      const count = counts.get(doc.title) ?? 1;
+      const key = titleKey(doc.title);
+      const count = counts.get(key) ?? 1;
       if (count === 1) return doc.title;
-      const position = (seen.get(doc.title) ?? 0) + 1;
-      seen.set(doc.title, position);
-      let title = `${doc.title} (${position} of ${count})`;
-      while (taken.has(title)) title = `${title}, document ${position}`;
-      taken.add(title);
+      const position = (seen.get(key) ?? 0) + 1;
+      seen.set(key, position);
+      let title = `${doc.title.trim()} (${position} of ${count})`;
+      while (taken.has(titleKey(title))) title = `${title}, document ${position}`;
+      taken.add(titleKey(title));
       return title;
     });
   });
@@ -105,14 +110,14 @@
       {#each docs as doc, i (doc.documentId)}
         <article class="legal-doc">
           <header>
-            <div><h2 tabindex="-1" bind:this={docTitles[doc.documentId]}>{doc.title}</h2><small>{policyStatusLabel(doc)}</small></div>
+            <div><h2 tabindex="-1" bind:this={docTitles[doc.documentId]}>{displayTitles[i]}</h2><small>{policyStatusLabel(doc)}</small></div>
             <!-- Document-specific name so a button list can tell the
                  documents apart; the visible word stays first and
                  contiguous for voice control. The title cannot be blank:
                  the normaliser falls back to the non-empty documentId.
                  aria-controls is only set while the panel it names is
                  actually rendered. -->
-            <button class="button secondary" type="button" aria-expanded={open === doc.documentId} aria-controls={open === doc.documentId ? `legal-doc-panel-${i}` : undefined} aria-label={open === doc.documentId ? `Close: ${toggleTitles[i]}` : `Read: ${toggleTitles[i]}`} onclick={() => void read(doc.documentId)}>
+            <button class="button secondary" type="button" aria-expanded={open === doc.documentId} aria-controls={open === doc.documentId ? `legal-doc-panel-${i}` : undefined} aria-label={open === doc.documentId ? `Close: ${displayTitles[i]}` : `Read: ${displayTitles[i]}`} onclick={() => void read(doc.documentId)}>
               {open === doc.documentId ? "Close" : "Read"}
             </button>
           </header>
@@ -120,7 +125,7 @@
             <div id={`legal-doc-panel-${i}`}>
             {#if textError}
               <p class="inline-error" role="alert">{textError}</p>
-              <button class="button secondary" type="button" aria-label={`Try again: load ${doc.title}`} onclick={() => void retry(doc.documentId)}>Try again</button>
+              <button class="button secondary" type="button" aria-label={`Try again: load ${displayTitles[i]}`} onclick={() => void retry(doc.documentId)}>Try again</button>
             {:else if text}
               <div class="legal-text">
                 <p class="legal-note">
