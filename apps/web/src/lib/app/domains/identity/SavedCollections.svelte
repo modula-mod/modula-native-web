@@ -1,9 +1,9 @@
 <script lang="ts">
-  // The acting identity's saved collections, inside the one Saved shelf.
-  // Read only in this slice: the real list, the real posts in a collection,
-  // and an honest row for a post that is no longer available. Creating,
-  // renaming, deleting and adding or removing posts are not offered here,
-  // so no door pretends they are. Saved modules and records live in a
+  // The acting identity's saved collections, inside the one Saved shelf:
+  // the real list, the real posts in a collection, an honest row for a
+  // post that is no longer available, and making a collection. Renaming,
+  // deleting and adding or removing posts are not offered here, so no
+  // door pretends they are. Saved modules and records live in a
   // different, account-scoped store and are never merged into this list.
   import { onMount, tick } from "svelte";
   import { appErrorMessage } from "../../api";
@@ -12,9 +12,8 @@
   import SectionState from "../../SectionState.svelte";
   import type { SurfaceProps } from "../contract";
   import {
-    createCollectionsApi,
-    type SavedCollection,
-    type SavedCollectionItem,
+    collectionName, createCollectionErrorMessage, createCollectionsApi,
+    type SavedCollection, type SavedCollectionItem,
   } from "./collections";
 
   let { surface, onRemoved, onOpenChange }: {
@@ -26,6 +25,7 @@
   const api = $derived(createCollectionsApi(surface.session));
   const listRequests = createRequestSequencer();
   const itemRequests = createRequestSequencer();
+  const writeRequests = createRequestSequencer();
 
   type State = "loading" | "error" | "ready";
   let listState = $state<State>("loading");
@@ -43,6 +43,15 @@
   let itemMoreBusy = $state(false);
   let itemMoreError = $state("");
   let heading = $state<HTMLElement | null>(null);
+  let createOpen = $state(false);
+  let newName = $state("");
+  let createBusy = $state(false);
+  let createError = $state("");
+  // One idempotency key per name: a retry after a lost answer replays the
+  // same make (200, the original collection), while a changed name mints
+  // a fresh key, because the same key with a different name is a 409.
+  let createKey = "";
+  let createKeyName = "";
 
   const count = (n: number) =>
     n === 1 ? "1 saved post" : `${n.toLocaleString("en-GB")} saved posts`;
@@ -144,10 +153,38 @@
     onRemoved(postId);
   }
 
+  async function create(event: SubmitEvent) {
+    event.preventDefault();
+    if (createBusy) return;
+    let name: string;
+    try { name = collectionName(newName); }
+    catch (e) { createError = createCollectionErrorMessage(e); return; }
+    if (!createKey || createKeyName !== name) {
+      createKey = crypto.randomUUID(); createKeyName = name;
+    }
+    const isCurrent = writeRequests.begin();
+    createBusy = true; createError = "";
+    try {
+      await api.create(name, createKey);
+      if (!isCurrent()) return;
+      createKey = ""; createKeyName = ""; newName = ""; createOpen = false;
+      // Page 1 again, never a stitched cursor: the list is ordered by
+      // updatedAt, so the new collection belongs where the server puts
+      // it. If that read fails the list says so, never an empty list.
+      await loadList();
+    } catch (e) {
+      // No automatic retry: a 429 stops here, a duplicate name keeps the
+      // form open with the server's words.
+      if (isCurrent()) createError = createCollectionErrorMessage(e);
+    } finally {
+      if (isCurrent()) createBusy = false;
+    }
+  }
+
   onMount(() => {
     onOpenChange(false);
     void loadList();
-    return () => { listRequests.begin(); itemRequests.begin(); };
+    return () => { listRequests.begin(); itemRequests.begin(); writeRequests.begin(); };
   });
 </script>
 
@@ -207,12 +244,36 @@
         kind="error" title="Your collections did not load" message={listError}
         retry={loadList}
       />
-    {:else if collections.length === 0}
-      <SectionState
-        kind="empty" title="No collections yet"
-        message="Collections you make for this identity will live here. Making one on the web is not in this slice yet."
-      />
     {:else}
+      <p class="padded-row">
+        <button
+          class="button secondary" type="button" aria-expanded={createOpen}
+          disabled={createBusy} onclick={() => { createOpen = !createOpen; createError = ""; }}
+        >{createOpen ? "Close" : "New collection"}</button>
+      </p>
+      {#if createOpen}
+        <form class="padded-row" onsubmit={create}>
+          <div class="field">
+            <label for="collection-name">Collection name</label>
+            <input
+              id="collection-name" maxlength="120" autocomplete="off"
+              bind:value={newName} disabled={createBusy}
+            />
+          </div>
+          {#if createError}<p class="inline-error" role="alert">{createError}</p>{/if}
+          <p class="form-row">
+            <button class="button secondary" type="submit" disabled={createBusy}>
+              {createBusy ? "Making…" : "Make collection"}
+            </button>
+          </p>
+        </form>
+      {/if}
+      {#if collections.length === 0}
+        <SectionState
+          kind="empty" title="No collections yet"
+          message="Collections you make for this identity will live here."
+        />
+      {:else}
       {#each collections as collection (collection.id)}
         <button
           class="activity-row" type="button" onclick={() => open(collection)}
@@ -232,6 +293,7 @@
             {listMoreBusy ? "Loading…" : "Load more collections"}
           </button>
         </p>
+      {/if}
       {/if}
     {/if}
   {/if}

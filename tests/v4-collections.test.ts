@@ -1,11 +1,12 @@
-// Saved collections, read only. Fixtures follow the contract read from
+// Saved collections. Fixtures follow the contract read from
 // Greenfield fd79f336: SavedCollectionDto and SavedCollectionItemDto in
 // {items, nextCursor, hasMore}, acting-identity scoped, saved posts only.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  createCollectionsApi, normalizeSavedCollectionItems, normalizeSavedCollections,
+  collectionName, createCollectionErrorMessage, createCollectionsApi,
+  normalizeSavedCollectionItems, normalizeSavedCollections,
 } from "../apps/web/src/lib/app/domains/identity/collections";
 
 const collection = {
@@ -72,7 +73,7 @@ test("reads go to the proven routes only, cursors encoded, no writes", async () 
         ? { items: [item], nextCursor: null, hasMore: false }
         : { items: [collection], nextCursor: null, hasMore: false }) as never;
     },
-    authedFetch: async () => { throw new Error("read-only slice must not write"); },
+    authedFetch: async () => { throw new Error("a read must not write"); },
   });
   await api.list();
   await api.list("2026-12-02T00:00:00.000Z|a/b");
@@ -96,9 +97,11 @@ test("collections live once, owner-only, inside Saved, with honest states", () =
     "A saved post is no longer available", "including any no longer available",
     "Loading your collections", "This collection did not load",
   ]) assert.ok(surface.includes(words), words);
-  // No invented write, links tab, reorder or second save store in this slice.
-  assert.doesNotMatch(api, /authedFetch|POST|PATCH|DELETE|saved-items/);
-  assert.doesNotMatch(surface, /Create collection|Rename|Delete collection|links/i);
+  // Making a collection is the one write; no rename, delete, item write,
+  // links tab, reorder or second save store in this slice.
+  assert.doesNotMatch(api, /PATCH|DELETE|saved-items|expectedVersion/);
+  assert.equal((api.match(/authedFetch/g) || []).length, 1);
+  assert.doesNotMatch(surface, /Rename|Delete collection|links/i);
   assert.doesNotMatch(surface + api, /\bModula\b|\bProfile\b/);
 });
 
@@ -133,4 +136,73 @@ test("a staled load-more cannot leave Load more stuck busy", () => {
     assert.ok(reset < load.indexOf("await api."), `${flag} reset before the first await`);
     assert.ok(load.indexOf(".begin()") < reset, `${flag} reset after staling the old load`);
   }
+});
+
+test("making a collection sends only the proven strict body", async () => {
+  const calls: unknown[] = [];
+  const api = createCollectionsApi({
+    authedJson: async () => { throw new Error("the write must not read"); },
+    authedFetch: async (path: string, init?: { method?: string; body?: string }) => {
+      calls.push([path, init?.method, JSON.parse(init?.body ?? "{}")]);
+      // 201 fresh and 200 replay both answer data {collection} through the
+      // seam, so either is the same success here.
+      return { collection: { ...collection, name: "Winter shelves", itemCount: 0, version: 1 } };
+    },
+  });
+  const made = await api.create("  Winter   shelves ", "key-1");
+  assert.equal(made.name, "Winter shelves");
+  assert.deepEqual(calls, [
+    ["/v1/me/collections", "POST", { name: "Winter shelves", idempotencyKey: "key-1" }],
+  ]);
+  // The web never sends a body the strict schema would refuse.
+  assert.equal(collectionName("  a   b "), "a b");
+  assert.throws(() => collectionName("   "), /between 1 and 120/);
+  assert.throws(() => collectionName("x".repeat(121)), /between 1 and 120/);
+  await assert.rejects(() => api.create("   ", "k"), /between 1 and 120/);
+  await assert.rejects(() => api.create("Fine", "  "), /safely/);
+  await assert.rejects(() => api.create("Fine", "k".repeat(201)), /safely/);
+  assert.equal(calls.length, 1);
+});
+
+test("a malformed make is an error, and proven errors keep honest words", async () => {
+  const broken = createCollectionsApi({
+    authedJson: async () => ({} as never),
+    authedFetch: async () => ({ collection: { ...collection, version: 0 } }),
+  });
+  await assert.rejects(() => broken.create("Fine", "k"), /could not read/);
+  const bare = createCollectionsApi({
+    authedJson: async () => ({} as never),
+    authedFetch: async () => ({ ok: true }),
+  });
+  await assert.rejects(() => bare.create("Fine", "k"), /could not read/);
+  // Proven domain answers only: the duplicate-name 409 keeps the server's
+  // words instead of the shared changed-elsewhere line.
+  const conflict = Object.assign(
+    new Error("A collection with that name already exists"), { code: "CONFLICT" });
+  assert.equal(createCollectionErrorMessage(conflict),
+    "A collection with that name already exists");
+  assert.match(createCollectionErrorMessage(new Error("lost")), /lost/);
+});
+
+test("the make form guards double submits and re-fetches page 1", () => {
+  const surface = readFileSync("apps/web/src/lib/app/domains/identity/SavedCollections.svelte", "utf8");
+  const start = surface.indexOf("async function create(");
+  const body = surface.slice(start, surface.indexOf("onMount(", start));
+  assert.ok(start >= 0);
+  assert.match(body, /if \(createBusy\) return;/);
+  assert.ok(body.indexOf("createBusy = true") < body.indexOf("await api.create"));
+  // One key per name, so a lost answer replays and a new name cannot 409
+  // on the old key.
+  assert.match(body, /createKeyName !== name/);
+  assert.match(body, /crypto\.randomUUID\(\)/);
+  // Refresh is page 1 through loadList, after the write, with no cursor
+  // stitching and no automatic retry on failure.
+  assert.ok(body.indexOf("await api.create") < body.indexOf("await loadList()"));
+  assert.doesNotMatch(body, /listCursor|setTimeout|moreList/);
+  assert.match(body, /writeRequests\.begin\(\)/);
+  assert.match(surface, /writeRequests\.begin\(\); \};/);
+  for (const words of ["New collection", "Collection name", "Make collection", "Making…"])
+    assert.ok(surface.includes(words), words);
+  assert.match(surface, /maxlength="120"/);
+  assert.match(surface, /disabled=\{createBusy\}/);
 });

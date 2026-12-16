@@ -1,11 +1,11 @@
-// Saved collections, read only, against the collections contract read from
-// Greenfield fd79f336 (register-collections-drafts-routes.ts +
+// Saved collections against the collections contract read from Greenfield
+// fd79f336 (register-collections-drafts-routes.ts +
 // domains/collections/service.ts). Collections are scoped to the acting
-// identity and hold saved posts only. This slice deliberately does not
-// write: create, rename, delete and add/remove need their own reviewed
-// slice, and saved modules/records are a different, account-scoped store
-// that must never be merged into this list.
-import { normalizePost, type Post, type SessionLike } from "../../api";
+// identity and hold saved posts only. The one write here is making a
+// collection, the contract's smallest complete write; rename, delete and
+// add/remove stay out, and saved modules/records are a different,
+// account-scoped store that must never be merged into this list.
+import { appErrorMessage, normalizePost, type Post, type SessionLike } from "../../api";
 import { enc, qs, row, str } from "../contract";
 
 export interface SavedCollection {
@@ -61,18 +61,42 @@ function collectionPage<T>(value: unknown, map: (entry: unknown) => T): Collecti
   return { items: r.items.map(map), nextCursor: r.hasMore ? nextCursor : null };
 }
 
+function normalizeSavedCollection(entry: unknown): SavedCollection {
+  const r = row(entry);
+  return {
+    id: required(r.id),
+    name: required(r.name),
+    itemCount: integer(r.itemCount, 0),
+    version: integer(r.version, 1),
+    createdAt: required(r.createdAt),
+    updatedAt: required(r.updatedAt),
+  };
+}
+
 export function normalizeSavedCollections(value: unknown): CollectionPage<SavedCollection> {
-  return collectionPage(value, (entry) => {
-    const r = row(entry);
-    return {
-      id: required(r.id),
-      name: required(r.name),
-      itemCount: integer(r.itemCount, 0),
-      version: integer(r.version, 1),
-      createdAt: required(r.createdAt),
-      updatedAt: required(r.updatedAt),
-    };
-  });
+  return collectionPage(value, normalizeSavedCollection);
+}
+
+/** The server's own normalisation (trim, collapse whitespace, 1-120),
+ *  done before any request so the web never sends a body the strict
+ *  schema would refuse. */
+export function collectionName(value: string): string {
+  const name = value.trim().replace(/\s+/g, " ");
+  if (!name || name.length > 120)
+    throw new Error("A collection name must be between 1 and 120 characters.");
+  return name;
+}
+
+/** A duplicate name is a proven 409 CONFLICT, but the shared words for a
+ *  conflict ("changed somewhere else") would mislead here, so the
+ *  server's own message stands. Everything else keeps the shared honest
+ *  words: a disabled mutation gate reads as not available, and a 429
+ *  asks the person to slow down -- never retried automatically. */
+export function createCollectionErrorMessage(error: unknown): string {
+  const r = row(error);
+  if (r.code === "CONFLICT" && typeof r.message === "string" && r.message.trim())
+    return r.message;
+  return appErrorMessage(error);
 }
 
 export function normalizeSavedCollectionItems(
@@ -108,6 +132,23 @@ export function createCollectionsApi(session: SessionLike) {
       return normalizeSavedCollections(
         await get(`/v1/me/collections${qs({ limit: 20, cursor })}`),
       );
+    },
+    /** POST /v1/me/collections, strict body: the normalised name and the
+     *  idempotency key in the body (CORS allows no Idempotency-Key header),
+     *  nothing else -- the route rejects unknown fields. A fresh make is
+     *  201 and a replay of the same key and name is 200 with the original
+     *  collection; the seam hands back data for either, so a replay is a
+     *  success, never a failure. Callers re-fetch page 1 afterwards,
+     *  because pages are ordered by updatedAt and shift under writes. */
+    async create(name: string, idempotencyKey: string): Promise<SavedCollection> {
+      const key = idempotencyKey.trim();
+      if (!key || key.length > 200)
+        throw new Error("modula could not make that collection safely. Try again.");
+      const answer = await session.authedFetch("/v1/me/collections", {
+        method: "POST",
+        body: JSON.stringify({ name: collectionName(name), idempotencyKey: key }),
+      });
+      return normalizeSavedCollection(row(answer).collection);
     },
     async items(
       collectionId: string,
