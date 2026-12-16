@@ -277,13 +277,17 @@
       <input
         id="global-search"
         type="search"
-        placeholder="A command, person, post or module…"
+        placeholder="Search identities, posts, modules…"
         autocomplete="off"
         bind:value={query}
         bind:this={input}
       />
+      {#if query}
+        <button type="button" class="clear" aria-label="Clear search"
+          onclick={() => { query = ""; input?.focus(); }}><Icon name="close" size={15} /></button>
+      {/if}
     </div>
-    <button class="button primary" type="submit" disabled={!query.trim()}>Search modula</button>
+    <button class="button primary" type="submit" disabled={!query.trim()}>Search</button>
   </form>
   <p class="hint">
     Enter searches modula. Arrow keys move through commands and results.
@@ -294,7 +298,7 @@
     {#each SCOPES as option (option.id)}
       <button
         type="button"
-        class="toggle"
+        class="scope"
         class:on={!carried && scope === option.id}
         aria-pressed={!carried && scope === option.id}
         onclick={() => { scope = option.id; controlChanged(); }}
@@ -324,6 +328,7 @@
   {/if}
 
   {#if commands.length}
+    <h3 class="section-label">{query.trim() ? "Commands" : "Go to"}</h3>
     <nav class="rows" aria-label="Commands">
       {#each commands as command (command.id)}
         <button type="button" data-search-nav onclick={() => onCommand(command.id)}>
@@ -335,6 +340,7 @@
   {/if}
 
   {#if suggestions.length && query.trim().length >= 2}
+    <h3 class="section-label">Suggestions</h3>
     <div class="rows" aria-label="Suggestions">
       {#each suggestions as suggestion (suggestion.source + suggestion.query)}
         <button type="button" data-search-nav onclick={() => { query = suggestion.query; void run(suggestion.query, carried ?? controlFilters()); }}>

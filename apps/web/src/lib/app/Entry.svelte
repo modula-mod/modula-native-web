@@ -1,7 +1,7 @@
 <script lang="ts">
   // The signed-out door. No internal architecture copy, no invented imagery,
   // no statistics: the promise in plain words, sign-in, an honest line about
-  // account creation, and a real glimpse of the public catalogue exactly as
+  // why there is no account creation here, and a real glimpse of the public catalogue exactly as
   // the registry lists it — planned and unavailable items labelled as such.
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
@@ -86,8 +86,8 @@
       <SignIn />
       <div class="entry-new">
         <strong>New to modula?</strong>
-        <p>Create your account here — registration opens only when modula says it is open, and your email is verified with a six-digit code.</p>
-        <button class="button secondary" type="button" onclick={() => goto("/register")}>Create account</button>
+        <p>modula on the web is for accounts that already exist. Registration isn't open here yet.</p>
+        <button type="button" class="text-link" onclick={() => goto("/legal")}>Draft terms and privacy — not yet in effect</button>
       </div>
     </section>
   </main>

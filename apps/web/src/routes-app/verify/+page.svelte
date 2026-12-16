@@ -1,5 +1,7 @@
 <script lang="ts">
-  // Six-digit email code (deployed fd79f336). The challenge id is tab memory
+  // Six-digit email code (deployed fd79f336), only for an account already
+  // waiting to be verified — registration is not open on the web, and this
+  // page cannot start a new account. The challenge id is tab memory
   // only; after a reload, asking for a new code is the honest way back —
   // resend answers the same shape whether or not the address is pending.
   import { goto } from "$app/navigation";
@@ -52,6 +54,7 @@
     <button class="button primary cta" type="button" onclick={() => goto("/sign-in")}>Sign in</button>
   {:else}
     <h1>Verify your email</h1>
+    <p class="auth-hint">Only for an account already waiting to be verified. Registration isn't open here, so this page cannot start a new account.</p>
     {#if challenge}
       <p class="entry-card-lede">Enter the six-digit code sent to {challenge.recipient || "your email"}. It can take a few minutes — check spam before asking again.</p>
       <form class="auth-form" onsubmit={submit} novalidate>
