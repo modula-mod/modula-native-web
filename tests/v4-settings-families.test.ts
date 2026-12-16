@@ -139,6 +139,28 @@ test("families policies read itself refuses duplicate ids, no caller wrap needed
   assert.ok(paths.length > 0 && paths.every((p) => p === "/v1/legal/policies"));
 });
 
+test("normalizePolicies itself refuses duplicates, no guarded read needed", () => {
+  // Real exported normaliser over fixtures: a future caller hand-composing
+  // its own fetch with normalizePolicies must get the same honest failure
+  // as both guarded reads, never a raw list with a repeated documentId.
+  const row = (documentId: string, title = documentId, effectiveVersion: string | null = null) =>
+    ({ documentId, effectiveVersion,
+       versions: [{ version: "d1", status: "draft", title }] });
+  const norm = (documents: unknown[]) => normalizePolicies({ documents });
+  assert.deepEqual(norm([row("terms"), row("privacy")]).map((d) => d.documentId),
+    ["terms", "privacy"]);
+  assert.deepEqual(norm([]), []);
+  // Exact ids only, no trim or fold: case- or space-different ids are
+  // different keys and different detail addresses.
+  assert.equal(norm([row("terms"), row("Terms")]).length, 2);
+  assert.equal(norm([row("terms"), row(" terms")]).length, 2);
+  assert.throws(() => norm([row("terms"), row("terms")]),
+    /policy texts in a shape this web app does not recognise/);
+  // Conflicting duplicates fail the whole list too -- no row is chosen.
+  assert.throws(() => norm([row("terms", "Terms"), row("terms", "Other", "v2"), row("privacy")]),
+    /policy texts in a shape/);
+});
+
 test("surface has no fake doors, sinks or stored tokens", () => {
   const dir = new URL("../apps/web/src/lib/app/domains/settings-families/", import.meta.url);
   const source = ["families.ts", "SettingsFamilies.svelte"].map((f) => readFileSync(new URL(f, dir), "utf8")).join("\n");

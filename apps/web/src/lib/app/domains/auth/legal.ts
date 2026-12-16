@@ -16,7 +16,6 @@ import {
   normalizePolicies,
   normalizePolicyText,
   requireShape,
-  requireUniquePolicies,
   type PolicyDoc,
   type PolicyText,
 } from "../settings-families/families";
@@ -44,7 +43,7 @@ export function createLegalApi(fetchFn: FetchFn = platformFetch, origin = GREENF
     requestJson(fetchFn, `${base}${path}`, { headers: { Accept: "application/json" } });
   return {
     policies: async (): Promise<PolicyDoc[]> =>
-      requireUniquePolicies(normalizePolicies(await get("/v1/legal/policies"))),
+      normalizePolicies(await get("/v1/legal/policies")),
     policyText: async (id: string): Promise<PolicyText> =>
       requireShape(
         normalizePolicyText(await get(`/v1/legal/policies/${encodeURIComponent(id)}`)),

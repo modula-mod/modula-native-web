@@ -217,13 +217,14 @@ export type DeletionState = ReturnType<typeof normalizeDeletion>;
 // null means nothing is in force, and the UI says so.
 export interface PolicyDoc { documentId: string; effectiveVersion: string | null; title: string; status: string; version: string }
 export function normalizePolicies(v: unknown): PolicyDoc[] {
-  return rows(row(v).documents).flatMap((d) => {
+  const docs = rows(row(v).documents).flatMap((d) => {
     const documentId = str(d.documentId); if (!documentId) return [];
     const versions = rows(d.versions);
     const latest = versions[versions.length - 1] ?? {};
     return [{ documentId, effectiveVersion: str(d.effectiveVersion) ?? null,
       title: str(latest.title) ?? documentId, status: str(latest.status) ?? "", version: str(latest.version) ?? "" }];
   });
+  return requireUniquePolicies(docs);
 }
 /**
  * One row per document, or an honest unreadable list. The server builds
@@ -236,9 +237,10 @@ export function normalizePolicies(v: unknown): PolicyDoc[] {
  * rendering both would collide on the keyed list and the title record.
  * Exact ids only: the normaliser does not trim or fold ids, so ids that
  * differ at all are different keys and different detail addresses.
- * It lives beside the normaliser so every policies read applies it --
- * the families api below and the public legal api, which already imports
- * from here -- and no caller can take a raw list by using a read directly.
+ * The normaliser itself applies it, so every policies read gets it --
+ * the families api below, the public legal api, and any future caller
+ * hand-composing a fetch with normalizePolicies alike. There is no
+ * exported raw list to take by skipping a guarded read.
  */
 export function requireUniquePolicies(docs: PolicyDoc[]): PolicyDoc[] {
   const unique = new Set(docs.map((d) => d.documentId)).size === docs.length;
@@ -320,7 +322,7 @@ export function createFamiliesApi(session: SessionLike) {
         "expectedVersion", (v) => normalizeAccessibility(v)?.version ?? null)), "your accessibility choices"),
     exportState: async () => normalizeExport(await get("/v1/account/data-exports/current")),
     deletionState: async () => normalizeDeletion(await get("/v1/account/deletion-requests/current")),
-    policies: async () => requireUniquePolicies(normalizePolicies(await get("/v1/legal/policies"))),
+    policies: async () => normalizePolicies(await get("/v1/legal/policies")),
     policyText: async (id: string) =>
       requireShape(normalizePolicyText(await get(`/v1/legal/policies/${enc(id)}`)), "that policy"),
     status: async () => requireShape(normalizeStatus(await get("/v1/status")), "the service status"),
