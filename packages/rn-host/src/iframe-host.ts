@@ -154,9 +154,15 @@ export function mountContribution(container: HTMLElement, options: MountOptions)
   let torn = false;
   const onMessage = (event: MessageEvent) => {
     // Exact origin, exact window, one transferred port, one wire string.
-    // Anything else is not this surface talking.
-    if (torn || event.origin !== url.origin || event.source !== iframe.contentWindow) return;
-    if (event.ports.length !== 1 || typeof event.data !== "string") {
+    // Anything else is not this surface talking, and every rejection
+    // path closes every port the message transferred before dropping it.
+    if (
+      torn ||
+      event.origin !== url.origin ||
+      event.source !== iframe.contentWindow ||
+      event.ports.length !== 1 ||
+      typeof event.data !== "string"
+    ) {
       for (const port of event.ports) port.close();
       return;
     }
