@@ -261,3 +261,25 @@ test("certificate origin: server capitalised brand renders lowercase, proper wor
   // Scoped to the origin: no other certificate or DNA field is brand-cased.
   assert.equal(home.match(/brandCase\(/g)?.length, 1);
 });
+
+test("malformed labels: prototype keys cannot escape the unknown fallback", () => {
+  // Known contract values keep their exact words.
+  assert.deepEqual(
+    ["feed", "play", "groom", "chat"].map(careLabel),
+    ["Fed", "Played", "Groomed", "Chatted"],
+  );
+  assert.deepEqual(
+    ["owned", "free", "earnable_locked", "premium_locked"].map(inventoryStatusLabel),
+    ["Yours", "Free for everyone", "Earnable", "Premium piece — not sold on the web"],
+  );
+  // A plain-object lookup would return Object.prototype members for these
+  // server strings (a function, or the prototype itself) instead of the
+  // fallback — care history shows the unknown action verbatim, an unknown
+  // shelf status stays the honest "On the shelf".
+  for (const key of ["toString", "constructor", "hasOwnProperty", "__proto__", "valueOf"]) {
+    assert.equal(careLabel(key), key, key);
+    assert.equal(inventoryStatusLabel(key), "On the shelf", key);
+  }
+  assert.equal(careLabel("dance"), "dance");
+  assert.equal(inventoryStatusLabel(""), "On the shelf");
+});

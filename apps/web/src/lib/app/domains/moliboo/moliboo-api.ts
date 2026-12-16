@@ -75,9 +75,18 @@ export function careDoneOn(actions: CareEntry[], date: string): Set<string> {
   return new Set(actions.filter((a) => a.performedAt === date).map((a) => a.action));
 }
 
-export const careLabel = (action: string): string =>
-  ({ feed: "Fed", play: "Played", groom: "Groomed", chat: "Chatted" })[action] ??
-  action;
+// Explicit switches, never plain-object lookups: server strings such as
+// "toString" or "__proto__" would otherwise reach Object.prototype and
+// escape the unknown-value fallback with a non-string.
+export function careLabel(action: string): string {
+  switch (action) {
+    case "feed": return "Fed";
+    case "play": return "Played";
+    case "groom": return "Groomed";
+    case "chat": return "Chatted";
+    default: return action;
+  }
+}
 
 // --- Wardrobe items (domains/moliboo-game/service.ts itemDto) ----------------
 // Items carry iconKey and palette, never an artwork URL. The palette is the
@@ -125,13 +134,15 @@ export interface Inventory {
 
 /** Exact status words. A premium piece never becomes a price or a purchase door:
  *  there is no web checkout, and the server sends no price. */
-export const inventoryStatusLabel = (status: string): string =>
-  ({
-    owned: "Yours",
-    free: "Free for everyone",
-    earnable_locked: "Earnable",
-    premium_locked: "Premium piece — not sold on the web",
-  })[status] ?? "On the shelf";
+export function inventoryStatusLabel(status: string): string {
+  switch (status) {
+    case "owned": return "Yours";
+    case "free": return "Free for everyone";
+    case "earnable_locked": return "Earnable";
+    case "premium_locked": return "Premium piece — not sold on the web";
+    default: return "On the shelf";
+  }
+}
 
 export interface SavedOutfit {
   outfitId: string;
