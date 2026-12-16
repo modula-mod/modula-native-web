@@ -74,12 +74,25 @@ function validatedApiOrigin(value: unknown): string {
 
 export function createShellBackend(options: ShellBackendOptions) {
   const origin = validatedApiOrigin(options.apiOrigin ?? GREENFIELD_API_ORIGIN);
+  // Captured with the origin, never re-read from the caller's object:
+  // mutating options after construction must not redirect the
+  // bearer-bearing request to a replacement fetch or change where the
+  // token comes from, exactly as BridgeSession snapshots its handlers.
+  // Each function keeps the this a method call gave it, binding through
+  // Function.prototype.bind so a custom own bind cannot replace it, and
+  // their internal state stays live -- the token source is still asked
+  // per request, so a refresh or sign-out is honoured immediately.
+  const fetchFn = Function.prototype.bind.call(options.fetchFn, options) as ShellBackendOptions["fetchFn"];
+  const getAccessToken = Function.prototype.bind.call(
+    options.getAccessToken,
+    options,
+  ) as ShellBackendOptions["getAccessToken"];
   return async (operation: BackendOperation): Promise<unknown> => {
-    const token = await options.getAccessToken();
+    const token = await getAccessToken();
     if (!token) throw new BackendFailure("BACKEND_UNAUTHENTICATED");
     let res: Awaited<ReturnType<FetchFn>>;
     try {
-      res = await options.fetchFn(`${origin}${operation.path}`, {
+      res = await fetchFn(`${origin}${operation.path}`, {
         method: operation.method,
         headers: {
           Accept: "application/json",

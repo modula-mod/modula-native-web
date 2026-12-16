@@ -1750,3 +1750,44 @@ test("contribution URL names one host, never a wildcard or quoted hostname", () 
     "http://[::1]:5174",
   );
 });
+
+test("shell backend captures its fetch and token source at construction", async () => {
+  // The API origin was validated and captured, but fetchFn and
+  // getAccessToken were re-read from the caller's options on every
+  // request, so mutating that object after construction redirected the
+  // bearer-bearing request to a replacement fetch or changed where the
+  // token came from -- the same live-mutation hole BridgeSession config
+  // snapshotting already closed. Internal state stays live: the captured
+  // token source is still asked per request, so refresh and sign-out are
+  // honoured, and a method keeps the this it was read with.
+  const seen: string[] = [];
+  let current: string | null = "first-token";
+  const options = {
+    marker: "original",
+    fetchFn: (async function (this: { marker: string }, url: string, init?: { headers?: Record<string, string> }) {
+      seen.push(`${this.marker} ${url} ${init?.headers?.["Authorization"]}`);
+      return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+    }) as FetchFn,
+    getAccessToken: () => current,
+    apiOrigin: "https://api.example",
+  };
+  const backend = createShellBackend(options);
+  options.fetchFn = (async () => {
+    seen.push("replacement");
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { swapped: true } }) };
+  }) as FetchFn;
+  options.getAccessToken = () => "replacement-token";
+  options.apiOrigin = "https://elsewhere.example";
+  const operation = { method: "GET", path: "/v1/modules/digital.modula.diagnostic/records/note", body: null };
+  assert.deepEqual(await backend(operation), { items: [] });
+  assert.deepEqual(seen, [
+    "original https://api.example/v1/modules/digital.modula.diagnostic/records/note Bearer first-token",
+  ]);
+  // Refresh and sign-out through the captured source still apply at once.
+  current = "refreshed-token";
+  assert.deepEqual(await backend(operation), { items: [] });
+  assert.match(seen[1] ?? "", /Bearer refreshed-token$/);
+  current = null;
+  await assert.rejects(() => backend(operation), /BACKEND_UNAUTHENTICATED/);
+  assert.equal(seen.length, 2);
+});
