@@ -58,6 +58,23 @@ export function nextState(state: VerificationState, action: ReviewAction): Verif
   return TRANSITIONS[state][action] ?? null;
 }
 
+/** The one state an action lands in, wherever it was allowed from.
+ *  Derived from TRANSITIONS so it cannot drift from the server's table;
+ *  if a future table ever gave an action two landings, this refuses to
+ *  guess which one a decision result should name. */
+export function transitionTarget(action: ReviewAction): VerificationState {
+  const targets = new Set(
+    Object.values(TRANSITIONS)
+      .map((transitions) => transitions[action])
+      .filter((target): target is VerificationState => target !== undefined),
+  );
+  const [target] = targets;
+  if (!target || targets.size !== 1) {
+    throw new Error(`Review action ${action} has no single target state.`);
+  }
+  return target;
+}
+
 export const STATE_LABELS: Record<VerificationState, string> = {
   pending: "Pending",
   under_review: "Under review",

@@ -49,6 +49,7 @@ import {
   parseQueuePage,
   parseTransitionResult,
   sessionExpiry,
+  transitionTarget,
   type ApplicationDetail,
   type ApplicationView,
   type QueuePage,
@@ -485,6 +486,12 @@ export class VerifyClient {
     // unknown, so the screen reloads the decided application instead of
     // announcing another applicant as the result.
     if (updated.applicationId !== input.applicationId) throw new ContractError("a decision result");
+    // Nor does a result for this application in a state the action can
+    // never land in: announcing it would say, for example, that approval
+    // was applied while the identity is still pending. As a contract
+    // error it stays outcome unknown, so the screen reloads the
+    // application and its history to establish what actually happened.
+    if (updated.state !== transitionTarget(input.action)) throw new ContractError("a decision result");
     return updated;
   }
 

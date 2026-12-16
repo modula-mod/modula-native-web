@@ -38,6 +38,7 @@ import {
   sessionExpiryMessage,
   signOutMessage,
   transitionProblem,
+  transitionTarget,
   typeLabel,
 } from "../apps/verify/src/domain";
 
@@ -383,6 +384,48 @@ test("a well-formed answer about a different application is refused", async () =
     );
   assert.ok(failure instanceof ContractError);
   assert.equal(classifyTransitionError(failure).outcomeUnknown, true);
+});
+
+test("a decision result in a state the action cannot land in is outcome unknown", async () => {
+  const landings = [
+    ["start_review", "under_review"],
+    ["approve", "verified"],
+    ["deny", "denied"],
+    ["pause", "paused"],
+    ["resume", "verified"],
+    ["reopen", "under_review"],
+    ["revoke", "revoked"],
+  ] as const;
+  let answeredState = "pending";
+  const h = await signedIn((call) =>
+    call.url.includes("/transitions")
+      ? envelope({ application: { ...detailRow, state: answeredState, revision: 2 } })
+      : envelope({ applications: [], nextCursor: null }),
+  );
+  for (const [action, target] of landings) {
+    assert.equal(transitionTarget(action), target, action);
+    // Same application, well formed, but pending is a state no review
+    // action lands in, so it proves nothing about this decision and
+    // must never be announced as the decision having been applied.
+    answeredState = "pending";
+    const failure = await h.client
+      .transition({ applicationId: "application-fixture-1", action, expectedRevision: 1, reason: "fixture" })
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    assert.ok(failure instanceof ContractError, action);
+    assert.equal(classifyTransitionError(failure).outcomeUnknown, true, action);
+    // The state the action actually lands in is still a plain success.
+    answeredState = target;
+    const updated = await h.client.transition({
+      applicationId: "application-fixture-1",
+      action,
+      expectedRevision: 1,
+      reason: "fixture",
+    });
+    assert.equal(updated.state, target, action);
+  }
 });
 
 test("a 403 wipes the session before the error reaches the screen", async () => {
