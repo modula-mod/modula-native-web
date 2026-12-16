@@ -161,7 +161,15 @@
       {/if}
     </p>
     <dl class="facts">
-      <div><dt>Bond</dt><dd>Level {bonding.bondLevel} of 4</dd></div>
+      <div>
+        <dt>Bond</dt>
+        <dd>
+          Level {bonding.bondLevel} of 4
+          <span class="dots" aria-hidden="true">
+            {#each [1, 2, 3, 4] as level (level)}<span class:lit={level <= bonding.bondLevel}></span>{/each}
+          </span>
+        </dd>
+      </div>
       <div><dt>Longest run</dt><dd>{bonding.longestStreak} {bonding.longestStreak === 1 ? "day" : "days"}</dd></div>
       {#if bonding.lastCareDate}
         <div><dt>Last care</dt><dd>{utcDate(bonding.lastCareDate)}</dd></div>
@@ -210,20 +218,25 @@
 </section>
 
 <style>
-  .care { display: grid; gap: 14px; }
-  .care h3 { margin: 0; font-size: 1.2rem; letter-spacing: -0.02em; }
+  .care { display: grid; gap: 14px; padding: 20px; border: 1px solid var(--separator); border-radius: var(--radius-panel); background: var(--surface); }
+  .care h3 { margin: 0; font-size: 1.25rem; letter-spacing: -0.02em; }
   .care h4 { margin: 6px 0 0; font-size: 0.95rem; }
   .lede { margin: 0; color: var(--text-2); }
-  .facts { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; }
-  .facts dt { color: var(--text-3); font-size: 0.82rem; }
-  .facts dd { margin: 2px 0 0; font-weight: 600; }
+  .facts { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 0; }
+  .facts dt { color: var(--text-3); font-size: 0.8rem; }
+  .facts dd { margin: 3px 0 0; font-weight: 650; }
+  .dots { display: flex; gap: 5px; margin-top: 6px; }
+  .dots span { width: 9px; height: 9px; border-radius: 999px; background: var(--elevated); }
+  .dots span.lit { background: linear-gradient(135deg, var(--accent), var(--lavender-deep)); }
   .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
   .action {
-    display: grid; gap: 3px; text-align: start; min-height: 64px;
-    padding: 12px 14px; border: 1px solid var(--separator);
-    border-radius: var(--radius-m); background: var(--surface);
+    display: grid; gap: 3px; align-content: center; text-align: start; min-height: 72px;
+    padding: 13px 15px; border: 1px solid var(--separator);
+    border-radius: var(--radius-card); background: var(--canvas); color: var(--text-1);
+    transition: background var(--motion-calm) var(--ease), transform var(--motion-calm) var(--ease);
   }
   .action:hover:not(:disabled) { background: var(--tint); }
+  .action:active:not(:disabled) { transform: scale(0.98); }
   .action span { color: var(--text-3); font-size: 0.85rem; }
   .action.done { background: var(--lavender-stage); border-color: transparent; cursor: default; }
   .action:disabled { opacity: 1; }
@@ -235,4 +248,6 @@
     padding-block: 9px; border-block-end: 1px solid var(--separator);
   }
   .history time { color: var(--text-3); font-size: 0.9rem; }
+  @media (max-width: 480px) { .care { padding: 18px; } }
+  @media (prefers-reduced-motion: reduce) { .action { transition: none; } }
 </style>

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import {
   WEB_CARE_ACTIONS,
   careDoneOn,
@@ -13,6 +13,7 @@ import {
   utcToday,
 } from "../apps/web/src/lib/app/domains/moliboo/moliboo-api";
 import type { SessionLike } from "../apps/web/src/lib/app/api";
+import { MOLIBOO_SCENES, sceneById } from "../apps/web/src/lib/app/domains/moliboo/scenes";
 
 // Fixtures are the deployed fd79f336 DTOs field for field:
 // domains/moliboo-bonding/service.ts (recordCare/getBonding/listCare) and
@@ -177,4 +178,35 @@ test("B12 hard lines: no chat/claim/equip/price/Nebbi/artwork in the domain", ()
   }
   const api = readFileSync(files[0], "utf8");
   assert.doesNotMatch(api, /"chat"\s*\||chat.*POST|companion.*message/i);
+});
+
+test("R3 home: seven real native paintings, measured ground, visit-only choice", () => {
+  assert.deepEqual(
+    MOLIBOO_SCENES.map((scene) => [scene.id, scene.standing]),
+    [
+      ["meadow", 0.7], ["studio", 0.82], ["library", 0.79], ["seaside", 0.68],
+      ["woodland", 0.7], ["cosy-home", 0.8], ["starlit-hill", 0.72],
+    ],
+  );
+  for (const scene of MOLIBOO_SCENES) {
+    assert.match(scene.src, /^\/moliboo-home-[a-z-]+\.r3\.jpg$/);
+    const file = `apps/web/static${scene.src}`;
+    // The native paintings are 370-526 KB progressive JPEGs; a placeholder,
+    // a truncated copy or a renamed stock image does not pass as the art.
+    assert.ok(statSync(file).size > 300_000, file);
+    assert.deepEqual([...readFileSync(file).subarray(0, 3)], [0xff, 0xd8, 0xff], file);
+  }
+  assert.equal(sceneById("starlit-hill").title, "Starlit hill");
+  assert.equal(sceneById("nowhere").id, "meadow");
+  const home = readFileSync("apps/web/src/lib/app/Moliboo.svelte", "utf8");
+  // DNA colours, not a likeness; visit-only scene; no fake chat, Studio
+  // marketplace, balance or QR to an invented page.
+  assert.match(home, /not their likeness/);
+  assert.match(home, /for this visit only/);
+  assert.match(home, /Certificate of Origin/);
+  assert.match(home, /Birth certificate not issued yet/);
+  assert.doesNotMatch(home, /localStorage|sessionStorage|composer|marketplace|balance|qr|adopt/i);
+  assert.match(home, /prefers-reduced-motion/);
+  assert.match(home, /data-reduce-motion/);
+  assert.match(home, /min-height: var\(--target\)/);
 });
