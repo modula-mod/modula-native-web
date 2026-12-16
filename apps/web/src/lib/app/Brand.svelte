@@ -32,17 +32,3 @@
   {/if}
 </span>
 
-<style>
-  .brand img {
-    /* A logo is not selectable text and not a drag source. */
-    user-select: none;
-    -webkit-user-drag: none;
-  }
-  @media (forced-colors: active) {
-    /* Keep the real assets: forced-colour remapping of a traced wordmark
-       would erase it against Canvas. */
-    .brand img {
-      forced-color-adjust: none;
-    }
-  }
-</style>

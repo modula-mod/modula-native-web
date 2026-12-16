@@ -1,0 +1,524 @@
+/* modula web surface styles: one design system file, not fifteen.
+
+   Every rule below used to be a Svelte <style> block in the component named
+   in its section heading. SvelteKit enforces CSS code-splitting, so those
+   eighteen blocks shipped as fifteen CSS files -- and fourteen of the
+   fifteen were already linked as initial stylesheets in index.html, so
+   nobody was spared a byte by the split. They only paid for it: gzip cannot
+   share a dictionary across files, and the fragmentation cost about
+   4,000 gzip bytes plus thirteen extra requests on first load, which is
+   what put QA static at 21,150 against the 18,000 CSS budget. The budget
+   is unchanged; the CSS now genuinely fits it. JavaScript stays lazy per
+   domain exactly as before -- only the styles -- all initial anyway bar
+   the auth page's 167 gzip bytes -- are consolidated.
+
+   Scoping: a Svelte scope hash (.row.svelte-xxxx) is replaced by the
+   surface's own root class (.chats .row). That keeps the same specificity
+   for a descendant rule (Svelte 5 carries descendant hashes in :where);
+   a rule that was already the root, or one left unscoped because its
+   class is unique, drops one class of specificity, so competing shell
+   and base rules have to be checked per selector, not assumed away.
+   This file is imported after shell.css, which decides ties against the
+   shell (the reduced-motion skeleton rules rely on that); inter-surface
+   order did change from the split files, and the roots are disjoint.
+   Class names are untouched, so shared shell states (.on, .chip, .field)
+   keep working. Surfaces with no single root element get a
+   display:contents wrapper (.in-mail, .moliboo-shelf, .security,
+   .settings-families) so layout, grid items and margins are exactly what
+   they were. Child components were checked per surface. Known overlaps:
+   .detail textarea restates the width and box-sizing PostRow's comment
+   form already has; the forced-colours .section-state-icon rule also
+   reaches the search intro and the forgot, reset and verify icons; and
+   .chats reduced-motion transition:none also reaches SectionState. The
+   last two are widenings, not parity, and are named here on purpose.
+   New surface styles belong in the matching section
+   here, root-scoped -- a fresh <style> block re-creates the fragmentation
+   this file exists to remove. */
+
+.in-mail, .moliboo-shelf, .security, .settings-families { display: contents; }
+
+
+/* Brand (Brand.svelte) */
+.brand img {
+  /* A logo is not selectable text and not a drag source. */
+  user-select: none;
+  -webkit-user-drag: none;
+}
+@media (forced-colors: active) {
+  /* Keep the real assets: forced-colour remapping of a traced wordmark
+  would erase it against Canvas. */
+  .brand img { forced-color-adjust: none; }
+}
+
+/* Section state (SectionState.svelte) */
+/* Long handles and unbroken URLs in an honest error must wrap, never push
+the section sideways at 320px or 200% zoom. */
+.section-state h3, .section-state p { overflow-wrap: anywhere; unicode-bidi: isolate; }
+/* The account reduce-motion setting stops the shimmer too. shell.css only
+covered Moliboo, panels and the liquid picker for data-reduce-motion, so
+a person who asked modula itself for less motion still got an endlessly
+sweeping skeleton; the OS setting already crushed it globally. */
+:root[data-reduce-motion] .skeleton-dot, :root[data-reduce-motion] .skeleton-line { animation: none; background: var(--elevated); }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-dot, .skeleton-line { animation: none; background: var(--elevated); }
+}
+/* Forced colours: gradients and tints disappear, so the skeleton and the
+state icon keep a real border instead of becoming blank space. */
+@media (forced-colors: active) {
+  .skeleton-dot, .skeleton-line, .section-state-icon { background: Canvas; border: 1px solid GrayText; forced-color-adjust: none; }
+  .section-state-icon { color: CanvasText; }
+}
+
+/* Auth page (domains/auth/AuthPage.svelte; already :global) */
+.auth-check { display: flex; gap: 10px; align-items: flex-start; font-size: 0.94rem; line-height: 1.4; }
+.auth-check input { inline-size: 20px; block-size: 20px; margin-top: 1px; flex: none; }
+.auth-hint { color: var(--text-2); font-size: 0.9rem; line-height: 1.4; }
+
+/* Rail extras (Rail.svelte) */
+.rail .skip {
+  position: fixed; inset-block-start: 8px; inset-inline-start: 8px; z-index: 60;
+  min-height: 44px; padding: 0 16px; border: 1px solid var(--separator);
+  border-radius: 999px; background: var(--surface); color: var(--text-1);
+  font-weight: 700; transform: translateY(-200%);
+}
+.rail .skip:focus-visible { transform: none; }
+/* 44px floor the old 36/40px rail rows missed (map-4 defect 5). */
+.rail .rail-section summary, .rail .thing-section summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
+.rail .rail-link { min-height: 44px; }
+.rail .thing-section { margin-inline-start: 8px; }
+.rail .thing-section summary { padding: 0 10px; color: var(--text-3); font-size: 0.8125rem; font-weight: 600; }
+.rail .thing bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail .thing-note { padding: 4px 14px 8px; color: var(--text-3); font-size: 0.88rem; }
+@media (prefers-reduced-motion: reduce) {
+  .rail .skip { transition: none; }
+}
+
+/* Product Hub extras (Hub.svelte, plus the HubReviews select) */
+.hub-search-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.hub-search-form select, .hub-review-select {
+  min-height: 44px; border: 1px solid var(--separator);
+  border-radius: 12px; background: var(--surface); color: var(--text-1); padding: 8px 12px;
+}
+.forge-door {
+  margin: 18px; padding: 18px; border: 1px solid var(--separator);
+  border-radius: var(--radius-l); background: var(--surface);
+}
+.forge-door p { color: var(--text-2); }
+
+/* Settings search and anchors (Settings.svelte; the anchor rules were duplicated verbatim in SettingsFamilies and now live once) */
+.setting-results { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.setting-results button {
+  display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: space-between;
+  width: 100%; min-height: 48px; padding: 10px 16px; text-align: start;
+  border: 1px solid var(--separator); border-radius: var(--radius-m);
+  background: var(--surface); color: var(--text-1); font-weight: 620;
+}
+.setting-results button:hover { border-color: var(--accent); }
+.setting-results small { color: var(--text-3); font-weight: 500; }
+.setting-anchor { scroll-margin-top: 96px; }
+.setting-anchor:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-m); }
+
+/* Chats (domains/chats/Chats.svelte) */
+.chats { display: grid; gap: 16px; min-inline-size: 0; }
+.chats h2 { margin: 0; font-size: 1.35rem; overflow-wrap: anywhere; }
+.chats .quiet { color: var(--text-3); font-size: 0.9rem; margin: 4px 0 0; }
+.chats .notice {
+  margin: 0; padding: 12px 14px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface); color: var(--text-1);
+}
+.chats .face {
+  display: grid; place-items: center; inline-size: 44px; block-size: 44px; flex: none; border-radius: 50%; background: var(--tint); color: var(--text-1); font-weight: 700;
+}
+.chats .new-chat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.chats .tabs { display: flex; gap: 6px; flex-wrap: wrap; border-block-end: 1px solid var(--separator); }
+.chats .tabs button {
+  min-block-size: 44px; padding: 0 14px; border: 0; border-block-end: 2px solid transparent; background: none; color: var(--text-2); font: inherit; font-weight: 650; cursor: pointer;
+}
+.chats .tabs button.active { color: var(--text-1); border-block-end-color: var(--accent); }
+.chats .rows, .chats .messages { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.chats .row {
+  display: flex; gap: 12px; align-items: center; padding: 12px; border: 1px solid var(--separator); border-radius: var(--radius-l); background: var(--surface); min-inline-size: 0;
+}
+.chats .row.unread .row-title, .chats .row.unread strong { font-weight: 800; }
+.chats .row-main, .chats .conv-who { flex: 1; min-inline-size: 0; }
+.chats .row-main p {
+  margin: 2px 0 0; color: var(--text-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.chats .row-title {
+  border: 0; background: none; padding: 0; min-block-size: 44px; display: inline-flex; align-items: center; font: inherit; font-weight: 700; color: var(--text-1); cursor: pointer; text-align: start; overflow-wrap: anywhere;
+}
+.chats .row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.chats .badge {
+  min-inline-size: 26px; block-size: 26px; padding: 0 7px; display: grid; place-items: center; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 0.82rem; font-weight: 750;
+}
+.chats .badge.dot { min-inline-size: 12px; inline-size: 12px; block-size: 12px; padding: 0; }
+.chats .options { position: relative; }
+.chats .options summary {
+  min-block-size: 44px; display: inline-flex; align-items: center; padding: 0 10px; cursor: pointer; color: var(--text-2); font-size: 0.9rem; font-weight: 650;
+}
+.chats .options-menu {
+  position: absolute; inset-inline-end: 0; z-index: 3; display: grid; min-inline-size: 150px; padding: 6px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface); box-shadow: var(--shadow-medium);
+}
+.chats .options-menu.emoji { display: flex; min-inline-size: 0; }
+.chats .options-menu button, .chats .actions > button, .chats .replying button, .chats .handle {
+  min-block-size: 44px; border: 0; background: none; padding: 0 10px; font: inherit; font-size: 0.9rem; color: var(--text-1); cursor: pointer; text-align: start; border-radius: var(--radius-s);
+}
+.chats .options-menu button:hover, .chats .actions > button:hover { background: var(--elevated); }
+.chats .actions > button.danger { color: var(--danger); font-weight: 700; }
+.chats .conv-head { display: flex; gap: 12px; align-items: center; }
+.chats .conv-who p { margin: 2px 0 0; color: var(--text-3); font-size: 0.9rem; }
+.chats .handle { min-block-size: 32px; padding: 0; color: var(--accent-strong); }
+.chats .message {
+  justify-self: start; max-inline-size: min(78%, 620px); padding: 10px 14px; border: 1px solid var(--separator); border-radius: var(--radius-l); background: var(--surface); min-inline-size: 0;
+}
+.chats .message.own { justify-self: end; background: var(--tint); }
+.chats .sender { margin: 0 0 3px; font-size: 0.85rem; font-weight: 750; }
+.chats .body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.chats .removed, .chats .media-note { margin: 0; color: var(--text-3); font-style: italic; overflow-wrap: anywhere; }
+.chats blockquote {
+  margin: 0 0 8px; padding: 6px 10px; border-inline-start: 3px solid var(--accent); color: var(--text-2); overflow-wrap: anywhere;
+}
+.chats .meta { margin: 6px 0 0; color: var(--text-3); font-size: 0.8rem; }
+.chats .reactions { display: flex; gap: 6px; flex-wrap: wrap; margin-block-start: 8px; }
+.chats .reactions button {
+  min-block-size: 36px; padding: 0 10px; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); color: var(--text-1); font: inherit; cursor: pointer;
+}
+.chats .reactions button.mine { border-color: var(--accent); background: var(--tint); font-weight: 750; }
+.chats .actions { display: flex; gap: 2px; flex-wrap: wrap; align-items: center; }
+.chats .chat-composer {
+  display: grid; gap: 10px; padding: 14px; border: 1px solid var(--separator); border-radius: var(--radius-l); background: var(--surface);
+}
+.chats .replying { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .chats .new-chat { grid-template-columns: 1fr; }
+  .chats .message { max-inline-size: 92%; }
+  .chats .row { align-items: flex-start; flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chats * { transition: none; }
+}
+
+/* Compose (domains/compose/Compose.svelte) */
+.compose { display: grid; gap: 18px; padding: 20px 18px 48px; max-width: 720px; margin-inline: auto; }
+.compose .who, .compose .quiet { color: var(--text-2); font-size: 0.94rem; line-height: 1.45; }
+.compose .break { overflow-wrap: anywhere; }
+.compose .warn { color: var(--warning); font-size: 0.94rem; }
+.compose .domain-card {
+  display: grid; gap: 12px; padding: 16px; border: 1px solid var(--separator);
+  border-radius: var(--radius-l); background: var(--surface);
+}
+.compose .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+.compose .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.compose .spread { justify-content: space-between; }
+.compose .grow { flex: 1; min-width: 200px; }
+/* Unscoped on purpose: Compose renders this in the already-published
+   draft branch too, outside section.compose, and the class is used
+   nowhere else in the app. Root-scoping it left Open the post at the
+   start edge (review 6362838403). */
+.centred-row { display: flex; justify-content: center; }
+.compose .check { display: flex; gap: 10px; align-items: center; min-height: 44px; font-weight: 650; }
+.compose .check input { width: 20px; height: 20px; accent-color: var(--accent); }
+.compose .chip-button {
+  min-height: 44px; padding: 0 14px; border: 1px solid var(--separator);
+  border-radius: 999px; background: var(--surface); color: var(--text-1); font-weight: 650;
+}
+.compose .chip-button.on { background: var(--tint); border-color: var(--accent); }
+.compose .file { position: relative; cursor: pointer; justify-self: start; }
+.compose .file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.compose .file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.compose .preview { max-width: 100%; max-height: 360px; object-fit: contain; border-radius: var(--radius-m); justify-self: start; }
+.compose .scheduled { display: grid; gap: 12px; }
+.compose .scheduled h3 { margin: 0; }
+.compose .item { display: grid; gap: 6px; padding: 14px 0; border-block-end: 1px solid var(--separator); }
+.compose .item p, .compose .domain-card p { margin: 0; overflow-wrap: anywhere; }
+.compose small { color: var(--text-3); }
+
+/* Identity extra (domains/identity/IdentityExtra.svelte) */
+.extra { display: grid; gap: 0.75rem; padding-block: 0.75rem 1rem; }
+.extra .kind, .extra .links, .extra .safety, .extra .panels, .extra .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0; }
+.extra .chip {
+  padding: 0.25rem 0.65rem; border: 1px solid var(--separator);
+  border-radius: 999px; background: var(--elevated); color: var(--text-2);
+  font-size: 0.85rem; font-weight: 600;
+}
+.extra .page-about { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.extra .links { list-style: none; padding: 0; }
+.extra .links a {
+  display: inline-flex; align-items: center; min-block-size: 44px;
+  padding-inline: 0.5rem; color: var(--accent-strong); font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.extra .act, .extra .text-act {
+  min-block-size: 44px; min-inline-size: 44px; cursor: pointer;
+  font: inherit; font-weight: 600; color: var(--text-1);
+}
+.extra .act { padding: 0.5rem 0.9rem; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); }
+.extra .act.on { background: var(--tint); border-color: var(--accent); }
+.extra .act.primary { background: var(--accent-strong); color: var(--on-accent); border-color: transparent; }
+.extra .act.danger { color: var(--danger); border-color: var(--danger); }
+.extra .act:disabled { opacity: 0.55; cursor: default; }
+/* The scoped 3px focus rule is NOT covered by base.css for these fields:
+   shell .field input:focus and .field textarea:focus set outline:none at
+   0,2,1, which beats base :focus-visible at 0,1,0. This 0,3,1 rule
+   restores the ring on the Pronouns input and the verification Statement
+   textarea. The surface's other controls (buttons, selects, checkbox,
+   links, summary) have no outline:none against them and do get the same
+   3px base ring, so they need no restatement. */
+.extra .field input:focus-visible, .extra .field textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.extra .text-act { padding: 0; border: 0; background: none; color: var(--accent-strong); }
+.extra .about, .extra .domain-card {
+  border: 1px solid var(--separator); border-radius: var(--radius-m);
+  background: var(--surface); padding: 0.75rem 1rem;
+}
+.extra summary { min-block-size: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
+.extra dl { display: grid; gap: 0.6rem; margin: 0.5rem 0 0; }
+.extra dl div { display: grid; grid-template-columns: minmax(7rem, 10rem) 1fr; gap: 0.75rem; }
+.extra dt { color: var(--text-3); font-weight: 600; }
+.extra dd { margin: 0; overflow-wrap: anywhere; }
+.extra dd small, .extra li small { display: block; color: var(--text-3); }
+.extra .domain-card { display: grid; gap: 0.75rem; }
+.extra .domain-card h3, .extra .domain-card p { margin: 0; }
+.extra .note { color: var(--text-2); margin: 0; }
+.extra .notice { color: var(--success); margin: 0; font-weight: 600; }
+.extra .error { color: var(--danger); margin: 0; font-weight: 600; }
+.extra .rows { list-style: none; display: grid; gap: 0.5rem; margin: 0; padding: 0; }
+.extra .rows li {
+  display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center;
+  justify-content: space-between; padding-block: 0.4rem;
+  border-block-end: 1px solid var(--separator); overflow-wrap: anywhere;
+}
+.extra .field { display: grid; gap: 0.35rem; }
+.extra .field label { font-weight: 600; }
+.extra input, .extra select, .extra textarea {
+  font: inherit; color: var(--text-1); background: var(--canvas);
+  border: 1px solid var(--separator); border-radius: var(--radius-s);
+  min-block-size: 44px; padding: 0.55rem 0.7rem; box-sizing: border-box; max-inline-size: 100%;
+}
+.extra .check { display: flex; gap: 0.6rem; align-items: center; min-block-size: 44px; }
+.extra .check input { min-block-size: 24px; inline-size: 24px; }
+@media (max-width: 34rem) {
+  .extra dl div { grid-template-columns: 1fr; gap: 0.15rem; }
+}
+
+/* In-Mail (domains/inmail/InMail.svelte) */
+.in-mail .mail, .in-mail .msg { display: grid; gap: 12px; }
+.in-mail .mail { margin-top: 14px; }
+.in-mail .msg {
+  background: var(--surface); border: 1px solid var(--separator); border-radius: var(--radius-m); padding: 14px; margin-top: 10px; overflow-wrap: anywhere;
+}
+.in-mail .msg header { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.in-mail .body { white-space: pre-wrap; margin: 0; color: var(--text-1); }
+.in-mail .clamp { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.in-mail .meta, .in-mail .note { color: var(--text-2); font-size: .9rem; margin: 0; }
+.in-mail .err { color: var(--danger); }
+.in-mail .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-block: 10px; }
+.in-mail .grow { flex: 1 1 200px; }
+.in-mail .field { display: grid; gap: 6px; font-weight: 600; }
+.in-mail input, .in-mail textarea, .in-mail select {
+  min-height: 44px; padding: 10px 12px; border: 1px solid var(--separator); border-radius: var(--radius-s); background: var(--surface); color: var(--text-1); font: inherit; box-sizing: border-box; max-width: 100%;
+}
+.in-mail .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 10px; }
+.in-mail .tabs button {
+  min-height: 44px; padding: 0 14px; border: 1px solid var(--separator); border-radius: 999px; background: var(--surface); color: var(--text-1); font: inherit; cursor: pointer;
+}
+.in-mail .tabs button.on { background: var(--tint); border-color: var(--accent); font-weight: 700; }
+.in-mail .thread {
+  display: grid; gap: 4px; width: 100%; text-align: start; min-height: 44px; padding: 14px; margin-top: 8px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface); color: var(--text-1); font: inherit; cursor: pointer; box-sizing: border-box; overflow-wrap: anywhere;
+}
+.in-mail .thread:hover { background: var(--elevated); }
+.in-mail .thread .unread { font-weight: 800; }
+.in-mail .preview {
+  color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.in-mail .who {
+  border: 0; background: none; color: var(--accent-strong); font: inherit; font-weight: 700; padding: 0; cursor: pointer; min-height: 44px;
+}
+.in-mail summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+
+/* Goals (domains/library/Goals.svelte) */
+.goals .goal-detail { padding: 18px; }
+.goals progress { inline-size: 100%; min-height: 12px; accent-color: var(--accent-strong); }
+
+/* Moliboo care (domains/moliboo/MolibooCare.svelte). Four rules below
+   also carry the shelf selector whose declarations were byte-identical:
+   care and shelf are siblings in Moliboo.svelte, their roots never nest,
+   and each moved shelf selector was checked against every intervening
+   rule (see tests/design-surfaces.test.ts). */
+.care, .moliboo-shelf .block { display: grid; gap: 14px; }
+.care > h3, .moliboo-shelf .block > h3 { /* child, not descendant: SectionState keeps its own h3 */ margin: 0; font-size: 1.2rem; letter-spacing: -0.02em; }
+.care h4 { margin: 6px 0 0; font-size: 0.95rem; }
+.care .lede, .moliboo-shelf .quests p { margin: 0; color: var(--text-2); }
+.care .facts { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; }
+.care .facts dt { color: var(--text-3); font-size: 0.82rem; }
+.care .facts dd { margin: 2px 0 0; font-weight: 600; }
+.care .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.care .action {
+  display: grid; gap: 3px; text-align: start; min-height: 64px;
+  padding: 12px 14px; border: 1px solid var(--separator);
+  border-radius: var(--radius-m); background: var(--surface);
+}
+.care .action:hover:not(:disabled) { background: var(--tint); }
+.care .action span { color: var(--text-3); font-size: 0.85rem; }
+.care .action.done { background: var(--lavender-stage); border-color: transparent; cursor: default; }
+.care .action:disabled { opacity: 1; }
+.care .note, .moliboo-shelf .meta { margin: 0; color: var(--text-3); font-size: 0.88rem; }
+.care .notice { margin: 0; color: var(--success); font-weight: 600; }
+.care .history { list-style: none; margin: 0; padding: 0; display: grid; }
+.care .history li {
+  display: flex; justify-content: space-between; gap: 16px;
+  padding-block: 9px; border-block-end: 1px solid var(--separator);
+}
+.care .history time { color: var(--text-3); font-size: 0.9rem; }
+
+/* Moliboo shelf (domains/moliboo/MolibooShelf.svelte; its .visually-hidden copy is dropped for base.css) */
+.moliboo-shelf .note { margin: 0; color: var(--text-3); font-size: 0.9rem; }
+.moliboo-shelf .quests, .moliboo-shelf .shelf, .moliboo-shelf .outfits { list-style: none; margin: 0; padding: 0; }
+.moliboo-shelf .quests, .moliboo-shelf .outfits { display: grid; }
+.moliboo-shelf .quests li { display: grid; gap: 6px; padding-block: 13px; border-block-end: 1px solid var(--separator); }
+.moliboo-shelf .quest-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.moliboo-shelf .bar { height: 8px; border-radius: 999px; background: var(--elevated); overflow: hidden; }
+.moliboo-shelf .bar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.moliboo-shelf .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.moliboo-shelf .filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.moliboo-shelf .filter {
+  min-height: 44px; padding: 0 15px; border: 1px solid var(--separator);
+  border-radius: 999px; background: var(--surface);
+}
+.moliboo-shelf .filter.on { background: var(--tint); border-color: transparent; font-weight: 600; }
+.moliboo-shelf .search { flex: 1 1 180px; }
+.moliboo-shelf .search input {
+  width: 100%; min-height: 44px; padding: 0 14px;
+  border: 1px solid var(--separator); border-radius: 999px; background: var(--surface);
+}
+.moliboo-shelf .shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.moliboo-shelf .shelf li {
+  display: grid; gap: 4px; align-content: start; padding: 14px;
+  border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface);
+}
+.moliboo-shelf .swatches { display: flex; gap: 5px; min-height: 18px; margin-block-end: 4px; }
+.moliboo-shelf .swatches span { width: 18px; height: 18px; border-radius: 999px; border: 1px solid var(--separator); }
+.moliboo-shelf .status { font-size: 0.88rem; font-weight: 600; color: var(--accent-strong); }
+.moliboo-shelf .outfits li { display: grid; gap: 3px; padding-block: 11px; border-block-end: 1px solid var(--separator); }
+
+/* Post detail (domains/post/PostDetail.svelte) */
+.detail { padding: 14px 18px 40px; display: grid; gap: 16px; }
+.detail .meta { color: var(--text-3); font-size: 0.9rem; }
+.detail .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.detail .box {
+  display: grid; gap: 10px; padding: 16px; border: 1px solid var(--separator);
+  border-radius: var(--radius-m); background: var(--surface);
+}
+.detail .poll-option {
+  display: flex; justify-content: space-between; gap: 12px; min-height: 44px;
+  padding: 10px 14px; border: 1px solid var(--separator); border-radius: var(--radius-s);
+  background: var(--canvas); color: var(--text-1); text-align: start; cursor: pointer;
+}
+.detail .poll-option[aria-pressed="true"] { border-color: var(--accent); background: var(--tint); }
+.detail .article { display: grid; gap: 12px; line-height: 1.6; }
+.detail .article img { max-width: 100%; border-radius: var(--radius-m); }
+.detail .article pre { overflow-x: auto; padding: 12px; background: var(--elevated); border-radius: var(--radius-s); }
+.detail .quote { border-inline-start: 3px solid var(--accent); padding-inline-start: 12px; color: var(--text-2); }
+.detail .old { color: var(--text-3); text-decoration: line-through; }
+.detail .grow { flex: 1; min-width: 0; }
+.detail .indent { margin-inline-start: 43px; }
+.detail textarea, .detail select { width: 100%; box-sizing: border-box; }
+.detail button.text-link { min-height: 44px; }
+
+/* Search panel (domains/search/SearchPanel.svelte) */
+.search-panel { display: grid; gap: 14px; align-content: start; }
+.search-panel .search-form, .search-panel .save-form { display: flex; gap: 10px; flex-wrap: wrap; }
+.search-panel .search-form .search-field { flex: 1 1 260px; }
+.search-panel .hint { margin: 0; color: var(--text-3); font-size: 0.9rem; }
+.search-panel .error { margin: 0; color: var(--danger); }
+.search-panel .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.search-panel .toggle {
+  min-height: 44px; padding: 0 16px; border: 1px solid var(--separator);
+  border-radius: 999px; background: var(--surface); color: var(--text-1);
+  font: inherit; cursor: pointer;
+}
+.search-panel .toggle.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.search-panel .sort select {
+  min-height: 44px; border: 1px solid var(--separator); border-radius: 999px;
+  background: var(--surface); color: var(--text-1); font: inherit; padding-inline: 12px;
+}
+.search-panel .rows { display: grid; gap: 4px; }
+.search-panel .rows > button, .search-panel .stored > button:first-child {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  min-height: 52px; padding: 8px 14px; text-align: start; font: inherit;
+  border: 0; border-radius: var(--radius-m); background: none; color: var(--text-1); cursor: pointer;
+}
+.search-panel .rows > button:hover, .search-panel .stored > button:first-child:hover { background: var(--elevated); }
+.search-panel .rows span { display: grid; gap: 1px; min-width: 0; }
+.search-panel .rows small, .search-panel .meta, .search-panel .card small, .search-panel .preview small { color: var(--text-3); }
+.search-panel .stored { display: flex; align-items: center; gap: 8px; }
+.search-panel .stored > button:first-child { flex: 1; min-width: 0; }
+.search-panel .list-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.search-panel .list-head h3, .search-panel .count, .search-panel .intro h2, .search-panel .intro p { margin: 0; }
+.search-panel .count { color: var(--text-2); }
+.search-panel .save-form label { flex: 1 1 200px; }
+.search-panel .save-form input {
+  width: 100%; min-height: 44px; box-sizing: border-box; padding-inline: 14px;
+  border: 1px solid var(--separator); border-radius: var(--radius-m);
+  background: var(--surface); color: var(--text-1); font: inherit;
+}
+.search-panel .results.split { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+.search-panel .cards { display: grid; gap: 10px; }
+.search-panel .card, .search-panel .preview {
+  display: grid; gap: 6px; justify-items: start; padding: 16px;
+  border: 1px solid var(--separator); border-radius: var(--radius-l);
+  background: var(--surface); color: var(--text-1);
+}
+.search-panel .card.selected { border-color: var(--accent); }
+.search-panel .card h3, .search-panel .card p, .search-panel .preview h3, .search-panel .preview p { margin: 0; overflow-wrap: anywhere; }
+.search-panel .preview { position: sticky; top: 12px; }
+.search-panel .preview .list-head { justify-self: stretch; }
+.search-panel .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 4px; }
+.search-panel mark { background: var(--tint); color: inherit; border-radius: 3px; }
+.search-panel .intro { display: grid; gap: 8px; justify-items: center; text-align: center; padding: 32px 16px; color: var(--text-2); }
+/* The scoped rule was a 2px ring on button, select and input. Buttons,
+   the sort select and the save-search input now get the stronger 3px
+   base.css ring, but the main search input does not: shell
+   .search-field input sets outline:none at 0,1,1, which beats base
+   :focus-visible at 0,1,0. This 0,3,1 rule gives that one field the
+   same 3px ring explicitly. Search focus is therefore 3px throughout,
+   1px stronger than the scoped original -- the one intentional visual
+   difference in the consolidation. */
+.search-panel .search-field input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 760px) {
+  .search-panel .results.split { grid-template-columns: minmax(0, 1fr); }
+  .search-panel .preview { position: static; order: -1; }
+}
+
+/* Security (domains/settings-core/Security.svelte) */
+.security .block { display: grid; gap: 10px; scroll-margin-top: 96px; }
+.security .block:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-m); }
+.security .domain-card {
+  display: grid; gap: 12px; padding: 16px; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--canvas);
+}
+.security .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
+.security .qr {
+  justify-self: start; border: 1px solid var(--separator); border-radius: var(--radius-m); background: var(--surface); padding: 8px;
+}
+.security .codes {
+  display: grid; gap: 10px; padding: 16px; border: 1px solid var(--accent); border-radius: var(--radius-m); background: var(--tint);
+}
+.security .codes ul {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none;
+}
+.security .codes code { font-size: 0.98rem; letter-spacing: 0.04em; overflow-wrap: anywhere; }
+.security .codes .button { justify-self: start; }
+
+/* Settings families (domains/settings-families/SettingsFamilies.svelte) */
+.settings-families select, .settings-families input[type="time"] {
+  min-height: 44px; max-width: 100%; padding-inline: 10px;
+  color: var(--text-1); background: var(--surface);
+  border: 1px solid var(--separator); border-radius: 12px; font: inherit;
+}
+.settings-families .times { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.settings-families .read {
+  min-height: 44px; min-width: 44px; padding-inline: 14px; font: inherit;
+  color: var(--text-1); background: var(--surface);
+  border: 1px solid var(--separator); border-radius: 999px; cursor: pointer;
+}
+.settings-families .policy { padding-block: 8px; color: var(--text-2); overflow-wrap: anywhere; }
+.settings-families .policy h4 { color: var(--text-1); margin-block: 14px 6px; }
+.settings-families .policy p { margin-block: 6px; white-space: pre-line; }

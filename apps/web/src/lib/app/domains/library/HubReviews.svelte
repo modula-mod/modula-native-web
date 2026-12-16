@@ -73,7 +73,7 @@
     <form class="v3-compose" onsubmit={submit}>
       <p>{own ? `Your review of version ${mine.version}` : `Review version ${mine.version}, the one already yours`}</p>
       <label>Rating
-        <select bind:value={rating}>
+        <select class="hub-review-select" bind:value={rating}>
           {#each [1, 2, 3, 4, 5] as n}<option value={n}>{n} / 5</option>{/each}
         </select>
       </label>
@@ -94,7 +94,3 @@
   {/if}
 {/if}
 
-<style>
-  select { min-height: 44px; border: 1px solid var(--separator); border-radius: 12px;
-    background: var(--surface); color: var(--text-1); padding: 8px 12px; }
-</style>

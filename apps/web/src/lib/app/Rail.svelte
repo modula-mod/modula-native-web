@@ -202,24 +202,3 @@
   </div>
 </aside>
 
-<style>
-  .skip {
-    position: fixed; inset-block-start: 8px; inset-inline-start: 8px; z-index: 60;
-    min-height: 44px; padding: 0 16px; border: 1px solid var(--separator);
-    border-radius: 999px; background: var(--surface); color: var(--text-1);
-    font-weight: 700; transform: translateY(-200%);
-  }
-  .skip:focus-visible { transform: none; }
-  /* 44px floor the old 36/40px rail rows missed (map-4 defect 5). */
-  .rail-section summary, .thing-section summary {
-    display: flex; align-items: center; min-height: 44px; cursor: pointer;
-  }
-  .rail-link { min-height: 44px; }
-  .thing-section { margin-inline-start: 8px; }
-  .thing-section summary {
-    padding: 0 10px; color: var(--text-3); font-size: 0.8125rem; font-weight: 600;
-  }
-  .thing bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .thing-note { padding: 4px 14px 8px; color: var(--text-3); font-size: 0.88rem; }
-  @media (prefers-reduced-motion: reduce) { .skip { transition: none; } }
-</style>
