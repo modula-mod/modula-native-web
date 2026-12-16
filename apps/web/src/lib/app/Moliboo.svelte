@@ -85,7 +85,7 @@
   let copied = $state("");
 
   // Ambience animates only near the top, as natively: once the stage has
-  // scrolled away the orb, rings and motes rest instead of burning frames.
+  // scrolled away the orb and motes rest instead of burning frames.
   $effect(() => {
     if (!stage || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
@@ -201,9 +201,6 @@
       </div>
 
       <div class="being" style="top:{Math.round(scene.standing * 100)}%" aria-hidden="true">
-        <span class="moliboo-halo"></span>
-        <span class="moliboo-ring a"></span>
-        <span class="moliboo-ring b"></span>
         <span class="moliboo-orb">
           <span class="moliboo-aurora a"></span>
           <span class="moliboo-aurora b"></span>
@@ -365,7 +362,7 @@
 {/if}
 
 <style>
-  /* Painted stage, native geometry: full-bleed painting, glass scene bar,
+  /* Painted stage, native geometry: full-bleed painting, glass scene pills,
      the being on measured ground, sheet at radius 36 over it. Glass here is
      presentation chrome over art; content below stays stable surfaces. */
   .stage {
@@ -382,40 +379,47 @@
     position: absolute; inset: 0; pointer-events: none;
     background: linear-gradient(rgb(10 12 26 / 0.22), transparent 26%, transparent 78%, rgb(10 12 26 / 0.18));
   }
-  /* All seven, always: the bar wraps instead of scrolling, so no scene is
-     hidden or cut mid-word at any width. */
+  /* All seven, always: they wrap instead of scrolling, so no scene is
+     hidden or cut mid-word at any width. Each scene is its own glass pill
+     (review 6362914280) — no shared slab, so the painting shows between
+     them and a wrapped phone row stays light against the art. */
   .scenes {
-    position: absolute; z-index: 2; top: 14px; left: 50%; translate: -50% 0;
-    display: flex; flex-wrap: wrap; justify-content: center; gap: 2px;
+    position: absolute; z-index: 2; top: 12px; left: 50%; translate: -50% 0;
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
     width: max-content; max-width: calc(100% - 24px);
-    padding: 4px; border-radius: 28px;
-    background: rgb(18 23 41 / 0.66); border: 1px solid rgb(255 255 255 / 0.16);
-    -webkit-backdrop-filter: blur(14px) saturate(1.5); backdrop-filter: blur(14px) saturate(1.5);
   }
   .scenes button {
-    flex: none; min-height: var(--target); padding: 0 9px; border: 0; font-size: 0.84rem;
-    border-radius: var(--radius-pill); background: none;
-    color: rgb(255 255 255 / 0.88); font-weight: 600; white-space: nowrap;
+    min-height: var(--target); padding: 0 9px; font-size: 0.84rem;
+    border: 1px solid rgb(255 255 255 / 0.18); border-radius: var(--radius-pill);
+    background: rgb(18 23 41 / 0.66);
+    -webkit-backdrop-filter: blur(14px) saturate(1.5); backdrop-filter: blur(14px) saturate(1.5);
+    color: rgb(255 255 255 / 0.92); font-weight: 600; white-space: nowrap;
   }
   .scenes button.on { background: var(--white); color: rgb(18 23 41); }
   /* The box ends on the standing line and the orb rests on its bottom
-     edge; breathing scales from that contact point, never lifting it. */
+     edge; breathing scales from that contact point, never lifting it.
+     Review 6362914280: contact alone still floated in dark Starlit, so
+     the orb settles a little wider than tall, carries no drop
+     shadow of its own (the shell one hung it in the air), and no orbit
+     rings or halo circle it — only the ground shadow below holds it. */
   .being {
     position: absolute; left: 50%; translate: -50% -100%;
     display: grid; justify-items: center; align-items: end;
     width: 300px; height: 222px; pointer-events: none;
   }
   .being :global(.moliboo-orb) {
-    z-index: 1; width: 148px; height: 148px; transform-origin: 50% 100%;
+    z-index: 1; width: 150px; height: 146px; transform-origin: 50% 100%;
+    box-shadow: inset -18px -22px 38px rgb(0 0 0 / 0.2);
     animation: grounded 5.2s var(--ease) infinite alternate;
   }
   @keyframes grounded { from { transform: scale(1.008, 0.992); } to { transform: scale(0.996, 1.014); } }
-  .being :global(.moliboo-halo) { left: 50%; bottom: -34px; translate: -50% 0; width: 216px; height: 216px; border-color: rgb(255 255 255 / 0.35); }
-  .being :global(.moliboo-ring.a) { left: 50%; bottom: 28px; translate: -50% 0; width: 224px; }
-  .being :global(.moliboo-ring.b) { left: 50%; bottom: 36px; translate: -50% 0; width: 200px; }
+  /* A tight dark contact core inside a soft pool of their own colour, so
+     the shadow survives a dark painting instead of vanishing into it. */
   .ground {
-    position: absolute; bottom: -12px; width: 168px; height: 24px; border-radius: 999px;
-    background: radial-gradient(ellipse, rgb(16 12 38 / 0.46), transparent 70%);
+    position: absolute; bottom: -21px; width: 196px; height: 32px;
+    background:
+      radial-gradient(ellipse 42% 58%, rgb(8 8 28 / 0.62), transparent 82%),
+      radial-gradient(ellipse, color-mix(in srgb, var(--dna-3) 24%, transparent), transparent 72%);
   }
   .mote {
     position: absolute; width: 6px; height: 6px; border-radius: 999px;
@@ -427,7 +431,7 @@
   .mote.d { right: 18%; bottom: 30%; animation-duration: 10s; }
   .mote.e { left: 46%; top: 4%; width: 4px; height: 4px; animation-duration: 6s; }
   @keyframes drift { from { translate: -6px 5px; opacity: 0.45; } to { translate: 8px -9px; opacity: 1; } }
-  .resting .mote, .resting :global(.moliboo-orb), .resting :global(.moliboo-ring),
+  .resting .mote, .resting :global(.moliboo-orb),
   .resting :global(.moliboo-aurora) { animation-play-state: paused; }
   .sheet {
     position: relative; z-index: 1; display: grid; gap: 32px;
@@ -526,9 +530,11 @@
   :global(:root[data-reduce-motion]) .mote,
   :global(:root[data-reduce-motion]) .being :global(.moliboo-orb) { animation: none; }
   @media (prefers-reduced-transparency: reduce) {
-    .scenes { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgb(18 23 41); }
+    .scenes button { -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .scenes button:not(.on) { background: rgb(18 23 41); }
   }
-  :global(:root[data-reduce-transparency]) .scenes {
-    -webkit-backdrop-filter: none; backdrop-filter: none; background: rgb(18 23 41);
+  :global(:root[data-reduce-transparency]) .scenes button {
+    -webkit-backdrop-filter: none; backdrop-filter: none;
   }
+  :global(:root[data-reduce-transparency]) .scenes button:not(.on) { background: rgb(18 23 41); }
 </style>

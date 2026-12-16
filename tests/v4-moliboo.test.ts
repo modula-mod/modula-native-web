@@ -229,6 +229,16 @@ test("R3 home: seven real native paintings, measured ground, visit-only choice",
   assert.match(home, /"Unsigned"/);
   assert.match(home, /repeat\(2, minmax\(0, 1fr\)\)/);
   assert.match(home, />Inventory</);
+  // Review 6362914280 caveats: no shared slab behind the scenes (each pill
+  // carries its own glass, opaque when transparency is reduced, the chosen
+  // one still white), and no floating orb (no orbit rings or halo, no drop
+  // shadow of its own, a dark contact core that survives Starlit).
+  assert.doesNotMatch(home, /\.scenes \{[^}]*background/);
+  assert.match(home, /\.scenes button \{[^}]*backdrop-filter: blur/);
+  assert.match(home, /button:not\(\.on\) \{ background: rgb\(18 23 41\)/);
+  assert.doesNotMatch(home, /moliboo-(halo|ring)/);
+  assert.match(home, /box-shadow: inset -18px -22px 38px/);
+  assert.match(home, /rgb\(8 8 28 \/ 0\.62\)/);
   const care = readFileSync("apps/web/src/lib/app/domains/moliboo/MolibooCare.svelte", "utf8");
   assert.match(care, /data-reduce-motion\]\) \.action \{ transition: none/);
   assert.match(care, /data-reduce-motion\]\).*transform: none/s);
