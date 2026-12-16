@@ -2972,3 +2972,35 @@ test("records search refuses a lone surrogate instead of searching replacement t
   );
   assert.ok(seen.at(-1)?.includes("q=%EF%BF%BD"), seen.at(-1));
 });
+
+test("share.host refuses a lone surrogate instead of presenting replacement text", async () => {
+  // JSON keeps a lone surrogate in the share text, but the browser
+  // share sheet takes a USVString, which cannot carry one: it silently
+  // substitutes U+FFFD, so the sheet presented replacement text the
+  // contribution never asked for and the host answered presented.
+  // Control characters in the same field already refuse. A paired
+  // surrogate and a genuine U+FFFD are real text and stay unchanged.
+  const presented: string[] = [];
+  const { session } = v1Session({
+    limits: { maxSharePerWindow: 30 },
+    handlers: { onShare: (text) => (presented.push(text), true) },
+  });
+  for (const text of ["\ud800", "\udc00", "a\ud800b", "a\udc00", "\udc00\ud800"]) {
+    assert.equal(
+      await code(session.handle(wire("share.host", { text }))),
+      "INVALID_PAYLOAD",
+      JSON.stringify(text),
+    );
+  }
+  assert.deepEqual(presented, []);
+
+  assert.deepEqual(
+    JSON.parse(await session.handle(wire("share.host", { text: "café 😀" }))).data,
+    { presented: true },
+  );
+  assert.deepEqual(
+    JSON.parse(await session.handle(wire("share.host", { text: "\ufffd" }))).data,
+    { presented: true },
+  );
+  assert.deepEqual(presented, ["café 😀", "\ufffd"]);
+});

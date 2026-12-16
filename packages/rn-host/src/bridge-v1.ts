@@ -355,12 +355,16 @@ export function parseBridgeV1Request(
     }
     case "share.host": {
       // The host presents its own sheet with text alone. No URL parameter
-      // exists, so a contribution cannot dress a link up as Modula's,
+      // exists, so a contribution cannot dress a link up as modula's,
       // and the person cancelling the sheet is the consent decision.
+      // A lone surrogate refuses too: the sheet takes a USVString, which
+      // would silently substitute U+FFFD and present replacement text
+      // nobody asked for, exactly as UTF-8 encoding would a search.
       if (!exactKeys(params, ["text"]) || typeof params["text"] !== "string") return null;
       const text = params["text"].trim();
       return [...text].length >= 1 &&
         [...text].length <= 2_000 &&
+        !hasLoneSurrogate(text) &&
         !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(text)
         ? { action, text }
         : null;
