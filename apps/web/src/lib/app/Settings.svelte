@@ -6,6 +6,7 @@
   // requires an idempotency header CORS does not allow — and this page says so
   // instead of showing buttons that would fail.
   import { onMount } from "svelte";
+  import Brand from "./Brand.svelte";
   import Icon from "./Icon.svelte";
   import SectionState from "./SectionState.svelte";
   import {
@@ -278,11 +279,26 @@
   {#if error}<p class="inline-error" role="alert">{error}</p>{/if}
   {#if notice}<p class="inline-notice" role="status">{notice}</p>{/if}
 
+    {#if !query.trim()}
+  <section class="identity-hero" aria-label="Your identity">
+    <Brand flower={56} wordmark={false} />
+    <div class="hero-copy">
+      <h3><bdi>@{handle}</bdi></h3>
+      <p>{email ? email : "Your modula identity"} · this web session lives in this tab only</p>
+    </div>
+    <button type="button" class="hero-door" onclick={() => surface.onIdentity(handle)}>
+      Your identity <Icon name="arrow-right" size={16} />
+    </button>
+  </section>
+  {/if}
+
   <div class="settings-search">
     <label class="search-field">
       <Icon name="search" size={18} />
       <span class="visually-hidden">Search settings</span>
-      <input type="search" placeholder="Search settings — theme, export, density…" bind:value={query} />
+            <input type="search" placeholder="Search settings — theme, export, density…" bind:value={query}
+        onkeydown={(e) => { if (e.key === "Enter" && results[0]) { e.preventDefault(); openSetting(results[0]); } }} />
+      {#if query}<button type="button" class="clear" aria-label="Clear settings search" onclick={() => (query = "")}><Icon name="close" size={15} /></button>{/if}
     </label>
     <nav aria-label="Settings sections">
       {#each SETTINGS_SECTIONS as section (section.id)}
@@ -290,6 +306,7 @@
       {/each}
     </nav>
   </div>
+    {#if query.trim()}<p class="result-count" aria-live="polite">{results.length} {results.length === 1 ? "setting" : "settings"} match{results.length ? " — Enter opens the first" : ""}</p>{/if}
   {#if query.trim() && results.length}
     <ul class="setting-results" aria-label="Matching settings">
       {#each results as entry (entry.id)}
@@ -308,7 +325,7 @@
   {#if visible("appearance")}
   <section class="settings-group" id="settings-appearance" aria-label="Appearance">
     <header>
-      <h3>Appearance</h3>
+      <h3><span class="tile teal" aria-hidden="true"><Icon name="spark" size={16} /></span>Appearance</h3>
       <p>Your modula theme, shared with the app.</p>
     </header>
     {#if appearance}
@@ -344,7 +361,7 @@
 
   {#if visible("browser")}
   <section class="settings-group" id="settings-browser" aria-label="This browser">
-    <header><h3>This browser</h3><p>Layout only, kept in this browser. Never your session, never account data.</p></header>
+    <header><h3><span class="tile lav" aria-hidden="true"><Icon name="discover" size={16} /></span>This browser</h3><p>Layout only, kept in this browser. Never your session, never account data.</p></header>
     <div id="setting-density" tabindex="-1" class="settings-row setting-anchor"><span>Density<small>This browser only</small></span>
       <span class="choice-row" role="radiogroup" aria-label="Density">
         {#each [["compact","Compact"],["standard","Standard"],["comfortable","Comfortable"]] as [id,label] (id)}
@@ -366,7 +383,7 @@
   {#if visible("home")}
   <section class="settings-group" id="settings-home" aria-label="Home feed">
     <header>
-      <h3>Home</h3>
+      <h3><span class="tile teal" aria-hidden="true"><Icon name="home" size={16} /></span>Home</h3>
       <p>Which feed Home opens on.</p>
     </header>
     {#if prefsError}
@@ -396,7 +413,7 @@
   {#if visible("notifications")}
   <section class="settings-group" id="settings-notifications" aria-label="Notifications">
     <header>
-      <h3>Notifications</h3>
+      <h3><span class="tile red" aria-hidden="true"><Icon name="activity" size={16} /></span>Notifications</h3>
       <p>What may reach you, and how.</p>
     </header>
     {#if notificationsError}
@@ -432,7 +449,7 @@
 
   {#if visible("shortcuts")}
   <section class="settings-group" id="settings-shortcuts" aria-label="Keyboard shortcuts"><span id="setting-shortcuts" tabindex="-1" class="setting-anchor"></span>
-    <header><h3>Keyboard shortcuts</h3><p>Single keys never fire while you are typing.</p></header>
+    <header><h3><span class="tile lav" aria-hidden="true"><Icon name="search" size={16} /></span>Keyboard shortcuts</h3><p>Single keys never fire while you are typing.</p></header>
     {#each SHORTCUTS as shortcut (shortcut.keys)}
       <div class="settings-row"><span>{shortcut.label}</span><kbd>{shortcut.keys}</kbd></div>
     {/each}
@@ -442,7 +459,7 @@
   {#if visible("sessions")}
   <section class="settings-group" id="settings-sessions" aria-label="Account and security">
     <header>
-      <h3>Account and security</h3>
+      <h3><span class="tile lav" aria-hidden="true"><Icon name="shield" size={16} /></span>Account and security</h3>
       <p>
         Where @{handle} is signed in{#if email} · {email}{/if}. This web session lives in this
         tab's memory only, so reloading signs you out.
@@ -482,7 +499,7 @@
   {#if visible("data")}
   <section class="settings-group" id="settings-data" aria-label="Your data"><span id="setting-your-data" tabindex="-1" class="setting-anchor"></span>
     <header>
-      <h3>Your data</h3>
+      <h3><span class="tile green" aria-hidden="true"><Icon name="save" size={16} /></span>Your data</h3>
       <p>We own the infrastructure. You own the data.</p>
     </header>
     <p class="settings-note">
@@ -510,7 +527,7 @@
   {#if visible("not-yet")}
   <section class="settings-group" id="settings-not-yet" aria-label="Not on the web yet"><span id="setting-not-yet" tabindex="-1" class="setting-anchor"></span>
     <header>
-      <h3>Not on the web yet</h3>
+      <h3><span class="tile amber" aria-hidden="true"><Icon name="clock" size={16} /></span>Not on the web yet</h3>
       <p>Plainly, so nothing here pretends.</p>
     </header>
     <ul class="not-yet">

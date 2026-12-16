@@ -114,6 +114,75 @@ test("API sends exact paths and bodies, versions only where the handler honours 
   ]);
 });
 
+test("families policies read itself refuses duplicate ids, no caller wrap needed", async () => {
+  // Real exported read over fixtures, not a pin: a direct caller of
+  // createFamiliesApi(...).policies() must get the same honest failure as
+  // the public legal page, never a raw list with a repeated documentId.
+  const paths: string[] = [];
+  const read = (documents: unknown[]) => createFamiliesApi({
+    authedJson: async <T>(p: string) => { paths.push(p); return { documents } as T; },
+    authedFetch: async () => { throw new Error("read only"); },
+  }).policies();
+  const row = (documentId: string, title = documentId, effectiveVersion: string | null = null) =>
+    ({ documentId, effectiveVersion,
+       versions: [{ version: "d1", status: "draft", title }] });
+  assert.deepEqual((await read([row("terms"), row("privacy")])).map((d) => d.documentId),
+    ["terms", "privacy"]);
+  assert.deepEqual(await read([]), []);
+  // Exact ids only: case-different ids are different keys and addresses.
+  assert.equal((await read([row("terms"), row("Terms")])).length, 2);
+  await assert.rejects(() => read([row("terms"), row("terms")]),
+    /policy texts in a shape this web app does not recognise/);
+  // Conflicting duplicates fail too -- no row is chosen over the other.
+  await assert.rejects(() => read([row("terms", "Terms"), row("terms", "Other", "v2"), row("privacy")]),
+    /policy texts in a shape/);
+  assert.ok(paths.length > 0 && paths.every((p) => p === "/v1/legal/policies"));
+});
+
+test("normalizePolicies itself refuses duplicates, no guarded read needed", () => {
+  // Real exported normaliser over fixtures: a future caller hand-composing
+  // its own fetch with normalizePolicies must get the same honest failure
+  // as both guarded reads, never a raw list with a repeated documentId.
+  const row = (documentId: string, title = documentId, effectiveVersion: string | null = null) =>
+    ({ documentId, effectiveVersion,
+       versions: [{ version: "d1", status: "draft", title }] });
+  const norm = (documents: unknown[]) => normalizePolicies({ documents });
+  assert.deepEqual(norm([row("terms"), row("privacy")]).map((d) => d.documentId),
+    ["terms", "privacy"]);
+  assert.deepEqual(norm([]), []);
+  // Exact ids only, no trim or fold: case- or space-different ids are
+  // different keys and different detail addresses.
+  assert.equal(norm([row("terms"), row("Terms")]).length, 2);
+  assert.equal(norm([row("terms"), row(" terms")]).length, 2);
+  assert.throws(() => norm([row("terms"), row("terms")]),
+    /policy texts in a shape this web app does not recognise/);
+  // Conflicting duplicates fail the whole list too -- no row is chosen.
+  assert.throws(() => norm([row("terms", "Terms"), row("terms", "Other", "v2"), row("privacy")]),
+    /policy texts in a shape/);
+});
+
+test("a malformed policies top level is a shape error, never an empty list", async () => {
+  // Real exported normaliser: the handler answers {documents:[...]} only,
+  // so anything else is a malformed 200, not "no policies". A valid empty
+  // array is the one empty that passes.
+  const row = { documentId: "terms", effectiveVersion: null,
+    versions: [{ version: "d1", status: "draft", title: "Terms" }] };
+  for (const bad of [null, undefined, "terms", 42, true, [], [row], {},
+    { documents: null }, { documents: undefined }, { documents: "terms" },
+    { documents: 42 }, { documents: { terms: row } }, { items: [row] }])
+    assert.throws(() => normalizePolicies(bad),
+      /policy texts in a shape this web app does not recognise/, JSON.stringify(bad));
+  assert.deepEqual(normalizePolicies({ documents: [] }), []);
+  assert.deepEqual(normalizePolicies({ documents: [row] }).map((d) => d.documentId),
+    ["terms"]);
+  // And through a real read, so no caller can turn it back into an empty.
+  const api = createFamiliesApi({
+    authedJson: async <T>() => ({ documents: "terms" }) as T,
+    authedFetch: async () => { throw new Error("read only"); },
+  });
+  await assert.rejects(() => api.policies(), /policy texts in a shape/);
+});
+
 test("surface has no fake doors, sinks or stored tokens", () => {
   const dir = new URL("../apps/web/src/lib/app/domains/settings-families/", import.meta.url);
   const source = ["families.ts", "SettingsFamilies.svelte"].map((f) => readFileSync(new URL(f, dir), "utf8")).join("\n");

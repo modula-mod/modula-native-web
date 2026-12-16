@@ -217,13 +217,43 @@ export type DeletionState = ReturnType<typeof normalizeDeletion>;
 // null means nothing is in force, and the UI says so.
 export interface PolicyDoc { documentId: string; effectiveVersion: string | null; title: string; status: string; version: string }
 export function normalizePolicies(v: unknown): PolicyDoc[] {
-  return rows(row(v).documents).flatMap((d) => {
+  // The handler answers {documents:[...]} and nothing else (citation
+  // above), so a top level that is not that object, or a documents that
+  // is not an array, is a malformed 200 -- the same honest shape error
+  // as a duplicate id, never an empty list a person would read as "no
+  // policies" (contract.ts: a failed read is never an empty). row()
+  // already maps null, arrays and non-objects to {}, whose documents is
+  // undefined. A valid empty documents array still passes as empty.
+  const documents = row(v).documents;
+  if (!Array.isArray(documents)) return requireShape<PolicyDoc[]>(null, "the policy texts");
+  const docs = rows(documents).flatMap((d) => {
     const documentId = str(d.documentId); if (!documentId) return [];
     const versions = rows(d.versions);
     const latest = versions[versions.length - 1] ?? {};
     return [{ documentId, effectiveVersion: str(d.effectiveVersion) ?? null,
       title: str(latest.title) ?? documentId, status: str(latest.status) ?? "", version: str(latest.version) ?? "" }];
   });
+  return requireUniquePolicies(docs);
+}
+/**
+ * One row per document, or an honest unreadable list. The server builds
+ * this list from a Set of documentIds and the detail route is addressed
+ * by documentId alone (register-legal-policy-routes.ts), so two rows with
+ * the same id can never be two distinct documents a person could open
+ * separately -- the response is malformed. Refuse the whole list rather
+ * than pick a row to keep: the duplicates could disagree on title or on
+ * what is in force, and silently dropping one could hide that, while
+ * rendering both would collide on the keyed list and the title record.
+ * Exact ids only: the normaliser does not trim or fold ids, so ids that
+ * differ at all are different keys and different detail addresses.
+ * The normaliser itself applies it, so every policies read gets it --
+ * the families api below, the public legal api, and any future caller
+ * hand-composing a fetch with normalizePolicies alike. There is no
+ * exported raw list to take by skipping a guarded read.
+ */
+export function requireUniquePolicies(docs: PolicyDoc[]): PolicyDoc[] {
+  const unique = new Set(docs.map((d) => d.documentId)).size === docs.length;
+  return requireShape(unique ? docs : null, "the policy texts");
 }
 export interface PolicyText {
   version: string; status: string; summary: string;
