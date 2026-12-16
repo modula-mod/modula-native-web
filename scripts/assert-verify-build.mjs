@@ -92,15 +92,25 @@ const requiredMarkers = [
   "https://api.modula.digital",
 ];
 
-const requiredPageMarkers = [
-  "Content-Security-Policy",
+const requiredPageMarkers = ["noindex, nofollow", "no-referrer", 'lang="en-GB"'];
+
+// The exact policy, not substrings of it: a substring check passes a
+// connect-src that has quietly grown a second origin. This must match
+// VERIFY_CONTENT_SECURITY_POLICY in apps/verify/vite.config.ts character
+// for character, so widening the policy means changing this gate in the
+// same diff, in the open.
+const expectedContentSecurityPolicy = [
   "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self'",
   "connect-src https://api.modula.digital",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "object-src 'none'",
+  "manifest-src 'none'",
   "worker-src 'none'",
-  "noindex, nofollow",
-  "no-referrer",
-  'lang="en-GB"',
-];
+].join("; ");
 
 if (!existsSync(buildDir) || !statSync(buildDir).isDirectory()) {
   console.error(`assert-verify-build: no build directory at ${buildDir}`);
@@ -164,6 +174,21 @@ const page = (existsSync(join(buildDir, "index.html")) ? readFileSync(join(build
 );
 for (const marker of requiredPageMarkers) {
   if (!page.includes(marker)) failures.push(`index.html is missing: ${marker}`);
+}
+
+// Exactly one CSP meta tag, carrying exactly the expected policy. A
+// second tag, a reordered or widened directive, or an extra connect-src
+// origin all fail here.
+const cspTags = [...page.matchAll(/<meta\b[^>]*http-equiv\s*=\s*"Content-Security-Policy"[^>]*>/gi)];
+if (cspTags.length !== 1) {
+  failures.push(`index.html carries ${cspTags.length} Content-Security-Policy meta tags, expected exactly 1`);
+} else {
+  const content = cspTags[0][0].match(/\bcontent\s*=\s*"([^"]*)"/i)?.[1];
+  if (content !== expectedContentSecurityPolicy) {
+    failures.push(
+      `index.html Content-Security-Policy is not the exact expected policy: ${JSON.stringify(content ?? null)}`,
+    );
+  }
 }
 
 if (failures.length > 0) {

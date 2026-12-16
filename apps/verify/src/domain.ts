@@ -307,7 +307,10 @@ export interface ApplicationView {
 
 export class ContractError extends Error {
   constructor(what: string) {
-    super(`modula returned ${what} this console could not read. Nothing was changed; reload and try again.`);
+    // No claim about what changed: for a decision result, an unreadable
+    // 200 very likely means the decision WAS applied. The transition
+    // classifier below says outcome unknown; a read simply reloads.
+    super(`modula returned ${what} this console could not read.`);
     this.name = "ContractError";
   }
 }
@@ -494,7 +497,7 @@ export function classifyError(error: unknown): VerifyError {
     return { kind: "contract", message: error.message, wipesSession: false };
   }
   if (!(error instanceof ApiError)) {
-    return { kind: "unknown", message: "Something went wrong. Nothing was changed; try again.", wipesSession: false };
+    return { kind: "unknown", message: "Something went wrong. Try again.", wipesSession: false };
   }
   // Step-up first: it is also a 401, but the session is alive — only the
   // decision needs fresher authentication.
@@ -541,14 +544,14 @@ export function classifyError(error: unknown): VerifyError {
     return {
       kind: "conflict",
       message:
-        "This application changed since you read it, or that decision is no longer available, so nothing was applied. The latest version is shown now — read it again before deciding.",
+        "This application changed since you read it, or that decision is no longer available, so nothing was applied.",
       wipesSession: false,
     };
   }
   if (error.status === 404 || error.code === "NOT_FOUND") {
     return {
       kind: "not-found",
-      message: "That application could not be found. The queue has been reloaded.",
+      message: "That application could not be found.",
       wipesSession: false,
     };
   }
@@ -565,7 +568,7 @@ export function classifyError(error: unknown): VerifyError {
   if (error.code === "NETWORK_ERROR") {
     return {
       kind: "network",
-      message: "We couldn't reach modula. Check your connection and try again — nothing was changed.",
+      message: "We couldn't reach modula. Check your connection and try again.",
       wipesSession: false,
     };
   }
@@ -579,11 +582,59 @@ export function classifyError(error: unknown): VerifyError {
   if (error.status >= 500) {
     return {
       kind: "server",
-      message: "modula could not complete that just now. Nothing was changed; try again shortly.",
+      message: "modula could not complete that just now. Try again shortly.",
       wipesSession: false,
     };
   }
-  return { kind: "unknown", message: "Something went wrong. Nothing was changed; try again.", wipesSession: false };
+  return { kind: "unknown", message: "Something went wrong. Try again.", wipesSession: false };
+}
+
+/** A decision failure, with the one fact classifyError cannot know:
+ *  whether the server definitively refused it. Only the known 4xx
+ *  answers prove nothing was applied — step-up, forbidden,
+ *  unauthenticated, conflict, not found, validation, rate limited and
+ *  the step-up credential answers. A network failure, a 5xx, an unknown
+ *  answer, or a decision result this console could not read (a 200 whose
+ *  body failed the contract, where the decision very likely WAS applied)
+ *  are outcome unknown: the screen must reload the application and its
+ *  history to establish the truth, and must never tell the reviewer
+ *  nothing changed or invite them to simply confirm again. */
+export interface TransitionError extends VerifyError {
+  outcomeUnknown: boolean;
+}
+
+const DEFINITIVELY_REFUSED: ReadonlySet<VerifyErrorKind> = new Set([
+  "step-up",
+  "forbidden",
+  "unauthenticated",
+  "conflict",
+  "not-found",
+  "validation",
+  "rate-limited",
+  "method-unavailable",
+  "invalid-credentials",
+]);
+
+export function classifyTransitionError(error: unknown): TransitionError {
+  const classified = classifyError(error);
+  if (DEFINITIVELY_REFUSED.has(classified.kind)) {
+    return { ...classified, outcomeUnknown: false };
+  }
+  const cause =
+    classified.kind === "contract"
+      ? "modula answered, but this console could not read the decision result"
+      : classified.kind === "network"
+        ? "The connection failed while the decision was being sent"
+        : classified.kind === "server"
+          ? "modula could not complete that just now"
+          : "Something went wrong while the decision was being sent";
+  return {
+    ...classified,
+    outcomeUnknown: true,
+    message:
+      `${cause}, so whether the decision was applied is unknown. ` +
+      "Do not simply confirm it again — check the application's latest state and history first.",
+  };
 }
 
 /** Sign-in failures get sign-in copy, not console copy. The server gives an

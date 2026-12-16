@@ -3,21 +3,25 @@
 // takes its fetch, and every applicant below is a test fixture that exists
 // only in this file.
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { ApiError, type FetchFn } from "../packages/api-client/src/client";
-import { VerifyClient, consoleFetch } from "../apps/verify/src/client";
+import { StaleSessionError, VerifyClient, consoleFetch } from "../apps/verify/src/client";
 import {
   ACTION_META,
   ABSOLUTE_TIMEOUT_MS,
   DECISION_WINDOW_MS,
   IDLE_TIMEOUT_MS,
   actionsFor,
+  ContractError,
   buildTransitionBody,
   classifyError,
+  classifyTransitionError,
   decisionWindowRemainingMs,
   displayHandle,
   historyLabel,
@@ -425,5 +429,305 @@ test("the console source holds no storage, worker, cookie or history API", () =>
     for (const marker of forbidden) {
       assert.equal(text.includes(marker), false, `${marker} in ${file}`);
     }
+  }
+});
+
+// --- Session generation: the review 6362694319 races, reproduced ----------
+
+function gate() {
+  let release: () => void = () => {};
+  const promise = new Promise<void>((resolve) => (release = resolve));
+  return { promise, release };
+}
+
+/** Two reviewers, A with a one-minute access token so a refresh can be
+ *  held open, B with a normal one. The handler may intercept any call
+ *  (and hold it); undefined falls through to the defaults. */
+function raceHarness(handler: (call: Call) => Promise<unknown> | unknown = () => undefined) {
+  const calls: Call[] = [];
+  let at = NOW;
+  const people: Record<string, { accountId: string; handle: string; sessionId: string; access: string; refresh: string; accessMs: number }> = {
+    "a@example.invalid": { accountId: "acct-a", handle: "reviewer.a", sessionId: "session-a", access: "access-a", refresh: "refresh-a", accessMs: 60 * 1000 },
+    "b@example.invalid": { accountId: "acct-b", handle: "reviewer.b", sessionId: "session-b", access: "access-b", refresh: "refresh-b", accessMs: 15 * 60 * 1000 },
+  };
+  const issued = (person: (typeof people)[string]) => ({
+    accessToken: person.access,
+    refreshToken: person.refresh,
+    sessionId: person.sessionId,
+    accessExpiresAt: new Date(at + person.accessMs).toISOString(),
+    refreshExpiresAt: new Date(at + 30 * 86_400 * 1000).toISOString(),
+  });
+  const fetchFn: FetchFn = async (input, init) => {
+    const call: Call = {
+      url: input,
+      method: init?.method ?? "GET",
+      headers: init?.headers ?? {},
+      body: init?.body ? JSON.parse(init.body) : undefined,
+    };
+    calls.push(call);
+    const custom = await handler(call);
+    if (custom !== undefined) return custom as never;
+    if (call.url.endsWith("/v1/sessions") && call.method === "POST") {
+      return envelope(issued(people[(call.body as { email: string }).email])) as never;
+    }
+    if (call.url.endsWith("/v1/accounts/me")) {
+      const person = Object.values(people).find((row) => call.headers.Authorization === `Bearer ${row.access}`);
+      return envelope({ accountId: person?.accountId, primaryHandle: person?.handle, status: "active", displayName: null }) as never;
+    }
+    if (call.url.endsWith("/v1/sessions/refresh")) {
+      const person = Object.values(people).find((row) => row.refresh === (call.body as { refreshToken: string }).refreshToken);
+      return envelope({ ...issued(person!), accessToken: `${person!.access}-refreshed`, accessExpiresAt: new Date(at + 15 * 60 * 1000).toISOString() }) as never;
+    }
+    if (call.method === "DELETE") return envelope({ revoked: true }) as never;
+    if (call.url.includes("/transitions")) {
+      return envelope({ application: { ...detailRow, state: "under_review", revision: 2 } }) as never;
+    }
+    if (call.url.endsWith("/v1/auth/step-up/totp")) return envelope({ stepUp: true }) as never;
+    return envelope({ applications: [], nextCursor: null }) as never;
+  };
+  const client = new VerifyClient({ fetchFn, now: () => at });
+  return { client, calls, advance: (ms: number) => (at += ms), at: () => at };
+}
+
+const queueCalls = (calls: Call[]) => calls.filter((call) => call.url.includes("/v1/admin/verification/applications?"));
+
+test("a refresh held open across a sign-in can never act under the old identity", async () => {
+  const held = gate();
+  let refreshes = 0;
+  const h = raceHarness(async (call) => {
+    if (call.url.endsWith("/v1/sessions/refresh")) {
+      refreshes += 1;
+      if (refreshes === 1) await held.promise;
+    }
+    return undefined;
+  });
+  await h.client.signIn("a@example.invalid", "fixture-password");
+  h.advance(40 * 1000); // A's access token is inside the refresh skew.
+  const reading = h.client.listApplications();
+  const reviewer = await h.client.signIn("b@example.invalid", "fixture-password");
+  assert.equal(reviewer.accountId, "acct-b");
+  held.release();
+  await assert.rejects(reading, StaleSessionError);
+  assert.equal(h.client.account?.accountId, "acct-b");
+  await h.client.listApplications();
+  assert.equal(queueCalls(h.calls).at(-1)?.headers.Authorization, "Bearer access-b", "B's screen, B's token");
+});
+
+test("a slow sign-out revocation can never wipe the session signed in after it", async () => {
+  const held = gate();
+  let deletes = 0;
+  const h = raceHarness(async (call) => {
+    if (call.method === "DELETE") {
+      deletes += 1;
+      if (deletes === 1) await held.promise;
+    }
+    return undefined;
+  });
+  await h.client.signIn("a@example.invalid", "fixture-password");
+  const signingOut = h.client.signOut();
+  assert.equal(h.client.signedIn, false, "cleared locally at once");
+  await h.client.signIn("b@example.invalid", "fixture-password");
+  held.release();
+  assert.deepEqual(await signingOut, { revocationConfirmed: true });
+  assert.equal(h.client.account?.accountId, "acct-b");
+  await h.client.listApplications();
+  assert.equal(queueCalls(h.calls).at(-1)?.headers.Authorization, "Bearer access-b");
+});
+
+test("a decision or step-up that answers after the session ended paints nothing", async () => {
+  const heldTransition = gate();
+  const heldStepUp = gate();
+  const h = raceHarness(async (call) => {
+    if (call.url.includes("/transitions")) await heldTransition.promise;
+    if (call.url.endsWith("/v1/auth/step-up/totp")) await heldStepUp.promise;
+    return undefined;
+  });
+  await h.client.signIn("a@example.invalid", "fixture-password");
+  const deciding = h.client.transition({
+    applicationId: "application-fixture-1",
+    action: "start_review",
+    expectedRevision: 1,
+    reason: "",
+  });
+  // The timeout path: the screen clears, the client wipes, B signs in.
+  h.client.wipe();
+  await h.client.signIn("b@example.invalid", "fixture-password");
+  heldTransition.release();
+  await assert.rejects(deciding, StaleSessionError);
+  assert.equal(h.client.account?.accountId, "acct-b");
+
+  const signedInAt = h.client.sessionClock?.recentAuthenticationAt;
+  const steppingUp = h.client.stepUpWithTotp("123456");
+  h.client.wipe();
+  await h.client.signIn("b@example.invalid", "fixture-password");
+  h.advance(5 * 1000);
+  heldStepUp.release();
+  await assert.rejects(steppingUp, StaleSessionError);
+  assert.equal(h.client.sessionClock?.recentAuthenticationAt, signedInAt, "a stale code marks no clock");
+});
+
+test("a stale 403 cannot wipe a new session, and a superseded sign-in adopts nothing", async () => {
+  const heldRead = gate();
+  let reads = 0;
+  const h = raceHarness(async (call) => {
+    if (call.url.includes("/v1/admin/verification/applications?")) {
+      reads += 1;
+      if (reads === 1) {
+        await heldRead.promise;
+        return failure(403, "FORBIDDEN");
+      }
+    }
+    return undefined;
+  });
+  await h.client.signIn("a@example.invalid", "fixture-password");
+  const reading = h.client.listApplications();
+  await h.client.signIn("b@example.invalid", "fixture-password");
+  heldRead.release();
+  await assert.rejects(reading, StaleSessionError);
+  assert.equal(h.client.account?.accountId, "acct-b", "the stale 403 wiped nobody");
+
+  const heldSignIn = gate();
+  const racing = raceHarness(async (call) => {
+    if (call.url.endsWith("/v1/sessions") && (call.body as { email: string }).email === "a@example.invalid") {
+      await heldSignIn.promise;
+    }
+    return undefined;
+  });
+  const first = racing.client.signIn("a@example.invalid", "fixture-password");
+  await racing.client.signIn("b@example.invalid", "fixture-password");
+  heldSignIn.release();
+  await assert.rejects(first, StaleSessionError);
+  assert.equal(racing.client.account?.accountId, "acct-b");
+});
+
+test("activity never revives an expired session, idle or absolute", async () => {
+  const h = await signedIn(() => envelope({ applications: [], nextCursor: null }));
+  h.advance(IDLE_TIMEOUT_MS - 1000);
+  assert.equal(h.client.touch(), null, "alive activity still moves the idle clock");
+  h.advance(IDLE_TIMEOUT_MS);
+  const lastActivity = h.client.sessionClock?.lastActivityAt;
+  assert.equal(h.client.touch(), "idle", "the first input after sleep reports the expiry");
+  assert.equal(h.client.sessionClock?.lastActivityAt, lastActivity, "and erases nothing");
+  assert.equal(h.client.expiry(), "idle");
+  await assert.rejects(() => h.client.listApplications(), (error: unknown) => error instanceof ApiError && error.code === "SESSION_EXPIRED");
+
+  const absolute = await signedIn(() => envelope({ applications: [], nextCursor: null }));
+  absolute.advance(ABSOLUTE_TIMEOUT_MS);
+  assert.equal(absolute.client.touch(), "absolute");
+  assert.equal(absolute.client.expiry(), "absolute");
+});
+
+test("a request in flight while the clock runs out returns no applicant data", async () => {
+  const held = gate();
+  const h = raceHarness(async (call) => {
+    if (call.url.includes("/v1/admin/verification/applications?")) await held.promise;
+    return undefined;
+  });
+  await h.client.signIn("b@example.invalid", "fixture-password");
+  const reading = h.client.listApplications();
+  h.advance(IDLE_TIMEOUT_MS + 1000); // No timer fired: the tab was asleep.
+  held.release();
+  await assert.rejects(reading, (error: unknown) => error instanceof ApiError && error.code === "SESSION_EXPIRED");
+  assert.equal(h.client.signedIn, false);
+});
+
+test("ambiguous decision failures are outcome unknown, never not applied", () => {
+  const ambiguous: unknown[] = [
+    new ApiError(0, "NETWORK_ERROR", "offline"),
+    new ApiError(500, "SERVER_ERROR", "stack"),
+    new ApiError(502, "BAD_GATEWAY", "gateway"),
+    new ApiError(408, "REQUEST_TIMEOUT", "slow"),
+    new ApiError(418, "SOMETHING_NEW", "new"),
+    new ContractError("a decision result"),
+    new Error("boom"),
+    "boom",
+  ];
+  for (const error of ambiguous) {
+    const classified = classifyTransitionError(error);
+    assert.equal(classified.outcomeUnknown, true, String(error));
+    assert.match(classified.message, /whether the decision was applied is unknown/);
+    assert.match(classified.message, /Do not simply confirm it again/);
+    assert.doesNotMatch(classified.message, /nothing was (changed|applied)/i);
+  }
+  // Only the known 4xx answers prove the server refused the decision.
+  const refused: unknown[] = [
+    new ApiError(401, "STEP_UP_REQUIRED", "recent"),
+    new ApiError(401, "UNAUTHENTICATED", "no"),
+    new ApiError(403, "FORBIDDEN", "no"),
+    new ApiError(404, "NOT_FOUND", "no"),
+    new ApiError(409, "CONFLICT", "stale"),
+    new ApiError(400, "VALIDATION_FAILED", "bad reason"),
+    new ApiError(429, "RATE_LIMITED", "slow", { retryAfterSeconds: 30 }),
+  ];
+  for (const error of refused) {
+    assert.equal(classifyTransitionError(error).outcomeUnknown, false, String(error));
+  }
+  // The shared copy makes no change claim either, and a conflict no longer
+  // claims the latest version is shown before the reload has happened.
+  for (const error of ambiguous) {
+    assert.doesNotMatch(classifyError(error).message, /nothing was changed/i, String(error));
+  }
+  assert.doesNotMatch(classifyError(new ApiError(409, "CONFLICT", "stale")).message, /shown now/);
+});
+
+test("an unreadable 200 decision result is outcome unknown, because it likely applied", async () => {
+  const h = await signedIn((call) =>
+    call.url.includes("/transitions") ? envelope({ application: { revision: "two" } }) : envelope({ applications: [], nextCursor: null }),
+  );
+  const error = await h.client
+    .transition({ applicationId: "application-fixture-1", action: "approve", expectedRevision: 1, reason: "" })
+    .then(() => null, (caught: unknown) => caught);
+  assert.ok(error instanceof ContractError);
+  const classified = classifyTransitionError(error);
+  assert.equal(classified.outcomeUnknown, true);
+  assert.match(classified.message, /could not read the decision result/);
+});
+
+test("the screen disables selection in flight and reloads an unknown outcome", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const app = readFileSync(join(root, "apps", "verify", "src", "App.svelte"), "utf8");
+  // Queue buttons, filters and pager all carry the in-flight guard, and the
+  // functions behind them refuse as well.
+  assert.ok((app.match(/disabled=\{[^}]*deciding \|\| steppingUp[^}]*\}/g) ?? []).length >= 6);
+  assert.match(app, /if \(!options\.internal && \(deciding \|\| steppingUp\)\) return false;/);
+  assert.match(app, /classified\.kind === "conflict" \|\| classified\.outcomeUnknown/);
+  assert.match(app, /Reloading it also failed/);
+  assert.match(app, /isStaleSessionError\(error\)/);
+  // The old statement leaves the screen while a detail loads.
+  assert.match(app, /view = null;\n    detailLoading = true;/);
+});
+
+test("the build assertion refuses a widened connect-src, not just a missing one", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const dir = mkdtempSync(join(tmpdir(), "verify-build-"));
+  try {
+    mkdirSync(join(dir, "assets"));
+    for (const name of ["modula-flower.png", "modula-wordmark.svg", "modula-wordmark-dark.svg"]) {
+      writeFileSync(join(dir, name), "");
+    }
+    writeFileSync(
+      join(dir, "assets", "index.js"),
+      '"/v1/admin/verification/applications /v1/auth/step-up/totp /v1/sessions /v1/accounts/me ' +
+        'Statement review only No documents or evidence are collected https://api.modula.digital";',
+    );
+    const policy =
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; " +
+      "connect-src https://api.modula.digital; base-uri 'none'; form-action 'self'; " +
+      "object-src 'none'; manifest-src 'none'; worker-src 'none'";
+    const page = (csp: string) =>
+      `<!doctype html><html lang="en-GB"><head><meta http-equiv="Content-Security-Policy" content="${csp}">` +
+      `<meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer"></head></html>`;
+    const run = () => spawnSync(process.execPath, [join(root, "scripts", "assert-verify-build.mjs"), dir], { encoding: "utf8" });
+
+    writeFileSync(join(dir, "index.html"), page(policy));
+    assert.equal(run().status, 0, "the exact policy passes");
+    writeFileSync(join(dir, "index.html"), page(policy.replace("connect-src https://api.modula.digital", "connect-src https://api.modula.digital https://evil.example")));
+    const widened = run();
+    assert.equal(widened.status, 1, "an extra connect-src origin fails");
+    assert.match(widened.stderr, /not the exact expected policy/);
+    writeFileSync(join(dir, "index.html"), page(policy).replace("</head>", `<meta http-equiv="Content-Security-Policy" content="default-src *"></head>`));
+    assert.equal(run().status, 1, "a second policy tag fails");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

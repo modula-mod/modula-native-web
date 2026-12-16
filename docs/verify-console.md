@@ -52,7 +52,15 @@ this build rather than shipping to the console.
   comes first, then the screen clears and the server session is revoked
   best-effort. The refresh token is kept in memory so reading survives the
   15-minute access token; it extends neither the console clock nor the
-  server's recent-authentication time.
+  server's recent-authentication time. Activity never revives an expired
+  session: the first input after sleep or a throttled background tab clears
+  the screen. Wheel scrolling counts as activity; reading with no input at
+  all still ends at 10 minutes, on purpose.
+- **One identity at a time.** Every session boundary bumps a generation
+  counter in the client, and the screen sequences its own async work, so a
+  slow refresh, revocation, read, decision or step-up from a dead session
+  can never overwrite, wipe or paint over the session that replaced it.
+  Selection is disabled while a decision or step-up is in flight.
 - **Decisions need recent authentication.** The server wants medium
   authentication within 15 minutes (`verification_review`). It has exactly
   one step-up endpoint, `POST /v1/auth/step-up/totp` — there is no password
@@ -62,13 +70,18 @@ this build rather than shipping to the console.
   self-review tick is cleared.
 - **No replay, no stale writes.** Reads retry once after a refresh; a
   transition is sent once with `expectedRevision`. A 409 reloads the
-  application and says nothing was applied.
+  application and says nothing was applied. An ambiguous decision failure
+  — network, 5xx, an unknown answer, or a result the console could not
+  read — is reported as outcome unknown, never as not applied, and the
+  application and queue are reloaded so the reviewer checks the state and
+  history instead of confirming again. A failed reload is said plainly.
 - **Narrow data.** Response parsers copy only contract fields, so an email or
   account id could not be rendered even if a response one day carried one.
   Requests omit credentials, refuse cache and send no referrer.
 - **A policy in the page.** The built HTML carries a CSP allowing its own
   script, style and images and the API origin only, plus `noindex` and
-  `no-referrer`. No source maps.
+  `no-referrer`. The build assertion compares the whole policy string
+  exactly, so a widened `connect-src` fails. No source maps.
 
 ## What v1 is, plainly
 

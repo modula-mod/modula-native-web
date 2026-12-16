@@ -14,8 +14,16 @@
 //     reaches the screen. Access is the server's `verification:review`
 //     capability on every route; this client grants nothing.
 //   - Reads retry once after a refresh. Decisions never replay themselves:
-//     a transition that meets a 401, a step-up demand or a network failure
-//     is handed back to the reviewer to confirm again.
+//     a transition that meets a 401 or a step-up demand is handed back to
+//     the reviewer, and an ambiguous failure (network, 5xx, unreadable
+//     result) is reported as outcome unknown, never as not applied.
+//   - Every session boundary — wipe, sign-in attempt, sign-out — bumps a
+//     generation counter. Async work captures the generation it started
+//     under and is refused as stale the moment that generation is no
+//     longer current, so a slow refresh, revocation, read, decision or
+//     step-up from a dead session can never overwrite, wipe or paint over
+//     the session that replaced it. The console must never act under a
+//     different identity than it displays.
 //   - Step-up: the server has exactly one step-up endpoint,
 //     POST /v1/auth/step-up/totp (checked live 2026-12-16 in
 //     register-routes.ts at the #550 head — there is no password step-up).
@@ -122,6 +130,20 @@ export function consoleFetch(impl?: typeof fetch): FetchFn {
 
 const ACCESS_SKEW_MS = 30 * 1000;
 
+/** Work that started under a session generation that no longer exists.
+ *  It carries no data and must change nothing: the screen ignores it,
+ *  because whatever replaced that session is what the reviewer sees. */
+export class StaleSessionError extends Error {
+  constructor() {
+    super("That request belonged to a session that has ended.");
+    this.name = "StaleSessionError";
+  }
+}
+
+export function isStaleSessionError(error: unknown): error is StaleSessionError {
+  return error instanceof StaleSessionError;
+}
+
 export class VerifyClient {
   private readonly fetchFn: FetchFn;
   private readonly origin: string;
@@ -130,6 +152,7 @@ export class VerifyClient {
   private reviewer: Reviewer | null = null;
   private clock: SessionClock | null = null;
   private refreshPromise: Promise<Tokens> | null = null;
+  private generation = 0;
 
   constructor(options: { fetchFn?: FetchFn; origin?: string; now?: () => number } = {}) {
     this.fetchFn = options.fetchFn ?? consoleFetch();
@@ -149,165 +172,265 @@ export class VerifyClient {
     return this.clock ? { ...this.clock } : null;
   }
 
+  /** The current session generation, for the screen's own async guards. */
+  get sessionGeneration(): number {
+    return this.generation;
+  }
+
   /** Reviewer activity. It moves the idle clock only — never the absolute
-   *  session end and never the decision window. */
-  touch(): void {
-    if (this.clock) this.clock.lastActivityAt = this.now();
+   *  session end and never the decision window — and only while the
+   *  session is still alive. Background tabs throttle timers and sleep
+   *  suspends them, so the first input after an expired idle period must
+   *  report that expiry, not erase it. Returns the expiry, if any, so
+   *  the screen can clear itself at once. */
+  touch(): "idle" | "absolute" | null {
+    if (!this.clock) return null;
+    const expired = sessionExpiry(this.clock, this.now());
+    if (expired) return expired;
+    this.clock.lastActivityAt = this.now();
+    return null;
   }
 
   expiry(): "idle" | "absolute" | null {
     return this.clock ? sessionExpiry(this.clock, this.now()) : null;
   }
 
-  /** Drop everything, synchronously. The screen clears its own state too. */
+  /** Drop everything, synchronously, and invalidate every request still
+   *  in flight under the dead session. The screen clears its own state
+   *  too. */
   wipe(): void {
+    this.generation += 1;
     this.tokens = null;
     this.reviewer = null;
     this.clock = null;
     this.refreshPromise = null;
   }
 
+  /** Refuse work from a dead generation before it can touch any state. */
+  private assertGeneration(generation: number): void {
+    if (generation !== this.generation) throw new StaleSessionError();
+  }
+
+  /** Generation plus console clock: a request that was in flight while
+   *  the idle or absolute limit passed returns no applicant data and
+   *  revives nothing, even if no timer fired in between. */
+  private assertLiveSession(generation: number): void {
+    this.assertGeneration(generation);
+    if (this.clock && sessionExpiry(this.clock, this.now())) {
+      this.wipe();
+      throw new ApiError(401, "SESSION_EXPIRED", "Your console session ended. Sign in again to continue.");
+    }
+  }
+
   private url(path: string): string {
     return `${this.origin}${path}`;
   }
 
-  private async request(path: string, init: { method: string; token?: string; body?: unknown }): Promise<unknown> {
+  /** One request under one generation. If that generation ends while the
+   *  request is in flight — timeout, sign-out, a new sign-in — the answer
+   *  is refused as stale whether it succeeded or failed, and a stale 403
+   *  can never wipe the session that replaced it. */
+  private async request(
+    path: string,
+    init: { method: string; token?: string; body?: unknown },
+    generation: number,
+  ): Promise<unknown> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (init.token) headers.Authorization = `Bearer ${init.token}`;
     if (init.body !== undefined) headers["Content-Type"] = "application/json";
+    let value: unknown;
     try {
-      return await requestJson<unknown>(this.fetchFn, this.url(path), {
+      value = await requestJson<unknown>(this.fetchFn, this.url(path), {
         method: init.method,
         headers,
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
       });
     } catch (error) {
+      this.assertGeneration(generation);
       // The server said this account may not review. Nothing it was shown
       // stays in memory on the strength of an earlier answer.
       if (error instanceof ApiError && (error.status === 403 || error.code === "FORBIDDEN")) this.wipe();
       throw error;
     }
+    this.assertGeneration(generation);
+    return value;
   }
 
-  /** Fresh sign-in. Also the password route back into the decision window:
-   *  a new session is adopted only once the account is confirmed, the old
-   *  session is revoked best-effort, and a failed attempt leaves the
-   *  reading session exactly as it was. */
+  /** Revoke one captured server session without reading or writing any
+   *  current client state, so a slow revocation can neither wipe nor
+   *  revive whatever session exists by the time it answers. */
+  private async revokeCaptured(tokens: Tokens): Promise<void> {
+    let accessToken = tokens.accessToken;
+    if (Date.parse(tokens.accessExpiresAt) - this.now() <= ACCESS_SKEW_MS) {
+      const fresh = parseTokens(
+        await requestJson<unknown>(this.fetchFn, this.url("/v1/sessions/refresh"), {
+          method: "POST",
+          headers: { Accept: "application/json", "Content-Type": "application/json" },
+          body: JSON.stringify({ refreshToken: tokens.refreshToken }),
+        }),
+      );
+      if (fresh.sessionId !== tokens.sessionId) {
+        throw new ApiError(401, "UNAUTHENTICATED", "Your session ended. Sign in again to continue.");
+      }
+      accessToken = fresh.accessToken;
+    }
+    await requestJson<unknown>(this.fetchFn, this.url("/v1/sessions/current"), {
+      method: "DELETE",
+      headers: { Accept: "application/json", Authorization: `Bearer ${accessToken}` },
+    });
+  }
+
+  /** Fresh sign-in. Also the password route back into the decision window.
+   *  Starting an attempt bumps the generation, so anything still in
+   *  flight under the previous session — or a previous attempt — is
+   *  stale and can never adopt tokens over this one. A new session is
+   *  adopted only once the account is confirmed and the old session is
+   *  revoked best-effort. A failed attempt otherwise leaves the reading
+   *  session in place, with one deliberate exception: a 403 in request()
+   *  wipes it, because the server has just said this account may not
+   *  review and nothing it was shown should stay on an earlier answer. */
   async signIn(email: string, password: string): Promise<Reviewer> {
+    this.generation += 1;
+    this.refreshPromise = null;
+    const generation = this.generation;
     const issued = parseTokens(
-      await this.request("/v1/sessions", { method: "POST", body: { email: email.trim(), password } }),
+      await this.request("/v1/sessions", { method: "POST", body: { email: email.trim(), password } }, generation),
     );
     const account = parseReviewer(
-      await this.request("/v1/accounts/me", { method: "GET", token: issued.accessToken }),
+      await this.request("/v1/accounts/me", { method: "GET", token: issued.accessToken }, generation),
     );
     if (account.status !== "active") {
       throw new ApiError(401, "UNAUTHENTICATED", "Your session ended. Sign in again to continue.");
     }
+    this.assertGeneration(generation);
     const previous = this.tokens;
     const at = this.now();
+    const reviewer = { accountId: account.accountId, primaryHandle: account.primaryHandle, displayName: account.displayName };
     this.tokens = issued;
-    this.reviewer = { accountId: account.accountId, primaryHandle: account.primaryHandle, displayName: account.displayName };
+    this.reviewer = reviewer;
     this.clock = { signedInAt: at, lastActivityAt: at, recentAuthenticationAt: at };
     this.refreshPromise = null;
     if (previous && previous.sessionId !== issued.sessionId) {
-      // Best effort: the reviewer should not be left holding two live
-      // console sessions because they re-authenticated to make a decision.
+      // Best effort, on the captured old tokens only: the reviewer should
+      // not be left holding two live console sessions because they
+      // re-authenticated to make a decision.
       try {
-        await requestJson<unknown>(this.fetchFn, this.url("/v1/sessions/current"), {
-          method: "DELETE",
-          headers: { Accept: "application/json", Authorization: `Bearer ${previous.accessToken}` },
-        });
+        await this.revokeCaptured(previous);
       } catch {
         // An expired or already-revoked old session needs no rescue, and a
         // network failure here must not undo a good sign-in.
       }
     }
-    return this.reviewer;
+    // A sign-out, timeout or newer sign-in during that revocation wins:
+    // this attempt must not hand its reviewer to the screen.
+    this.assertLiveSession(generation);
+    return reviewer;
   }
 
-  /** Revoke server-side when we can, clear locally always. */
+  /** Clear locally at once, then revoke the captured session server-side
+   *  when we can. Wiping first bumps the generation, so a slow revocation
+   *  can never wipe a session signed in after it, and the revocation
+   *  itself touches no current state. */
   async signOut(): Promise<{ revocationConfirmed: boolean }> {
-    if (!this.tokens) {
-      this.wipe();
-      return { revocationConfirmed: true };
-    }
-    let confirmed = false;
+    const captured = this.tokens;
+    this.wipe();
+    if (!captured) return { revocationConfirmed: true };
     try {
-      const token = await this.accessToken({ ignoreConsoleClock: true });
-      await this.request("/v1/sessions/current", { method: "DELETE", token });
-      confirmed = true;
+      await this.revokeCaptured(captured);
+      return { revocationConfirmed: true };
     } catch (error) {
       // Already unauthenticated is the same end state as revoked.
-      confirmed = error instanceof ApiError && error.status === 401 && error.code !== "STEP_UP_REQUIRED";
-    } finally {
-      this.wipe();
+      return {
+        revocationConfirmed: error instanceof ApiError && error.status === 401 && error.code !== "STEP_UP_REQUIRED",
+      };
     }
-    return { revocationConfirmed: confirmed };
   }
 
-  private requireSession(): { tokens: Tokens; clock: SessionClock } {
+  private requireSession(generation: number): { tokens: Tokens; clock: SessionClock } {
+    this.assertGeneration(generation);
     if (!this.tokens || !this.clock) {
       throw new ApiError(401, "UNAUTHENTICATED", "Your session ended. Sign in again to continue.");
     }
     return { tokens: this.tokens, clock: this.clock };
   }
 
-  private async refreshTokens(): Promise<Tokens> {
+  private async refreshTokens(generation: number): Promise<Tokens> {
+    this.assertGeneration(generation);
     if (this.refreshPromise) return this.refreshPromise;
-    const { tokens } = this.requireSession();
+    const { tokens } = this.requireSession(generation);
     if (Date.parse(tokens.refreshExpiresAt) <= this.now()) {
       this.wipe();
       throw new ApiError(401, "UNAUTHENTICATED", "Your session ended. Sign in again to continue.");
     }
-    this.refreshPromise = this.request("/v1/sessions/refresh", {
-      method: "POST",
-      body: { refreshToken: tokens.refreshToken },
-    })
+    const promise: Promise<Tokens> = this.request(
+      "/v1/sessions/refresh",
+      { method: "POST", body: { refreshToken: tokens.refreshToken } },
+      generation,
+    )
       .then((value) => {
+        // request() already refused a dead generation; the clock may
+        // still have run out while the refresh was in flight.
+        this.assertLiveSession(generation);
         const fresh = parseTokens(value);
         // Rotation keeps the same server session. If that ever stops being
         // true, the decision window this console shows would be a guess, so
         // end the session rather than present one.
         if (fresh.sessionId !== tokens.sessionId) {
-          this.wipe();
+          // The catch below wipes on this definitive 401.
           throw new ApiError(401, "UNAUTHENTICATED", "Your session ended. Sign in again to continue.");
         }
         this.tokens = fresh;
         return fresh;
       })
       .catch((error: unknown) => {
+        if (isStaleSessionError(error)) throw error;
+        // assertLiveSession already wiped this session for its clock.
+        if (error instanceof ApiError && error.code === "SESSION_EXPIRED") throw error;
+        this.assertGeneration(generation);
         // Only a definitive refusal discards the only copy of the tokens; a
         // network moment or a 5xx keeps them.
         if (error instanceof ApiError && error.status === 401 && error.code !== "STEP_UP_REQUIRED") this.wipe();
         throw error;
       })
       .finally(() => {
-        this.refreshPromise = null;
+        // Only this promise may clear the slot; a newer session may
+        // already have its own refresh in flight there.
+        if (this.refreshPromise === promise) this.refreshPromise = null;
       });
-    return this.refreshPromise;
+    this.refreshPromise = promise;
+    return promise;
   }
 
-  private async accessToken(options: { ignoreConsoleClock?: boolean } = {}): Promise<string> {
-    const { tokens, clock } = this.requireSession();
-    if (!options.ignoreConsoleClock && sessionExpiry(clock, this.now())) {
+  private async accessToken(generation: number): Promise<string> {
+    const { tokens, clock } = this.requireSession(generation);
+    if (sessionExpiry(clock, this.now())) {
       this.wipe();
       throw new ApiError(401, "SESSION_EXPIRED", "Your console session ended. Sign in again to continue.");
     }
     if (Date.parse(tokens.accessExpiresAt) - this.now() > ACCESS_SKEW_MS) return tokens.accessToken;
-    return (await this.refreshTokens()).accessToken;
+    const fresh = await this.refreshTokens(generation);
+    this.assertLiveSession(generation);
+    return fresh.accessToken;
   }
 
   /** A read: one refresh and one retry on a plain 401, because reading the
-   *  queue twice changes nothing. */
+   *  queue twice changes nothing. The retry stays under the generation
+   *  the read started in, so it can never re-read under a new identity. */
   private async read(path: string): Promise<unknown> {
-    const token = await this.accessToken();
+    const generation = this.generation;
+    const token = await this.accessToken(generation);
     try {
-      return await this.request(path, { method: "GET", token });
+      const value = await this.request(path, { method: "GET", token }, generation);
+      this.assertLiveSession(generation);
+      return value;
     } catch (error) {
+      if (isStaleSessionError(error)) throw error;
       if (!(error instanceof ApiError) || error.status !== 401 || error.code === "STEP_UP_REQUIRED") throw error;
-      if (!this.tokens) throw error;
-      const fresh = await this.refreshTokens();
-      return this.request(path, { method: "GET", token: fresh.accessToken });
+      if (error.code === "SESSION_EXPIRED" || !this.tokens) throw error;
+      const fresh = await this.refreshTokens(generation);
+      const value = await this.request(path, { method: "GET", token: fresh.accessToken }, generation);
+      this.assertLiveSession(generation);
+      return value;
     }
   }
 
@@ -329,8 +452,10 @@ export class VerifyClient {
     );
   }
 
-  /** One decision, sent once. Whatever the server answers — applied, stale
-   *  revision, step-up required — is what the reviewer is shown. */
+  /** One decision, sent once, under the generation it started in.
+   *  Whatever the server answers — applied, stale revision, step-up
+   *  required — is what the reviewer is shown; if the session ended in
+   *  flight the answer is stale and paints nothing. */
   async transition(input: {
     applicationId: string;
     action: ReviewAction;
@@ -338,21 +463,33 @@ export class VerifyClient {
     reason: string;
     reverificationDueAt?: string | null;
   }): Promise<ApplicationDetail> {
-    const token = await this.accessToken();
+    const generation = this.generation;
+    const token = await this.accessToken(generation);
     const value = await this.request(
       `/v1/admin/verification/applications/${encodeURIComponent(input.applicationId)}/transitions`,
       { method: "POST", token, body: buildTransitionBody(input) },
+      generation,
     );
+    // An expired clock returns no applicant data; touch() would refuse
+    // to revive it in any case.
+    this.assertLiveSession(generation);
     this.touch();
     return parseTransitionResult(value);
   }
 
   /** The server's only step-up endpoint. A correct code marks this session
    *  recently authenticated (strong); it does not extend the console's
-   *  60-minute end. */
+   *  60-minute end, and a code that answers after the session ended or
+   *  expired marks nothing at all. */
   async stepUpWithTotp(code: string): Promise<void> {
-    const token = await this.accessToken();
-    await this.request("/v1/auth/step-up/totp", { method: "POST", token, body: { code: code.replace(/\s+/g, "") } });
+    const generation = this.generation;
+    const token = await this.accessToken(generation);
+    await this.request(
+      "/v1/auth/step-up/totp",
+      { method: "POST", token, body: { code: code.replace(/\s+/g, "") } },
+      generation,
+    );
+    this.assertLiveSession(generation);
     if (this.clock) {
       const at = this.now();
       this.clock.recentAuthenticationAt = at;

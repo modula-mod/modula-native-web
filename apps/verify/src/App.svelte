@@ -12,7 +12,7 @@
   // screen says so wherever a reviewer might otherwise assume otherwise.
   import { onMount, tick } from "svelte";
   import Brand from "./Brand.svelte";
-  import { VerifyClient, type Reviewer } from "./client";
+  import { VerifyClient, isStaleSessionError, type Reviewer } from "./client";
   import {
     ACTION_META,
     REASON_MAX_LENGTH,
@@ -20,6 +20,7 @@
     VERIFICATION_STATES,
     actionsFor,
     classifyError,
+    classifyTransitionError,
     decisionWindowRemainingMs,
     displayHandle,
     formatDate,
@@ -80,10 +81,18 @@
   let reauthPassword = $state("");
   let steppingUp = $state(false);
 
-  // Late answers must not paint over a newer queue, a newer application, or
-  // a screen that has been cleared.
+  // Late answers must not paint over a newer queue, a newer application, a
+  // newer session, or a screen that has been cleared. The client refuses
+  // requests from a dead session generation outright; these sequences are
+  // the screen's half — every async path captures the ones it started
+  // under and changes nothing if they have moved, including in finally
+  // blocks, where an old decision must never re-enable a new one's button.
+  let sessionSeq = 0;
   let queueSeq = 0;
   let detailSeq = 0;
+  let decisionSeq = 0;
+  let stepUpSeq = 0;
+  let signInSeq = 0;
 
   let windowMs = $derived.by(() => {
     const clock = client.sessionClock;
@@ -116,8 +125,11 @@
   }
 
   function clearData() {
+    sessionSeq += 1;
     queueSeq += 1;
     detailSeq += 1;
+    decisionSeq += 1;
+    stepUpSeq += 1;
     filter = "pending";
     items = [];
     cursors = [null];
@@ -140,6 +152,7 @@
    *  server session is revoked or has already been dropped. */
   function clearScreen(message: string) {
     clearData();
+    signInSeq += 1;
     reviewer = null;
     signInEmail = "";
     signInPassword = "";
@@ -148,7 +161,8 @@
   }
 
   /** Classify an error and, when it ends the session, clear the screen
-   *  before returning it. */
+   *  before returning it. Stale-session errors never reach here: they
+   *  belong to a session that no longer exists and change nothing. */
   function report(error: unknown) {
     const classified = classifyError(error);
     if (classified.wipesSession) {
@@ -158,23 +172,36 @@
     return classified;
   }
 
+  function endSessionForExpiry(reason: "idle" | "absolute") {
+    if (!reviewer) return;
+    clearScreen(sessionExpiryMessage(reason));
+    void client.signOut();
+  }
+
   onMount(() => {
     const timer = window.setInterval(() => {
       nowMs = Date.now();
       if (!reviewer) return;
       const expiry = client.expiry();
-      if (expiry) {
-        clearScreen(sessionExpiryMessage(expiry));
-        void client.signOut();
-      }
+      if (expiry) endSessionForExpiry(expiry);
     }, 1000);
-    const activity = () => client.touch();
+    // touch() refuses to revive an expired session, so the first input
+    // after sleep or a throttled background tab clears the screen instead
+    // of erasing the idle period. Wheel scrolling is reviewer activity;
+    // reading with no input at all still ends at 10 minutes, on purpose.
+    const activity = () => {
+      if (!reviewer) return;
+      const expiry = client.touch();
+      if (expiry) endSessionForExpiry(expiry);
+    };
     window.addEventListener("pointerdown", activity);
     window.addEventListener("keydown", activity);
+    window.addEventListener("wheel", activity, { passive: true });
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("pointerdown", activity);
       window.removeEventListener("keydown", activity);
+      window.removeEventListener("wheel", activity);
     };
   });
 
@@ -192,31 +219,42 @@
       signInError = "Enter your password.";
       return;
     }
+    const seq = ++signInSeq;
+    sessionSeq += 1;
+    const session = sessionSeq;
     signingIn = true;
     signInError = "";
     try {
-      reviewer = await client.signIn(email, password);
+      const next = await client.signIn(email, password);
+      if (seq !== signInSeq || session !== sessionSeq) return;
+      reviewer = next;
       signInEmail = email;
       nowMs = Date.now();
       await loadQueue(0);
     } catch (error) {
+      if (isStaleSessionError(error) || seq !== signInSeq || session !== sessionSeq) return;
       client.wipe();
       reviewer = null;
       signInError = signInProblem(error);
     } finally {
-      signingIn = false;
+      if (seq === signInSeq) signingIn = false;
     }
   }
 
   async function signOut() {
     clearScreen("");
+    const session = sessionSeq;
     const result = await client.signOut();
+    // Someone may already be signing in again; a slow revocation must
+    // not write over their screen, let alone their session.
+    if (session !== sessionSeq || reviewer) return;
     signInError = result.revocationConfirmed
       ? "Signed out. The console held nothing back."
       : "Signed out here. Server revocation could not be confirmed, so that session ends at its own expiry.";
   }
 
-  async function loadQueue(page: number) {
+  async function loadQueue(page: number): Promise<boolean> {
+    const session = sessionSeq;
     const seq = ++queueSeq;
     queueLoading = true;
     queueError = "";
@@ -225,21 +263,28 @@
         state: filter === "all" ? null : filter,
         cursor: cursors[page] ?? null,
       });
-      if (seq !== queueSeq || !reviewer) return;
+      if (seq !== queueSeq || session !== sessionSeq || !reviewer) return false;
       items = result.applications;
       nextCursor = result.nextCursor;
       pageIndex = page;
       queueLoaded = true;
+      return true;
     } catch (error) {
-      if (seq !== queueSeq) return;
+      if (isStaleSessionError(error) || seq !== queueSeq || session !== sessionSeq) return false;
       const classified = report(error);
       if (!classified.wipesSession) queueError = classified.message;
+      return false;
     } finally {
       if (seq === queueSeq) queueLoading = false;
     }
   }
 
+  // Selection is disabled while a decision or step-up is in flight, in the
+  // buttons and again here, so a late answer can never be aimed at a
+  // different application than the one it was sent for. Internal reloads
+  // after a decision are the one exception, and they say so.
   async function chooseFilter(next: Filter) {
+    if (deciding || steppingUp) return;
     if (next === filter && queueLoaded) return;
     filter = next;
     cursors = [null];
@@ -251,47 +296,61 @@
   }
 
   async function nextPage() {
-    if (!nextCursor || queueLoading) return;
+    if (!nextCursor || queueLoading || deciding || steppingUp) return;
     cursors = [...cursors.slice(0, pageIndex + 1), nextCursor];
     await loadQueue(pageIndex + 1);
   }
 
   async function previousPage() {
-    if (pageIndex === 0 || queueLoading) return;
+    if (pageIndex === 0 || queueLoading || deciding || steppingUp) return;
     await loadQueue(pageIndex - 1);
   }
 
-  async function openApplication(applicationId: string, options: { keepNotice?: boolean } = {}) {
+  async function openApplication(
+    applicationId: string,
+    options: { keepNotice?: boolean; internal?: boolean } = {},
+  ): Promise<boolean> {
+    if (!options.internal && (deciding || steppingUp)) return false;
+    const session = sessionSeq;
     const seq = ++detailSeq;
     selectedId = applicationId;
+    // The old statement leaves the screen at once: a loading cue, never
+    // the previous applicant under a new selection.
+    view = null;
     detailLoading = true;
     detailError = "";
     if (!options.keepNotice) notice = "";
     clearDecision();
     try {
       const result = await client.application(applicationId);
-      if (seq !== detailSeq || !reviewer) return;
+      if (seq !== detailSeq || session !== sessionSeq || !reviewer) return false;
       view = result;
+      return true;
     } catch (error) {
-      if (seq !== detailSeq) return;
+      if (isStaleSessionError(error) || seq !== detailSeq || session !== sessionSeq) return false;
       const classified = report(error);
-      if (classified.wipesSession) return;
+      if (classified.wipesSession) return false;
       view = null;
       detailError = classified.message;
       if (classified.kind === "not-found") {
         selectedId = null;
         await loadQueue(pageIndex);
       }
+      return false;
     } finally {
       if (seq === detailSeq) detailLoading = false;
     }
   }
 
   async function beginDecision(action: ReviewAction) {
+    if (deciding || steppingUp) return;
+    const session = sessionSeq;
+    const detail = detailSeq;
     clearDecision();
     pendingAction = action;
     notice = "";
     await tick();
+    if (session !== sessionSeq || detail !== detailSeq) return;
     decisionHeading?.focus();
   }
 
@@ -304,7 +363,7 @@
   }
 
   async function confirmDecision() {
-    if (!view || !pendingAction || deciding) return;
+    if (!view || !pendingAction || deciding || steppingUp) return;
     const application = view.application;
     const action = pendingAction;
     const problem = transitionProblem({
@@ -319,6 +378,9 @@
       decisionError = problem;
       return;
     }
+    const session = sessionSeq;
+    const detail = detailSeq;
+    const seq = ++decisionSeq;
     deciding = true;
     decisionError = "";
     try {
@@ -329,13 +391,23 @@
         reason,
         reverificationDueAt: dueIso(),
       });
+      // The client already refused a dead session; a cleared screen or a
+      // different application means this answer paints nothing here.
+      if (session !== sessionSeq || detail !== detailSeq || !reviewer) return;
       clearDecision();
       notice = `${ACTION_META[action].label} applied. ${displayHandle(updated.handle)} is now ${STATE_LABELS[updated.state].toLowerCase()}, revision ${updated.revision}.`;
-      await openApplication(updated.applicationId, { keepNotice: true });
-      if (reviewer) await loadQueue(pageIndex);
+      await openApplication(updated.applicationId, { keepNotice: true, internal: true });
+      if (session !== sessionSeq || !reviewer) return;
+      await loadQueue(pageIndex);
     } catch (error) {
-      const classified = report(error);
-      if (classified.wipesSession) return;
+      if (isStaleSessionError(error) || session !== sessionSeq) return;
+      const classified = classifyTransitionError(error);
+      if (classified.wipesSession) {
+        client.wipe();
+        clearScreen(classified.message);
+        return;
+      }
+      if (detail !== detailSeq || !reviewer) return;
       if (classified.kind === "step-up") {
         // Nothing was applied and nothing will be replayed. The reason stays
         // so the reviewer does not retype it; the self-review tick does not,
@@ -343,23 +415,33 @@
         stepUpOpen = true;
         selfReviewConfirmed = false;
         decisionError = classified.message;
-      } else if (classified.kind === "conflict") {
+      } else if (classified.kind === "conflict" || classified.outcomeUnknown) {
+        // A conflict definitively applied nothing; an ambiguous failure
+        // may have applied the decision. Either way the prepared decision
+        // is discarded and the application is reloaded to establish the
+        // truth — and a failed reload is said plainly, never papered over
+        // with a claim that the latest version is shown.
         clearDecision();
-        detailError = classified.message;
-        await openApplication(application.applicationId, { keepNotice: true });
-        detailError = classified.message;
-        if (reviewer) await loadQueue(pageIndex);
+        const reloaded = await openApplication(application.applicationId, { keepNotice: true, internal: true });
+        if (session !== sessionSeq || !reviewer) return;
+        detailError = reloaded
+          ? `${classified.message} The latest version is shown now — read it again before deciding.`
+          : `${classified.message} Reloading it also failed: ${detailError || "the application could not be reloaded."} Reload before deciding anything.`;
+        await loadQueue(pageIndex);
       } else if (classified.kind === "not-found") {
         clearDecision();
         view = null;
         selectedId = null;
+        detailSeq += 1;
         detailError = classified.message;
-        await loadQueue(pageIndex);
+        const queueReloaded = await loadQueue(pageIndex);
+        if (session !== sessionSeq || !reviewer) return;
+        if (queueReloaded) detailError = `${classified.message} The queue has been reloaded.`;
       } else {
         decisionError = classified.message;
       }
     } finally {
-      deciding = false;
+      if (seq === decisionSeq) deciding = false;
     }
   }
 
@@ -375,29 +457,37 @@
 
   async function submitTotp(event: SubmitEvent) {
     event.preventDefault();
-    if (steppingUp) return;
+    if (steppingUp || deciding) return;
     const code = totpCode.replace(/\s+/g, "");
     if (!/^\d{6}$/.test(code)) {
       stepUpError = "Enter the six-digit code from your authenticator app.";
       return;
     }
+    const session = sessionSeq;
+    const detail = detailSeq;
+    const seq = ++stepUpSeq;
     steppingUp = true;
     stepUpError = "";
     try {
       await client.stepUpWithTotp(code);
+      if (session !== sessionSeq || detail !== detailSeq || !reviewer) return;
       stepUpDone();
     } catch (error) {
+      if (isStaleSessionError(error) || session !== sessionSeq) return;
       const classified = report(error);
-      if (!classified.wipesSession) stepUpError = classified.message;
+      if (classified.wipesSession || detail !== detailSeq) return;
+      stepUpError = classified.message;
     } finally {
-      steppingUp = false;
-      totpCode = "";
+      if (seq === stepUpSeq) {
+        steppingUp = false;
+        totpCode = "";
+      }
     }
   }
 
   async function submitReauth(event: SubmitEvent) {
     event.preventDefault();
-    if (steppingUp || !reviewer) return;
+    if (steppingUp || deciding || !reviewer) return;
     const password = reauthPassword;
     reauthPassword = "";
     if (!password) {
@@ -405,10 +495,17 @@
       return;
     }
     const before = reviewer;
+    const detail = detailSeq;
+    const seq = ++stepUpSeq;
+    // A re-authentication is a new session, so anything still in flight
+    // under the old one — queue, detail, decision — is finished here too.
+    sessionSeq += 1;
+    const session = sessionSeq;
     steppingUp = true;
     stepUpError = "";
     try {
       const next = await client.signIn(signInEmail, password);
+      if (session !== sessionSeq) return;
       if (next.accountId !== before.accountId) {
         // A different reviewer never inherits the last one's screen.
         clearData();
@@ -418,16 +515,19 @@
         return;
       }
       reviewer = next;
+      if (detail !== detailSeq) return;
       stepUpDone();
     } catch (error) {
+      if (isStaleSessionError(error) || session !== sessionSeq) return;
       const classified = classifyError(error);
       if (classified.wipesSession && !client.signedIn) {
         clearScreen(classified.message);
         return;
       }
+      if (detail !== detailSeq) return;
       stepUpError = signInProblem(error);
     } finally {
-      steppingUp = false;
+      if (seq === stepUpSeq) steppingUp = false;
     }
   }
 </script>
@@ -512,7 +612,7 @@
             <p class="eyebrow">Queue</p>
             <h2 id="queue-title">Oldest first</h2>
           </div>
-          <button class="button secondary" type="button" onclick={() => loadQueue(pageIndex)} disabled={queueLoading}>
+          <button class="button secondary" type="button" onclick={() => loadQueue(pageIndex)} disabled={queueLoading || deciding || steppingUp}>
             {queueLoading ? "Loading…" : "Reload"}
           </button>
         </div>
@@ -524,6 +624,7 @@
               class:selected={filter === item.id}
               type="button"
               aria-pressed={filter === item.id}
+              disabled={deciding || steppingUp}
               onclick={() => chooseFilter(item.id)}
             >
               {item.label}
@@ -533,7 +634,7 @@
 
         {#if queueError}
           <p class="alert" role="alert">{queueError}</p>
-          <button class="button secondary" type="button" onclick={() => loadQueue(pageIndex)}>Try again</button>
+          <button class="button secondary" type="button" disabled={deciding || steppingUp} onclick={() => loadQueue(pageIndex)}>Try again</button>
         {:else if queueLoading && items.length === 0}
           <p class="empty" role="status">Loading the queue…</p>
         {:else if items.length === 0}
@@ -550,6 +651,7 @@
                   class:selected={selectedId === item.applicationId}
                   type="button"
                   aria-current={selectedId === item.applicationId ? "true" : undefined}
+                  disabled={deciding || steppingUp}
                   onclick={() => openApplication(item.applicationId)}
                 >
                   <span class="application-main">
@@ -569,11 +671,11 @@
         {/if}
 
         <div class="pager">
-          <button class="button secondary" type="button" onclick={previousPage} disabled={pageIndex === 0 || queueLoading}>
+          <button class="button secondary" type="button" onclick={previousPage} disabled={pageIndex === 0 || queueLoading || deciding || steppingUp}>
             Previous
           </button>
           <span aria-live="polite">Page {pageIndex + 1}</span>
-          <button class="button secondary" type="button" onclick={nextPage} disabled={!nextCursor || queueLoading}>
+          <button class="button secondary" type="button" onclick={nextPage} disabled={!nextCursor || queueLoading || deciding || steppingUp}>
             Next
           </button>
         </div>
@@ -660,7 +762,7 @@
                   class:secondary={ACTION_META[action].tone === "neutral"}
                   class:danger={ACTION_META[action].tone === "danger"}
                   type="button"
-                  disabled={application.documentCollectionEnabled || detailLoading}
+                  disabled={application.documentCollectionEnabled || detailLoading || deciding || steppingUp}
                   onclick={() => beginDecision(action)}
                 >
                   {ACTION_META[action].label}
@@ -690,6 +792,7 @@
                   rows="4"
                   maxlength={REASON_MAX_LENGTH}
                   bind:value={reason}
+                  disabled={deciding}
                   aria-describedby="decision-reason-count"
                 ></textarea>
                 <span class="count" id="decision-reason-count">{reason.trim().length} of {REASON_MAX_LENGTH} characters. Stored with the application and its history.</span>
@@ -698,14 +801,14 @@
               {#if meta.allowsReverificationDate}
                 <div class="field">
                   <label for="decision-due">Re-verification due (optional)</label>
-                  <input id="decision-due" type="date" min={tomorrow} bind:value={reverificationDate} />
+                  <input id="decision-due" type="date" min={tomorrow} disabled={deciding} bind:value={reverificationDate} />
                   <span class="count">Leave empty to keep any date already stored.</span>
                 </div>
               {/if}
 
               {#if application.selfApplication}
                 <label class="self-confirm">
-                  <input type="checkbox" bind:checked={selfReviewConfirmed} />
+                  <input type="checkbox" disabled={deciding} bind:checked={selfReviewConfirmed} />
                   <span>
                     I understand this is my own application, that I am reviewing myself, and that the
                     audit history will record it as a self-review.
@@ -771,7 +874,7 @@
                 >
                   {deciding ? "Applying…" : meta.confirmLabel}
                 </button>
-                <button class="button secondary" type="button" disabled={deciding} onclick={clearDecision}>
+                <button class="button secondary" type="button" disabled={deciding || steppingUp} onclick={clearDecision}>
                   Cancel
                 </button>
               </div>
