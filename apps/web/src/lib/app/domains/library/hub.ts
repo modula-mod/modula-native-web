@@ -252,13 +252,26 @@ export const normalizeGubicGameDetail = (v: unknown): GubicGameDetail | null => 
   };
 };
 /** The four listing labels the handler sends, in words; anything else is
- *  omitted rather than printed raw or guessed at. */
-export const gameAvailability = (availability: string): string => ({
-  "available": "Listed as available",
-  "coming-soon": "Coming soon",
-  "unavailable": "Listed, but not available right now",
-  "region-restricted": "Region restricted",
-}[availability] ?? "");
+ *  omitted rather than printed raw or guessed at. A switch, not an object
+ *  lookup, so prototype keys ("toString", "__proto__", ...) in a malformed
+ *  record are omitted too instead of escaping as truthy non-labels. */
+export const gameAvailability = (availability: string): string => {
+  switch (availability) {
+    case "available": return "Listed as available";
+    case "coming-soon": return "Coming soon";
+    case "unavailable": return "Listed, but not available right now";
+    case "region-restricted": return "Region restricted";
+    default: return "";
+  }
+};
+/** The Release row's whole text, or "" when there is nothing readable to
+ *  show: the row is gated on this, so an unparseable published date with no
+ *  version never renders an empty row. */
+export const gameRelease = (d: Pick<GubicGameDetail, "version" | "publishedAt">): string => {
+  const when = d.publishedAt ? achievementWhen(d.publishedAt) : "";
+  return [d.version ? `Version ${d.version}` : "", when ? `Published ${when}` : ""]
+    .filter(Boolean).join(" · ");
+};
 
 export function createGubicApi(session: SessionLike) {
   const send = (p: string, method: string, body?: unknown) =>

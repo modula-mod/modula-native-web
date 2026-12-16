@@ -11,7 +11,7 @@
   import { appErrorMessage } from "../../api";
   import { createRequestSequencer } from "../../requests";
   import type { Gubic } from "../../v3";
-  import { achievementWhen, gameAvailability, gubicFilterEmpty, libraryStats,
+  import { achievementWhen, gameAvailability, gameRelease, gubicFilterEmpty, libraryStats,
     type GubicAchievements, type GubicApi, type GubicGameDetail,
     type GubicLibraryRow } from "./hub";
 
@@ -125,12 +125,9 @@
             <li class="row"><span class="words"><strong>Listing</strong>
               <small>{gameAvailability(detail.availability)}</small></span></li>
           {/if}
-          {#if detail.version || detail.publishedAt}
+          {#if gameRelease(detail)}
             <li class="row"><span class="words"><strong>Release</strong>
-              <small>{[detail.version ? `Version ${detail.version}` : "",
-                detail.publishedAt && achievementWhen(detail.publishedAt)
-                  ? `Published ${achievementWhen(detail.publishedAt)}` : ""]
-                .filter(Boolean).join(" · ")}</small></span></li>
+              <small>{gameRelease(detail)}</small></span></li>
           {/if}
           {#if detail.categories.length}
             <li class="row"><span class="words"><strong>Categories</strong>

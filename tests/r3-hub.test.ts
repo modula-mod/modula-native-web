@@ -5,7 +5,8 @@ import test from "node:test";
 import type { Installed, Product } from "../apps/web/src/lib/app/api";
 import {
   achievementWhen, catalogueEmpty, createGubicApi, createHubDetailApi, discoverSections,
-  gameAvailability, gubicDoorNote, gubicFilterEmpty, hubRail, isVerified, libraryStats,
+  gameAvailability, gameRelease, gubicDoorNote, gubicFilterEmpty, hubRail, isVerified,
+  libraryStats,
   normalizeGubicAchievements, normalizeGubicGameDetail, normalizeGubicLibrary,
   normalizeRelationships,
   productInitial, sortProducts,
@@ -250,6 +251,35 @@ test("game detail: bare listing kept, machinery and guesses dropped", () => {
   assert.equal(gameAvailability("available"), "Listed as available");
   assert.equal(gameAvailability("region-restricted"), "Region restricted");
   assert.equal(gameAvailability("something-new"), "");
+  // Prototype keys in a malformed record are unknowns too: an object lookup
+  // would return functions or an object for these, all truthy.
+  for (const key of ["toString", "constructor", "hasOwnProperty", "__proto__",
+    "valueOf", "toLocaleString", ""])
+    assert.equal(gameAvailability(key), "", key);
+  assert.equal(gameAvailability("coming-soon"), "Coming soon");
+  assert.equal(gameAvailability("unavailable"), "Listed, but not available right now");
+});
+
+test("game detail Release row: gated on readable text, never empty", () => {
+  const at = "2026-12-01T12:00:00Z";
+  assert.ok(achievementWhen(at));
+  // Unparseable date alone (and nothing at all) shows no row.
+  assert.equal(gameRelease({ version: "", publishedAt: "not-a-date" }), "");
+  assert.equal(gameRelease({ version: "", publishedAt: null }), "");
+  assert.equal(gameRelease({ version: "", publishedAt: "" }), "");
+  // Version alone, parseable date alone, and both still read correctly;
+  // an unparseable date beside a version drops only the date.
+  assert.equal(gameRelease({ version: "1.2.0", publishedAt: null }), "Version 1.2.0");
+  assert.equal(gameRelease({ version: "", publishedAt: at }),
+    `Published ${achievementWhen(at)}`);
+  assert.equal(gameRelease({ version: "1.2.0", publishedAt: at }),
+    `Version 1.2.0 · Published ${achievementWhen(at)}`);
+  assert.equal(gameRelease({ version: "1.2.0", publishedAt: "not-a-date" }), "Version 1.2.0");
+  // The surface gates the row on that joined text, not on the raw fields.
+  const gubic = readFileSync("apps/web/src/lib/app/domains/library/GubicPlace.svelte", "utf8");
+  assert.match(gubic, /\{#if gameRelease\(detail\)\}/);
+  assert.doesNotMatch(gubic, /detail\.version \|\| detail\.publishedAt/);
+  assert.match(gubic, /\{#if gameAvailability\(detail\.availability\)\}/);
 });
 
 test("game detail API is one encoded read; surface never promises play", async () => {
