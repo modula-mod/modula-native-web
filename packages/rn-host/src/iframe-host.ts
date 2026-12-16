@@ -28,6 +28,28 @@ export const CONTEXT_MESSAGE = "modula.host.context";
  *  because React Native Web injects its stylesheet; scripts get no such
  *  allowance. */
 export function contributionContentSecurityPolicy(shellOrigin: string): string {
+  // The origin is interpolated into a response header, so it must be one
+  // canonical trustworthy origin and nothing else: a wildcard, a second
+  // source, a path, credentials, or an injected directive would widen
+  // frame-ancestors beyond the one shell that may embed this surface.
+  // Https, or http only on loopback for development, exactly as
+  // validateContributionUrl requires of the contribution itself.
+  let shell: URL;
+  try {
+    shell = new URL(shellOrigin);
+  } catch {
+    throw new Error("Shell origin must be one valid origin");
+  }
+  if (
+    shell.username ||
+    shell.password ||
+    shell.pathname !== "/" ||
+    shell.search ||
+    shell.hash ||
+    (shell.protocol !== "https:" && !(shell.protocol === "http:" && isLoopback(shell.hostname)))
+  ) {
+    throw new Error("Shell origin must be one https origin (http only on loopback, for development)");
+  }
   return [
     "default-src 'none'",
     "script-src 'self'",
@@ -39,7 +61,7 @@ export function contributionContentSecurityPolicy(shellOrigin: string): string {
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
-    `frame-ancestors ${shellOrigin}`,
+    `frame-ancestors ${shell.origin}`,
   ].join("; ");
 }
 

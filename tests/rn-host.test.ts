@@ -265,6 +265,38 @@ test("origin isolation: same origin and plain http refuse, CSP closes the networ
   assert.ok(csp.includes("connect-src 'none'"));
   assert.ok(csp.includes("frame-ancestors https://app.modula.digital"));
   assert.ok(!csp.includes("script-src 'self' 'unsafe-inline'"));
+  // The CSP origin is one canonical shell origin, never caller text in a
+  // header: a default port canonicalises, loopback http stays available
+  // for development, and anything that would add a source or a directive
+  // to frame-ancestors refuses whole.
+  assert.ok(
+    contributionContentSecurityPolicy("https://app.modula.digital:443/").endsWith(
+      "frame-ancestors https://app.modula.digital",
+    ),
+  );
+  assert.ok(
+    contributionContentSecurityPolicy("http://localhost:5173").endsWith(
+      "frame-ancestors http://localhost:5173",
+    ),
+  );
+  for (const bad of [
+    "*",
+    "'self'",
+    "https:",
+    "https://app.modula.digital https://evil.example",
+    "https://app.modula.digital; script-src *",
+    "https://app.modula.digital\r\nX-Injected: 1",
+    "https://u:p@app.modula.digital",
+    "https://app.modula.digital/shell",
+    "https://app.modula.digital/?x=1",
+    "https://app.modula.digital/#x",
+    "http://app.modula.digital",
+    "ws://app.modula.digital",
+    "data:text/html,x",
+    "",
+  ]) {
+    assert.throws(() => contributionContentSecurityPolicy(bad), JSON.stringify(bad));
+  }
 });
 
 test("one contribution contract: root, native media type, pins", () => {
