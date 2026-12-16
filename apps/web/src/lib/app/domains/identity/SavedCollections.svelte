@@ -234,7 +234,18 @@
       if (isCurrent() && listState === "error") madeName = made.name;
       // Success replaced the form, so focus would be lost to the body;
       // put it on the list heading, unless a collection is open over it.
-      if (isCurrent() && !selected) heading?.focus({ preventScroll: true });
+      // A slow create and reload must not pull focus back from somewhere
+      // the person deliberately moved it, so use the retry's exact
+      // lost-focus allowance: no active element, the body, or this
+      // heading itself. Any other element keeps focus, and a failed
+      // reload's role="alert" error still announces either way. The
+      // loading state held no focusable node of its own, and focus is
+      // read and restored here with no await in between, so it cannot
+      // move between the check and the focus.
+      const focused = document.activeElement;
+      if (isCurrent() && !selected &&
+        (focused === null || focused === document.body || focused === heading))
+        heading?.focus({ preventScroll: true });
     } catch (e) {
       // No automatic retry: a 429 stops here, a duplicate name keeps the
       // form open with the server's words.
@@ -249,9 +260,17 @@
     if (failed && isCurrent() && createOpen && !selected) {
       // The busy-disabled submit dropped focus to the body; now that the
       // form is enabled again, put focus back in the input beside the
-      // error, unless the person has moved on in the meantime.
+      // error, unless the person has moved on in the meantime. Moving
+      // on is read, not guessed: only the same lost-focus allowance as
+      // the retry -- no active element, the body, or the input itself --
+      // refocuses, so any other element keeps focus while the
+      // role="alert" error still announces. Focus is read after the
+      // tick and restored with no await in between.
       await tick();
-      if (isCurrent() && createOpen && !selected) nameInput?.focus();
+      const focused = document.activeElement;
+      if (isCurrent() && createOpen && !selected &&
+        (focused === null || focused === document.body || focused === nameInput))
+        nameInput?.focus();
     }
   }
 

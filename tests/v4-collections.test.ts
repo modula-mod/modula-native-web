@@ -231,7 +231,7 @@ test("the make form guards double submits and re-fetches page 1", () => {
   // on the list heading when success replaces the form.
   assert.match(surface, /async function toggleCreate\(\)[\s\S]*?nameInput\?\.focus\(\);/);
   assert.ok((body.match(/nameInput\?\.focus\(\)/g) || []).length >= 1);
-  assert.match(body, /if \(isCurrent\(\) && !selected\) heading\?\.focus/);
+  assert.match(body, /heading\?\.focus\(\{ preventScroll: true \}\);/);
   assert.match(surface, /disabled=\{createBusy\}/);
 });
 
@@ -307,7 +307,7 @@ test("the make form tells a refused name from a failed request", () => {
   const refocus = body.indexOf("if (failed && isCurrent() && createOpen && !selected)");
   assert.ok(unbusy >= 0 && refocus > unbusy);
   assert.match(body.slice(refocus),
-    /await tick\(\);\s*if \(isCurrent\(\) && createOpen && !selected\) nameInput\?\.focus\(\);/);
+    /await tick\(\);\s*const focused = document\.activeElement;\s*if \(isCurrent\(\) && createOpen && !selected &&\s*\(focused === null \|\| focused === document\.body \|\| focused === nameInput\)\)\s*nameInput\?\.focus\(\);/);
   // Typing clears the stale error and its invalid mark together.
   assert.match(surface,
     /oninput=\{\(\) => \{ createError = ""; createErrorInvalid = false; \}\}/);
@@ -372,10 +372,10 @@ test("a collections retry returns lost focus, never steals moved focus", () => {
   // element -- a link, button, input, iframe or any other focusable
   // node -- fails all three and keeps focus. No broader lost-focus
   // guess (the root element, a contains/closest walk, a tag or
-  // tabindex test) widens it, and this retry is the surface's only
-  // activeElement read, so the first load and the post-create path
-  // are untouched by it.
-  assert.equal((surface.match(/document\.activeElement/g) || []).length, 1);
+  // tabindex test) widens it, and this is loadList's only
+  // activeElement read, so the first load is untouched by it. The
+  // create paths carry their own two reads, pinned separately below.
+  assert.equal((body.match(/document\.activeElement/g) || []).length, 1);
   assert.doesNotMatch(body, /documentElement|\.contains\(|\.closest\(|tagName|tabIndex/);
   // Read after the tick, restored synchronously: between the
   // activeElement read and the focus there is no await in which
@@ -410,4 +410,66 @@ test("a collections retry returns lost focus, never steals moved focus", () => {
   assert.match(surface, /await loadList\(\);/);
   assert.match(surface,
     /<h3 class="section-title" tabindex="-1" bind:this=\{heading\}>Collections<\/h3>/);
+});
+
+test("a slow collection create returns lost focus, never steals moved focus", () => {
+  // Review 6364537457 caveat: the create paths focused without an
+  // activeElement check, so a slow create could pull focus back from
+  // somewhere the person deliberately moved it -- to the heading on
+  // success, into the name input on failure. Both now use the retry's
+  // exact lost-focus allowance, each naming its own target. Source
+  // pins only, as this repo allows for components: no behavioural
+  // focus race is claimed here.
+  const surface = readFileSync("apps/web/src/lib/app/domains/identity/SavedCollections.svelte", "utf8");
+  const start = at(surface, "async function create(");
+  const body = surface.slice(start, at(surface, "onMount(", start));
+  // Success: after the page-1 reload and the made-name keep, the exact
+  // three arms -- no active element, the body, or the heading itself --
+  // behind the unchanged currency and !selected guards. !selected
+  // short-circuits before heading is compared, so the shared bind
+  // cannot mean an open collection's heading here, and preventScroll
+  // stays. The loading state held no focusable node of its own, so a
+  // focus the person moved can only be on some other element, which
+  // fails all three arms and keeps it.
+  assert.match(body,
+    /const focused = document\.activeElement;\s*if \(isCurrent\(\) && !selected &&\s*\(focused === null \|\| focused === document\.body \|\| focused === heading\)\)\s*heading\?\.focus\(\{ preventScroll: true \}\);/);
+  const successRead = at(body, "const focused = document.activeElement;");
+  assert.ok(at(body, "await loadList();") < successRead);
+  assert.ok(at(body, 'if (isCurrent() && listState === "error") madeName = made.name;') <
+    successRead);
+  // No await between that read and the focus, so focus cannot move
+  // between the check and the restoration.
+  assert.doesNotMatch(body.slice(successRead,
+    at(body, "heading?.focus({ preventScroll: true });", successRead)), /await/);
+  // Failure: still only after the busy flag cleared and a tick (a
+  // disabled input cannot take focus), behind the unchanged currency,
+  // createOpen and !selected guards, with the input itself as the
+  // third arm and the input's own plain focus kept.
+  const failed = at(body, "if (failed && isCurrent() && createOpen && !selected) {");
+  assert.ok(at(body, "if (isCurrent()) createBusy = false;") < failed);
+  assert.match(body.slice(failed),
+    /await tick\(\);\s*const focused = document\.activeElement;\s*if \(isCurrent\(\) && createOpen && !selected &&\s*\(focused === null \|\| focused === document\.body \|\| focused === nameInput\)\)\s*nameInput\?\.focus\(\);/);
+  const failureRead = at(body, "const focused = document.activeElement;", failed);
+  assert.ok(at(body, "await tick();", failed) < failureRead);
+  assert.doesNotMatch(body.slice(failureRead,
+    at(body, "nameInput?.focus();", failureRead)), /await/);
+  // Those two reads are create's whole allowance and, with the
+  // retry's one, the surface's three: no broader lost-focus guess
+  // (the root element, a contains/closest walk, a tag or tabindex
+  // test) widens any of them. The immediate local refusal, before
+  // anything is sent, still focuses the input it refused.
+  assert.equal((body.match(/document\.activeElement/g) || []).length, 2);
+  assert.equal((surface.match(/document\.activeElement/g) || []).length, 3);
+  assert.doesNotMatch(body, /documentElement|\.contains\(|\.closest\(|tagName|tabIndex/);
+  assert.ok(at(body, "createErrorInvalid = true;") < at(body, "nameInput?.focus();"));
+  assert.ok(at(body, "nameInput?.focus();") < at(body, "await api.create"));
+  // Neither announcement is traded for focus: the form error stays
+  // role="alert" beside the input, and a failed reload after a
+  // confirmed make stays the shared error state below the heading.
+  assert.match(surface, /id="collection-name-error" class="inline-error" role="alert"/);
+  const section = readFileSync("apps/web/src/lib/app/SectionState.svelte", "utf8");
+  assert.ok(section.includes('role={kind === "error" ? "alert" : "status"}'));
+  const markup = surface.slice(at(surface, "</script>"));
+  assert.ok(at(markup, ">Collections</h3>") <
+    at(markup, '{:else if listState === "error"}'));
 });
