@@ -711,6 +711,12 @@
 
       <section class="detail" aria-labelledby="detail-title">
         {#if detailLoading && !view}
+          <!-- The section is named by detail-title in every branch, so
+               the loading branch must render that heading too: without
+               it the region loses its accessible name exactly while an
+               application is opening. -->
+          <p class="eyebrow">Application</p>
+          <h2 id="detail-title">Opening an application</h2>
           <p class="empty" role="status">Loading the application…</p>
         {:else if !view}
           <p class="eyebrow">Application</p>

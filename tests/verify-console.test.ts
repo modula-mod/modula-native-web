@@ -935,6 +935,24 @@ test("the screen disables selection in flight and reloads an unknown outcome", (
   assert.match(app, /view = null;\n    detailLoading = true;/);
 });
 
+test("the detail region keeps its accessible name while an application loads", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const app = readFileSync(join(root, "apps", "verify", "src", "App.svelte"), "utf8");
+  // The detail section takes its accessible name from detail-title, so
+  // every branch it can render must contain that heading. The loading
+  // branch once rendered only a status line, leaving the region unnamed
+  // for assistive technology exactly while an application was opening.
+  // No mounted-component seam exists in this repo, so this pins the
+  // branch structure in source rather than a rendered tree.
+  assert.match(app, /<section class="detail" aria-labelledby="detail-title">/);
+  const loading = app.match(/\{#if detailLoading && !view\}([\s\S]*?)\{:else if !view\}/)?.[1];
+  assert.ok(loading, "the detail loading branch is present");
+  assert.match(loading, /<h2 id="detail-title">Opening an application<\/h2>/);
+  assert.match(loading, /role="status">Loading the application/);
+  // Loading, empty and open: one heading per branch, never two at once.
+  assert.equal((app.match(/id="detail-title"/g) ?? []).length, 3);
+});
+
 test("a decision applied while the clock ran out is outcome unknown, with a check-the-application warning", async () => {
   // The real client, held open: the server answers the transition with a
   // success, but the idle limit passed in flight, so the answer is refused
