@@ -288,7 +288,11 @@ test("Andrei corrections: plain-text modes, one Filters/+ control, filled shade"
   assert.match(css, /\.feed-tools \{ position: relative; z-index: 10; \}/); // menu over composer
   assert.match(read("styles/tokens.css"), /--action-fill: #29757f;/);
   assert.match(read("styles/tokens.css"), /--accent: #369caa;/); // marks untouched
-  for (const f of ["domains/search/SearchPanel.svelte", "domains/identity/IdentityExtra.svelte"]) {
-    assert.match(read(f), /background: var\(--action-fill\)/, f);
-  }
+  // Integration: component styles live root-scoped in surfaces.css (#43).
+  // IdentityExtra primary stays filled with the shade; #42 redesigned the
+  // search toggle to tint + accent border (no white text), so it is not a
+  // filled button any more.
+  const surfaces = read("styles/surfaces.css");
+  assert.match(surfaces, /\.extra \.act\.primary \{ background: var\(--action-fill\)/);
+  assert.match(surfaces, /\.search-panel \.toggle\.on \{ background: var\(--tint\);/);
 });

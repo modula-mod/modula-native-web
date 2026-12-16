@@ -32,7 +32,7 @@ test("every consolidated surface keeps its root scope and wrapper", () => {
   for (const scope of [".rail .skip", ".chats .row", ".compose .domain-card", ".extra .chip",
     ".in-mail .thread", ".goals progress", ".care > h3", ".moliboo-shelf .block > h3",
     ".detail .poll-option", ".search-panel .card", ".security .codes",
-    ".settings-families .policy", ".hub-review-select", ".setting-anchor", ".auth-check"]) {
+    ".settings-families .policy", ".hub-review-select", ".setting-anchor", ".auth-hint"]) {
     assert.ok(surfaces.includes(scope), scope);
   }
   // The four rootless surfaces scope through a boxless wrapper, so grid
@@ -70,8 +70,13 @@ test("review 6362838403 parity: centred-row outside its root, field focus rings"
   assert.match(shell, /\.search-field input \{[^}]*outline: none;/);
   assert.ok(surfaces.includes(
     ".extra .field input:focus-visible, .extra .field textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }"));
+  // #42 search: the capsule itself carries the focus ring
+  // (focus-within, 2px accent), the inner input outline is off at higher
+  // root-scoped specificity, and the panel general rule is 2px.
   assert.ok(surfaces.includes(
-    ".search-panel .search-field input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }"));
+    ".search-panel .search-form .search-field:focus-within { box-shadow: 0 0 0 2px var(--accent); }"));
+  assert.ok(surfaces.includes(
+    ".search-panel .search-form .search-field input:focus-visible { outline: none; }"));
 });
 
 test("identical within-surface rules stay consolidated, cascade-checked", () => {
@@ -89,15 +94,16 @@ test("identical within-surface rules stay consolidated, cascade-checked", () => 
   for (const rule of [
     ".chats .row-main, .chats .conv-who { flex: 1; min-inline-size: 0; }",
     ".moliboo-shelf .quests, .moliboo-shelf .outfits { display: grid; }",
-    ".search-panel .search-form, .search-panel .save-form { display: flex; gap: 10px; flex-wrap: wrap; }",
-    ".search-panel .list-head h3, .search-panel .count, .search-panel .intro h2, .search-panel .intro p { margin: 0; }",
+    ".search-panel .save-form { display: flex; gap: 10px; flex-wrap: wrap; }",
+    ".search-panel .list-head h3, .search-panel .count { margin: 0; }",
+    ".search-panel .intro h2, .search-panel .intro p { margin: 0; }",
   ]) {
     assert.ok(surfaces.includes(rule), rule);
   }
   assert.doesNotMatch(surfaces, /^\.chats \.conv-who \{/m);
   assert.doesNotMatch(surfaces, /^\.moliboo-shelf \.outfits \{/m);
-  assert.doesNotMatch(surfaces, /^\.search-panel \.save-form \{/m);
-  assert.doesNotMatch(surfaces, /^\.search-panel \.intro h2/m);
+  // #42 search form is nowrap capsule, so save-form/intro are no longer
+  // identical to it; the exact rules above are the integrated pins.
   const chats = readFileSync(`${app}/domains/chats/Chats.svelte`, "utf8");
   const shelf = readFileSync(`${app}/domains/moliboo/MolibooShelf.svelte`, "utf8");
   const search = readFileSync(`${app}/domains/search/SearchPanel.svelte`, "utf8");

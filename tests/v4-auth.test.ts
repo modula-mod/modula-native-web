@@ -119,7 +119,9 @@ test("legal drafts read publicly and stay drafts (fixtures, not production)", as
   assert.match(page, /\{#if s\.heading\}<h3>\{s\.heading\}<\/h3>\{\/if\}/);
   // Appearance stays the old strong: the shared entry-card h2 size,
   // tracking and top margin are undone in the page's own style.
-  assert.match(page, /\.legal-doc h2 \{ font-size: inherit; letter-spacing: normal; margin: 0; \}/);
+  // Integration: legal styles live root-scoped in surfaces.css (#43 model).
+  assert.match(readFileSync("apps/web/src/lib/app/styles/surfaces.css", "utf8"),
+    /\.legal-page \.legal-doc h2 \{ font-size: inherit; letter-spacing: normal; margin: 0; \}/);
   assert.match(page, /docTitles\[id\]\?\.focus\(\);\s+await loadText\(id\);/);
   assert.doesNotMatch(page, /setTimeout|setInterval/);
   assert.match(page, /draftOnly = \$derived\(loadState === "ready" && nothingInForce\(docs\)\)/);
