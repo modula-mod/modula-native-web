@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import {
   WEB_CARE_ACTIONS,
+  careDateLabel,
   careDoneOn,
+  careEntryLabel,
   careLabel,
   createMolibooApi,
   inventoryStatusLabel,
@@ -11,6 +13,7 @@ import {
   questPercent,
   rewardLabel,
   utcToday,
+  validCareDate,
 } from "../apps/web/src/lib/app/domains/moliboo/moliboo-api";
 import type { SessionLike } from "../apps/web/src/lib/app/api";
 import { MOLIBOO_SCENES, sceneById, sceneSrcset } from "../apps/web/src/lib/app/domains/moliboo/scenes";
@@ -322,4 +325,84 @@ test("empty care row: dated history stays, labelled only as care recorded", asyn
     ],
   );
   assert.equal(page.hasMore, true);
+});
+
+test("malformed care dates and rows: strict calendar, nothing dropped, cursor kept", async () => {
+  // Review 6364112261 residual: performedAt was trusted as sent (blank
+  // date, garbage verbatim, impossible dates rolling over in Date
+  // parsing) and non-object rows folded to an empty action and date.
+  assert.equal(validCareDate("2026-12-15"), "2026-12-15");
+  assert.equal(validCareDate(" 2026-12-15 "), "2026-12-15");
+  assert.equal(validCareDate("2024-02-29"), "2024-02-29"); // a real leap day
+  assert.equal(validCareDate("2000-02-29"), "2000-02-29");
+  for (const bad of [
+    "", "   ", 42, null, undefined, {}, [], true,
+    "garbage", "15/12/2026", "2026-12-15T00:00:00.000Z", "2026-2-5",
+    "2026-02-29", "1900-02-29", "2026-02-31", "2026-04-31",
+    "2026-13-01", "2026-00-10", "2026-12-00", "2026-12-32",
+  ]) assert.equal(validCareDate(bad), null, String(bad));
+  assert.equal(careDateLabel("2026-12-15"), "15 December 2026");
+  // Never blank, never verbatim garbage, never 2026-02-31 rolled to March.
+  for (const bad of [null, "", "garbage", "2026-02-31"])
+    assert.equal(careDateLabel(bad), "Date unreadable", String(bad));
+
+  const f = fake({
+    [`/v1/me/moliboos/${ID}/care?limit=20`]: {
+      instanceId: ID,
+      actions: [
+        { action: "feed", performedAt: "garbage", createdAt: "" },
+        { action: "play", performedAt: "", createdAt: "" },
+        { action: "groom", performedAt: 42, createdAt: "" },
+        { action: "chat", performedAt: "2026-02-31", createdAt: "" },
+        { action: "", performedAt: "2026-12-14", createdAt: "" },
+        { action: "dance", performedAt: "2026-12-13", createdAt: "" },
+        { action: "  ", performedAt: "nope", createdAt: "2026-12-12T09:00:00.000Z" },
+        null, "feed", 42, ["feed"],
+      ],
+      nextCursor: "cursor-3", hasMore: true,
+    },
+    [`/v1/me/moliboos/${ID}/care?cursor=cursor-3&limit=20`]: {
+      instanceId: ID,
+      actions: [null, { action: "", performedAt: "" }],
+      nextCursor: "cursor-4", hasMore: true,
+    },
+  });
+  const api = createMolibooApi(f.session);
+  const page = await api.careHistory(ID);
+  // Nothing is filtered: the visible history cannot silently understate
+  // the server totals, and the cursor behind the page stays reachable.
+  assert.equal(page.actions.length, 11);
+  assert.equal(page.hasMore, true);
+  assert.equal(page.nextCursor, "cursor-3");
+  assert.deepEqual(
+    page.actions.map((a) => [careEntryLabel(a), careDateLabel(a.performedAt), a.unreadable]),
+    [
+      ["Fed", "Date unreadable", false],
+      ["Played", "Date unreadable", false],
+      ["Groomed", "Date unreadable", false],
+      ["Chatted", "Date unreadable", false],
+      ["Care recorded", "14 December 2026", false],
+      ["dance", "13 December 2026", false],
+      ["Care record could not be read", "Date unreadable", true],
+      ["Care record could not be read", "Date unreadable", true],
+      ["Care record could not be read", "Date unreadable", true],
+      ["Care record could not be read", "Date unreadable", true],
+      ["Care record could not be read", "Date unreadable", true],
+    ],
+  );
+  // A malformed date marks no button done; a real dated row still does.
+  assert.deepEqual([...careDoneOn(page.actions, "2026-12-13")], ["dance"]);
+  // A whole page of unreadable rows still renders rows, so the Earlier
+  // care door (history non-empty, hasMore, cursor) is never stranded.
+  const malformed = await api.careHistory(ID, page.nextCursor);
+  assert.equal(malformed.actions.length, 2);
+  assert.ok(malformed.actions.every((a) => a.unreadable && a.performedAt === null));
+  assert.equal(malformed.hasMore, true);
+  assert.equal(malformed.nextCursor, "cursor-4");
+  // Wiring: the surface renders through these helpers and puts no
+  // malformed string in a datetime attribute.
+  const care = readFileSync("apps/web/src/lib/app/domains/moliboo/MolibooCare.svelte", "utf8");
+  assert.match(care, /careEntryLabel\(entry\)/);
+  assert.match(care, /datetime=\{entry\.performedAt \?\? undefined\}/);
+  assert.doesNotMatch(care, /function utcDate/);
 });

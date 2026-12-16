@@ -11,9 +11,12 @@
   import { createRequestSequencer } from "../../requests";
   import {
     WEB_CARE_ACTIONS,
+    careDateLabel,
     careDoneOn,
+    careEntryLabel,
     careLabel,
     utcToday,
+    validCareDate,
     type Bonding,
     type CareEntry,
     type MolibooApi,
@@ -53,18 +56,6 @@
     play: { label: "Play", doneLabel: "Played today", hint: "Time together, on their terms" },
     groom: { label: "Groom", doneLabel: "Groomed today", hint: "Brushed, tidy, themselves" },
   };
-
-  function utcDate(date: string): string {
-    const parsed = new Date(`${date}T00:00:00.000Z`);
-    return Number.isFinite(parsed.getTime())
-      ? parsed.toLocaleDateString("en-GB", {
-          day: "numeric",
-          month: "long",
-          year: "numeric",
-          timeZone: "UTC",
-        })
-      : date;
-  }
 
   async function load() {
     const isCurrent = sequencer.begin();
@@ -125,7 +116,8 @@
         : `Already ${careLabel(result.action).toLowerCase()} today — once a day is enough.`;
       if (!history.some((h) => h.action === result.action && h.performedAt === result.performedAt)) {
         history = [
-          { action: result.action, performedAt: result.performedAt, createdAt: "" },
+          // Same invariant as a read row: a strictly valid date or null.
+          { action: result.action, performedAt: validCareDate(result.performedAt), createdAt: "", unreadable: false },
           ...history,
         ];
       }
@@ -172,7 +164,7 @@
       </div>
       <div><dt>Longest run</dt><dd>{bonding.longestStreak} {bonding.longestStreak === 1 ? "day" : "days"}</dd></div>
       {#if bonding.lastCareDate}
-        <div><dt>Last care</dt><dd>{utcDate(bonding.lastCareDate)}</dd></div>
+        <div><dt>Last care</dt><dd>{careDateLabel(bonding.lastCareDate)}</dd></div>
       {/if}
     </dl>
 
@@ -204,7 +196,7 @@
       <h4>Recent care</h4>
       <ul class="history">
         {#each history as entry, i (`${entry.performedAt}-${entry.action}-${i}`)}
-          <li><span>{careLabel(entry.action)}</span><time datetime={entry.performedAt}>{utcDate(entry.performedAt)}</time></li>
+          <li><span>{careEntryLabel(entry)}</span><time datetime={entry.performedAt ?? undefined}>{careDateLabel(entry.performedAt)}</time></li>
         {/each}
       </ul>
       {#if historyError}<p class="inline-error" role="alert">{historyError}</p>{/if}

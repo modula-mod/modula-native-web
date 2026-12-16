@@ -35,9 +35,16 @@ export interface Bonding {
 export interface CareEntry {
   /** Verbatim server action, including app-recorded "chat" rows. */
   action: string;
-  /** UTC calendar date, not a timestamp. */
-  performedAt: string;
+  /** Strictly valid UTC calendar date (not a timestamp), or null when the
+   *  row's date arrived empty, non-string, garbage or impossible. Never a
+   *  date Date parsing rolled over into a different real day. */
+  performedAt: string | null;
   createdAt: string;
+  /** True when the row proved nothing readable: not an object at all, or
+   *  neither an action nor a valid date. The row is still kept, because
+   *  dropping it could empty a cursor page that still has more and would
+   *  silently make the visible history understate the server totals. */
+  unreadable: boolean;
 }
 
 export interface CarePage {
@@ -91,6 +98,66 @@ export function careLabel(action: string): string {
     // page that still has more. Name only what the row proves.
     default: return action.trim() ? action : "Care recorded";
   }
+}
+
+// Review 6364112261 residual: performedAt was trusted as sent, so an empty
+// or non-string date rendered blank, garbage rendered verbatim, and an
+// impossible calendar date could roll over in Date parsing (2026-02-31
+// becoming a real March day nobody recorded care on). Validate the exact
+// contract shape against the real calendar instead: leap years included,
+// no rollover, no timestamp or locale form quietly accepted. Surrounding
+// whitespace is the one kindness, canonicalised away.
+export function validCareDate(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const date = v.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1) return null;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  return day <= days ? date : null;
+}
+
+/** A valid UTC date in words, or honest unreadable copy — never blank,
+ *  never the garbage string, never a rolled-over day. Revalidates, so no
+ *  call site can render a malformed string by forgetting the normaliser. */
+export function careDateLabel(date: string | null): string {
+  const valid = validCareDate(date);
+  if (!valid) return "Date unreadable";
+  return new Date(`${valid}T00:00:00.000Z`).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/** An unreadable row claims no care at all; every other row keeps the
+ *  known, unknown-verbatim or dated "Care recorded" label it already had. */
+export function careEntryLabel(entry: CareEntry): string {
+  return entry.unreadable ? "Care record could not be read" : careLabel(entry.action);
+}
+
+export function normalizeCareEntry(v: unknown): CareEntry {
+  // rows() would fold a non-object to {}, indistinguishable from a real
+  // empty record, so the shape is judged here before any reader runs.
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    return { action: "", performedAt: null, createdAt: "", unreadable: true };
+  const a = row(v);
+  const action = str(a.action) ?? "";
+  const performedAt = validCareDate(a.performedAt);
+  return {
+    action,
+    performedAt,
+    createdAt: str(a.createdAt) ?? "",
+    // Neither a name nor a real date proves nothing displayable. A dated
+    // blank row stays "Care recorded" and a named undated row keeps its
+    // name beside "Date unreadable" — only the empty shell is unreadable.
+    unreadable: !action && performedAt === null,
+  };
 }
 
 // --- Wardrobe items (domains/moliboo-game/service.ts itemDto) ----------------
@@ -241,11 +308,9 @@ export function createMolibooApi(session: SessionLike) {
         await get(`/v1/me/moliboos/${enc(instanceId)}/care${qs({ cursor, limit: 20 })}`),
       );
       return {
-        actions: rows(r.actions).map((a) => ({
-          action: str(a.action) ?? "",
-          performedAt: str(a.performedAt) ?? "",
-          createdAt: str(a.createdAt) ?? "",
-        })),
+        // Every sent row is kept, malformed ones included (see CareEntry):
+        // filtering here could strand the cursor behind an empty page.
+        actions: (Array.isArray(r.actions) ? r.actions : []).map(normalizeCareEntry),
         nextCursor: str(r.nextCursor) ?? null,
         hasMore: bool(r.hasMore),
       };
