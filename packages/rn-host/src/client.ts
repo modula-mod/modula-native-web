@@ -531,6 +531,39 @@ function isAbortSignalOrController(value: object): boolean {
   return false;
 }
 
+/** An Error, by the internal error data the engine keeps it in --
+ *  Error.isError probes that data directly where the engine has it,
+ *  whatever realm built the Error, and in an older engine
+ *  Object.prototype.toString names that same data, but only while no
+ *  Symbol.toStringTag anywhere on the value can spell or hide the
+ *  name: a value carrying one answers false here, so an object merely
+ *  tagged "Error" keeps its own data, at the cost of a genuine Error
+ *  carrying a tag of its own slipping past that older engine alone.
+ *  Never instanceof, which is realm-bound, and never the prototype
+ *  alone, so an object merely given Error.prototype keeps its own
+ *  data, and descriptors read no getter. JSON.stringify neither
+ *  throws for nor carries an Error: its name, message, cause and
+ *  stack (and an AggregateError's errors) are not own enumerable
+ *  properties and it has no toJSON, so it would cross as an empty
+ *  object, or as only any stray own properties. An array can hold no
+ *  error data, so callers spare it the probe. */
+const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
+const OBJECT_TO_STRING = Object.prototype.toString as (this: unknown) => string;
+
+function isErrorValue(value: object): boolean {
+  if (ERROR_IS_ERROR) return ERROR_IS_ERROR(value);
+  try {
+    let current: object | null = value;
+    while (current !== null) {
+      if (Object.getOwnPropertyDescriptor(current, Symbol.toStringTag)) return false;
+      current = Object.getPrototypeOf(current);
+    }
+    return OBJECT_TO_STRING.call(value) === "[object Error]";
+  } catch {
+    return false;
+  }
+}
+
 /** An own enumerable array field JSON would drop -- stringify writes
  *  an array from its indices alone, so a named or symbol field hung on
  *  a list, or a key that only looks like an index ("01", "-1", one
@@ -1023,6 +1056,21 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                   value !== null &&
                   !Array.isArray(value) &&
                   isAbortSignalOrController(value)
+                ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // An Error refuses the same way, on any action, at
+                // any depth: the replacer sees each value after
+                // toJSON, so one whose toJSON honestly spells text
+                // has already become that text here, and one a toJSON
+                // produces is still seen. Without this a settings set
+                // or record field holding a caught failure itself
+                // would be stored emptied, with no error either side.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  !Array.isArray(value) &&
+                  isErrorValue(value)
                 ) {
                   throw new Error("The host request could not be encoded");
                 }
