@@ -385,6 +385,30 @@ function isIntlFormatter(value: object): boolean {
   return false;
 }
 
+/** An Intl.Locale, by the internal locale data its baseName getter
+ *  probes directly whatever realm built it -- never instanceof, which
+ *  is realm-bound, and never the prototype alone, so an object merely
+ *  given Intl.Locale.prototype keeps its own data. An engine without
+ *  Intl.Locale cannot build one there either. JSON.stringify neither
+ *  throws for nor carries one: its language, region and extensions
+ *  are not own enumerable properties and it has no toJSON, so it
+ *  would cross as an empty object, or as only any stray own
+ *  properties. An array can hold no Locale data, so callers spare it
+ *  the throwing probe. */
+const INTL_LOCALE_BASE_NAME = Intl.Locale
+  ? Object.getOwnPropertyDescriptor(Intl.Locale.prototype, "baseName")?.get
+  : undefined;
+
+function isIntlLocale(value: object): boolean {
+  if (!INTL_LOCALE_BASE_NAME) return false;
+  try {
+    INTL_LOCALE_BASE_NAME.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** A Promise, by the internal state the engine keeps it in --
  *  Promise.prototype.then checks that slot before anything else, so
  *  it probes whatever realm built the Promise, while a plain
@@ -889,6 +913,21 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                   value !== null &&
                   !Array.isArray(value) &&
                   isIntlFormatter(value)
+                ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // An Intl.Locale refuses the same way, on any action,
+                // at any depth: the replacer sees each value after
+                // toJSON, so one whose toJSON honestly spells text
+                // has already become that text here, and one a toJSON
+                // produces is still seen. Without this a settings set
+                // or record field holding the Locale itself would be
+                // stored emptied, with no error either side.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  !Array.isArray(value) &&
+                  isIntlLocale(value)
                 ) {
                   throw new Error("The host request could not be encoded");
                 }
