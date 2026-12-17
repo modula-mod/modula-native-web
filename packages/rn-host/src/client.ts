@@ -499,6 +499,38 @@ function isRequestOrResponse(value: object): boolean {
   return false;
 }
 
+/** An AbortSignal or an AbortController, by the internal data the
+ *  platform keeps them in -- the aborted and signal getters probe that
+ *  data directly, never instanceof, and never the prototype alone, so
+ *  an object merely given either prototype keeps its own data. Either
+ *  global is absent in older engines, and then no such value can be
+ *  built here. JSON.stringify neither throws for nor carries them: the
+ *  aborted state, its reason and the controller's signal are not own
+ *  enumerable properties, so each would cross as an empty object, or as
+ *  only any stray own properties. An array can hold neither kind of
+ *  data, so callers spare it the throwing probes. */
+const ABORT_GETTERS = [
+  typeof AbortSignal === "undefined"
+    ? undefined
+    : Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted")?.get,
+  typeof AbortController === "undefined"
+    ? undefined
+    : Object.getOwnPropertyDescriptor(AbortController.prototype, "signal")?.get,
+];
+
+function isAbortSignalOrController(value: object): boolean {
+  for (const getter of ABORT_GETTERS) {
+    if (!getter) continue;
+    try {
+      getter.call(value);
+      return true;
+    } catch {
+      // No internal abort data of this kind.
+    }
+  }
+  return false;
+}
+
 /** An own enumerable array field JSON would drop -- stringify writes
  *  an array from its indices alone, so a named or symbol field hung on
  *  a list, or a key that only looks like an index ("01", "-1", one
@@ -975,6 +1007,22 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                   value !== null &&
                   !Array.isArray(value) &&
                   isRequestOrResponse(value)
+                ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // An AbortSignal or AbortController refuses the same
+                // way, on any action, at any depth: the replacer sees
+                // each value after toJSON, so one whose toJSON honestly
+                // spells text has already become that text here, and
+                // one a toJSON produces is still seen. Without this a
+                // settings set or record field holding the signal
+                // itself would be stored emptied, with no error either
+                // side.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  !Array.isArray(value) &&
+                  isAbortSignalOrController(value)
                 ) {
                   throw new Error("The host request could not be encoded");
                 }

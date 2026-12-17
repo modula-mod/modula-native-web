@@ -7205,3 +7205,102 @@ test("Intl.Locale request values reject locally instead of crossing empty", asyn
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("AbortSignal and AbortController request values reject locally instead of crossing empty", async () => {
+  // An AbortSignal's aborted state and reason, and an AbortController's
+  // signal, are internal data, not own enumerable properties, and
+  // neither carries a toJSON, so JSON.stringify would store a settings
+  // or record value holding one itself as an empty object, or as only
+  // stray own properties, with no error either side. Each gets the local
+  // ENCODING_FAILED every other value JSON cannot carry already gets, and
+  // nothing is posted. An object merely given either prototype keeps its
+  // own data, and a signal whose toJSON honestly spells text crosses as
+  // that text.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    const aborted = new AbortController();
+    aborted.abort();
+    const requests: [string, Record<string, unknown>][] = [
+      ["settings.own", { operation: "set", values: { signal: aborted.signal } }],
+      ["settings.own", { operation: "set", values: { nested: [{ controller: new AbortController() }] } }],
+      ["backend.records.create", { collection: "note", data: { signal: new AbortController().signal } }],
+      ["settings.own", { operation: "set", values: { signal: Object.assign(new AbortController().signal, { note: "stray" }) } }],
+      ["settings.own", { operation: "set", values: { signal: { toJSON: () => new AbortController().signal } } }],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    const impostorSignal = Object.assign(Object.create(AbortSignal.prototype), { note: "signal" });
+    const impostorController = Object.assign(Object.create(AbortController.prototype), { note: "controller" });
+    const spelled = Object.assign(new AbortController().signal, { toJSON: () => "pending" });
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { impostorSignal, impostorController, spelled, plain: { aborted: false } },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      impostorSignal: { note: "signal" },
+      impostorController: { note: "controller" },
+      spelled: "pending",
+      plain: { aborted: false },
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
