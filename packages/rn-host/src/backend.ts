@@ -172,12 +172,22 @@ export function createShellBackend(options: ShellBackendOptions) {
     // any valueOf the box carries -- because stringify would only
     // unbox it after this replacer ran. An object without that
     // slot, even one given Number.prototype, keeps its own data; a
-    // large finite number and a real null are unchanged.
+    // large finite number and a real null are unchanged. The other
+    // values JSON cannot carry get the same refusal: stringify
+    // silently drops an undefined, function or symbol field -- a
+    // mutation id an untyped shell source failed to produce included
+    // -- and writes one in an array, a hole included, as a null
+    // nobody chose. The replacer sees every one, after toJSON, so it
+    // refuses them here; the bridge builds bodies from the parsed
+    // wire and a real mutation id, so none is a body it builds.
     let encodedBody: string | undefined;
     if (requestBody !== null) {
       try {
         if (!isPlainObject(requestBody)) throw new Error();
         encodedBody = JSON.stringify(requestBody, (_key, value: unknown) => {
+          if (value === undefined || typeof value === "function" || typeof value === "symbol") {
+            throw new Error();
+          }
           let number = typeof value === "number" ? value : undefined;
           if (number === undefined && typeof value === "object" && value !== null) {
             try {

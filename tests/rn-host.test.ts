@@ -4326,3 +4326,51 @@ test("shell backend never follows a redirect away from the validated origin", as
   assert.equal(calls.at(-1)?.method, "POST");
   assert.equal(calls.at(-1)?.body, JSON.stringify({ data: { title: "mine" } }));
 });
+
+test("shell backend body values JSON cannot carry are refused, never dropped or nulled", async () => {
+  // The body itself must encode to one JSON object and a non-finite
+  // number inside it is refused, but the other values JSON cannot
+  // carry were not: stringify silently drops an undefined, function or
+  // symbol field (a mutation id an untyped shell source failed to
+  // produce included) and writes one in an array, a hole included, as
+  // a null nobody chose. The bridge builds bodies from the parsed wire
+  // and a real mutation id, so none of these is a body it builds; each
+  // is refused before the token source is asked, exactly as the rest
+  // of the body already is. A real null and every other JSON value are
+  // unchanged.
+  const calls: { body?: string }[] = [];
+  let tokenReads = 0;
+  const fetchFn = (async (_url: string, init?: { body?: string }) => {
+    calls.push(init ?? {});
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  }) as FetchFn;
+  const backend = createShellBackend({
+    fetchFn,
+    getAccessToken: () => ((tokenReads += 1), "t"),
+    apiOrigin: "https://api.example",
+  });
+  const path = "/v1/modules/digital.modula.diagnostic/records/note";
+  const sparse: unknown[] = [];
+  sparse.length = 1;
+  for (const body of [
+    { input: {}, mutationId: undefined },
+    { data: { title: () => "note" } },
+    { data: { title: Symbol("note") } },
+    { data: { tags: [undefined] } },
+    { data: { tags: [() => "a"] } },
+    { data: { tags: sparse } },
+    { data: { nested: { toJSON: () => undefined } } },
+  ]) {
+    await assert.rejects(
+      backend({ method: "POST", path, body: body as Record<string, unknown> }),
+      (error: unknown) =>
+        error instanceof BackendFailure && error.code === "INVALID_BACKEND_REQUEST",
+    );
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(tokenReads, 0);
+
+  const honest = { data: { title: null, count: 0, flag: false, text: "", tags: [null, "a"] } };
+  assert.deepEqual(await backend({ method: "POST", path, body: honest }), { items: [] });
+  assert.equal(calls.at(-1)?.body, JSON.stringify(honest));
+});
