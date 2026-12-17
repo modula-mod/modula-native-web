@@ -531,6 +531,32 @@ function isAbortSignalOrController(value: object): boolean {
   return false;
 }
 
+/** The prototype links a walk may follow, or null past a generous
+ *  bound. A genuine chain is a handful of links -- a class hierarchy
+ *  and the platform prototypes under it -- but a Proxy getPrototypeOf
+ *  trap can answer itself, or a fresh object, forever, so a walk that
+ *  only stops at null loops the request with no rejection and nothing
+ *  posted. Both walks in this encoder (the older-engine Error tag
+ *  walk and the inherited-field walk) share this one bound, the
+ *  encoder applies it before any platform probe (some platform
+ *  brand checks follow the chain themselves), and a chain past it
+ *  answers null so each caller refuses the value
+ *  fail-closed rather than truncating the walk and guessing about the
+ *  links it never saw. 1,000 links is far past any real hierarchy
+ *  while still ending a cycling trap promptly. */
+const MAX_PROTOTYPE_LINKS = 1_000;
+
+function boundedPrototypeChain(start: object | null): object[] | null {
+  const chain: object[] = [];
+  let current = start;
+  while (current !== null) {
+    if (chain.length >= MAX_PROTOTYPE_LINKS) return null;
+    chain.push(current);
+    current = Object.getPrototypeOf(current);
+  }
+  return chain;
+}
+
 /** An Error, by the internal error data the engine keeps it in --
  *  Error.isError probes that data directly where the engine has it,
  *  whatever realm built the Error, and in an older engine
@@ -553,10 +579,13 @@ const OBJECT_TO_STRING = Object.prototype.toString as (this: unknown) => string;
 function isErrorValue(value: object): boolean {
   if (ERROR_IS_ERROR) return ERROR_IS_ERROR(value);
   try {
-    let current: object | null = value;
-    while (current !== null) {
+    const chain = boundedPrototypeChain(value);
+    // Past the bound no walk can prove no link carries a tag, so the
+    // value refuses here exactly as an Error does, never looping and
+    // never guessing about the links past the bound.
+    if (chain === null) return true;
+    for (const current of chain) {
       if (Object.getOwnPropertyDescriptor(current, Symbol.toStringTag)) return false;
-      current = Object.getPrototypeOf(current);
     }
     return OBJECT_TO_STRING.call(value) === "[object Error]";
   } catch {
@@ -652,8 +681,12 @@ function hasDroppedInheritedField(value: object): boolean {
     ...Object.getOwnPropertyNames(value),
     ...Object.getOwnPropertySymbols(value),
   ]);
-  let prototype: object | null = Object.getPrototypeOf(value);
-  while (prototype !== null) {
+  const chain = boundedPrototypeChain(Object.getPrototypeOf(value));
+  // Past the bound no walk can prove no link holds a dropped field,
+  // so the value refuses exactly as one holding such a field does,
+  // never looping and never truncating the walk.
+  if (chain === null) return true;
+  for (const prototype of chain) {
     for (const key of [
       ...Object.getOwnPropertyNames(prototype),
       ...Object.getOwnPropertySymbols(prototype),
@@ -677,7 +710,6 @@ function hasDroppedInheritedField(value: object): boolean {
       }
       return true;
     }
-    prototype = Object.getPrototypeOf(prototype);
   }
   return false;
 }
@@ -847,6 +879,22 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                     typeof value === "function" ||
                     typeof value === "symbol") &&
                   (Array.isArray(holder) || inSettings)
+                ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // A prototype chain past the shared bound refuses
+                // before any other probe, on any action, at any
+                // depth: a cycling getPrototypeOf trap would loop
+                // not only this encoder's own walks but some platform
+                // brand checks below, which follow the chain
+                // themselves, so the bound has to answer first. A
+                // genuine hierarchy is a handful of links and is
+                // unchanged; each walk below stays bounded too, for
+                // a trap that changes its answers between reads.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  boundedPrototypeChain(Object.getPrototypeOf(value)) === null
                 ) {
                   throw new Error("The host request could not be encoded");
                 }

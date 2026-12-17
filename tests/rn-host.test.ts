@@ -7422,3 +7422,118 @@ test("Error request values reject locally instead of crossing empty", async () =
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("cycling or over-long prototype chains reject locally instead of looping", async () => {
+  // Both prototype walks in the encoder -- the older-engine Error
+  // Symbol.toStringTag walk and the inherited-field walk -- followed
+  // Object.getPrototypeOf until null, and some platform brand checks
+  // the encoder probes first follow the chain themselves, so a Proxy
+  // whose getPrototypeOf trap always answers itself looped the
+  // request forever, with no rejection and nothing posted. One
+  // generous 1,000-link bound now answers before any probe and in
+  // both walks, and a chain past it refuses fail-closed with the
+  // local ENCODING_FAILED, never a silent truncation that could miss
+  // a dropped field. Each trap here counts its reads and answers null
+  // past 5,000, so even the unbounded walk terminated (and wrongly
+  // encoded the value) rather than hanging this suite; the read count
+  // proves the bound, with small slack for engine probes. A genuine
+  // chain hundreds of links deep, a dropped note hundreds of links
+  // down one, and plain values are unchanged.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    const cycling = <T extends object>(target: T) => {
+      let reads = 0;
+      const proxy: T = new Proxy(target, {
+        getPrototypeOf: () => {
+          reads += 1;
+          return reads <= 5_000 ? proxy : null;
+        },
+      });
+      return { proxy, reads: () => reads };
+    };
+    const chained = (depth: number, base: object = {}) => {
+      let prototype = base;
+      for (let link = 0; link < depth; link += 1) prototype = Object.create(prototype);
+      return Object.assign(Object.create(prototype), { title: "hi" });
+    };
+    const refused = async (values: Record<string, unknown>) => {
+      await assert.rejects(
+        host.request("settings.own", { operation: "set", values }),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    };
+    const record = cycling({ title: "hi" });
+    await refused({ record: record.proxy });
+    assert.ok(record.reads() <= 1_100, "object prototype reads: " + record.reads());
+    const list = cycling(["hi"]);
+    await refused({ list: list.proxy });
+    assert.ok(list.reads() <= 1_100, "array prototype reads: " + list.reads());
+    await refused({ record: chained(1_100) });
+    await refused({ record: chained(500, { note: "lost" }) });
+    assert.deepEqual(sent, []);
+
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { deep: chained(500), plain: { title: "hi", count: 2 }, list: [1, "two"] },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      deep: { title: "hi" },
+      plain: { title: "hi", count: 2 },
+      list: [1, "two"],
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
