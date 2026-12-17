@@ -5833,3 +5833,97 @@ test("URL and URLSearchParams request values reject locally instead of crossing 
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("boxed Symbol request values reject locally instead of crossing empty", async () => {
+  // A primitive symbol is dropped or refused by stringify, but a boxed
+  // one is an ordinary object to it: the symbol itself is internal
+  // data, not an own enumerable property, so a settings or record
+  // value would be stored as an empty object, or as only stray own
+  // properties, with no error either side. It gets the local
+  // ENCODING_FAILED every other value JSON cannot carry already gets,
+  // and nothing is posted. An object merely given Symbol.prototype
+  // keeps its own data, and a boxed symbol whose toJSON honestly
+  // spells text crosses as that text.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    const requests: [string, Record<string, unknown>][] = [
+      ["settings.own", { operation: "set", values: { key: Object(Symbol("theme")) } }],
+      ["settings.own", { operation: "set", values: { nested: [{ key: Object(Symbol("theme")) }] } }],
+      ["backend.records.create", { collection: "note", data: { key: Object(Symbol("theme")) } }],
+      ["settings.own", { operation: "set", values: { key: Object.assign(Object(Symbol("theme")), { note: "stray" }) } }],
+      ["settings.own", { operation: "set", values: { key: { toJSON: () => Object(Symbol("theme")) } } }],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    const impostor = Object.assign(Object.create(Symbol.prototype), { note: "key" });
+    const spelled = Object.assign(Object(Symbol("theme")), { toJSON: () => "theme" });
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { impostor, spelled },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      impostor: { note: "key" },
+      spelled: "theme",
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

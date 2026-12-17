@@ -309,6 +309,25 @@ function isUrlOrSearchParams(value: object): boolean {
   }
 }
 
+/** A boxed Symbol, by its internal symbol data whatever realm boxed
+ *  it -- Symbol.prototype.valueOf probes that slot directly, never
+ *  the prototype alone, so an object merely given Symbol.prototype
+ *  keeps its own data. A primitive symbol is dropped or refused by
+ *  stringify, but a boxed one is an ordinary object to it: the symbol
+ *  is not an own enumerable property, so it would cross as an empty
+ *  object, or as only any stray own properties. An array can hold no
+ *  symbol slot, so callers spare it the throwing probe. */
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf as (this: unknown) => symbol;
+
+function isBoxedSymbol(value: object): boolean {
+  try {
+    SYMBOL_VALUE_OF.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The origin a context may pin: the same trustworthy origin the shell
  *  side requires of itself for the contribution CSP -- https, or http
  *  only on loopback for development. A browser serialises an origin
@@ -559,6 +578,21 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                   value !== null &&
                   !Array.isArray(value) &&
                   isUrlOrSearchParams(value)
+                ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // A boxed symbol refuses the same way, on any action,
+                // at any depth: the replacer sees each value after
+                // toJSON, so one whose toJSON honestly spells text
+                // has already become that text here, and one a toJSON
+                // produces is still seen. Without this a settings set
+                // or record field holding one would be stored emptied,
+                // with no error either side.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  !Array.isArray(value) &&
+                  isBoxedSymbol(value)
                 ) {
                   throw new Error("The host request could not be encoded");
                 }
