@@ -8166,3 +8166,80 @@ test("function and symbol object fields reject locally instead of crossing dropp
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("a share failure after the session dies is discarded like a backend failure", async () => {
+  // isAccountCurrent is checked again before any asynchronous reply is
+  // delivered, and both backend paths put their failure wire through
+  // that delivery check. The share sheet only checked a successful
+  // answer: a handler that rejected after idle expiry, revocation or
+  // an account change escaped to handle(), which answered the generic
+  // backend failure for a session that was no longer this surface's.
+  // A failure while the session is live keeps that stable wire, and
+  // shell error text never crosses either way.
+  const failing = (during: () => void, extra: Record<string, unknown> = {}) => {
+    let now = 1_000_000;
+    const { session } = makeSession({
+      grantedCapabilities: [...GRANTS, "share.host"],
+      now: () => now,
+      limits: { sessionIdleMs: 1_000 },
+      handlers: {
+        onShare: async () => {
+          during();
+          throw new Error("shell detail that must not cross");
+        },
+        ...extra,
+      },
+    });
+    return { session, setNow: (value: number) => void (now = value) };
+  };
+
+  let expire = () => {};
+  const expired = failing(() => expire());
+  expire = () => expired.setNow(1_001_000);
+  const expiredReply = await expired.session.handle(wire("share.host", { text: "A note" }));
+  assert.equal(JSON.parse(expiredReply).error.code, "SESSION_EXPIRED");
+  assert.ok(!expiredReply.includes("shell detail"));
+
+  let revoke = () => {};
+  const revoked = failing(() => revoke());
+  revoke = () => revoked.session.revoke();
+  assert.equal(
+    await code(revoked.session.handle(wire("share.host", { text: "A note" }))),
+    "SESSION_REVOKED",
+  );
+
+  let current = true;
+  const switched = failing(() => void (current = false), { isAccountCurrent: () => current });
+  assert.equal(
+    await code(switched.session.handle(wire("share.host", { text: "A note" }))),
+    "SESSION_REVOKED",
+  );
+
+  // An unreadable clock proves no expiry, so an in-flight failure
+  // keeps the same pinned revoked wire as an in-flight answer.
+  let unreadable = () => {};
+  const unread = failing(() => unreadable());
+  unreadable = () => unread.setNow(Number.NaN);
+  assert.equal(
+    await code(unread.session.handle(wire("share.host", { text: "A note" }))),
+    "SESSION_REVOKED",
+  );
+
+  // Live failures, rejected or thrown, are unchanged.
+  const live = failing(() => {});
+  assert.equal(
+    await code(live.session.handle(wire("share.host", { text: "A note" }))),
+    "BACKEND_REQUEST_FAILED",
+  );
+  const thrown = makeSession({
+    grantedCapabilities: [...GRANTS, "share.host"],
+    handlers: {
+      onShare: () => {
+        throw new Error("shell detail that must not cross");
+      },
+    },
+  }).session;
+  const thrownReply = await thrown.handle(wire("share.host", { text: "A note" }));
+  assert.equal(JSON.parse(thrownReply).error.code, "BACKEND_REQUEST_FAILED");
+  assert.ok(!thrownReply.includes("shell detail"));
+});

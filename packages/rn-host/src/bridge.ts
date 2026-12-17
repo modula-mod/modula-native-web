@@ -758,10 +758,17 @@ export class BridgeSession {
       }
       case "share.host": {
         if (!handlers.onShare) return replyWire({ presented: false });
-        const presented = await handlers.onShare(request.text);
-        // A sheet answered after an account change is not this surface's
-        // reply any more, exactly like a backend reply.
-        return this.delivered(replyWire({ presented: presented === true }));
+        let wire: string;
+        try {
+          const presented = await handlers.onShare(request.text);
+          wire = replyWire({ presented: presented === true });
+        } catch {
+          wire = errorWire("BACKEND_REQUEST_FAILED");
+        }
+        // A sheet answered -- or failed -- after an account change is
+        // not this surface's reply any more, exactly like a backend
+        // reply and its failure wire.
+        return this.delivered(wire);
       }
       case "diagnostics.log":
         if (handlers.onLog) handlers.onLog(request.level, request.code);
