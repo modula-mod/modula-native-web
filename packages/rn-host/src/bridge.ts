@@ -418,6 +418,20 @@ function snapshotBridgeSessionConfig(config: BridgeSessionConfig): BridgeSession
  *  the strip, so a value on a governed field that never crosses
  *  cannot fail the reply; a large finite number and a real null are
  *  untouched. */
+/** One byte cap, without encoding a string certain to break it: UTF-8
+ *  is never shorter than the UTF-16 code units it encodes -- a pair
+ *  takes four bytes, a lone surrogate the three of U+FFFD, everything
+ *  else at least one -- so a string already longer than the cap cannot
+ *  fit it. Measuring whole first let an untrusted frame make the shell
+ *  allocate a second copy of an arbitrarily large wire before the
+ *  request cap refused it, before any quota, since quotas run after
+ *  parsing; the reply and settings caps paid the same copy. A string
+ *  that could fit is still measured in exact bytes, so multibyte text
+ *  and every boundary answer exactly as before. */
+function withinByteLimit(value: string, limit: number): boolean {
+  return value.length <= limit && byteLength(value) <= limit;
+}
+
 function backendReplyWire(value: unknown): string {
   const sanitized = sanitizedForJavaScript(value);
   if (hasNonFiniteNumber(sanitized)) {
@@ -527,7 +541,7 @@ export class BridgeSession {
   }
 
   private bounded(wire: string): string {
-    return byteLength(wire) <= this.limits.maxReplyBytes ? wire : errorWire("RESPONSE_TOO_LARGE");
+    return withinByteLimit(wire, this.limits.maxReplyBytes) ? wire : errorWire("RESPONSE_TOO_LARGE");
   }
 
   /** One asynchronous answer on its way out: discarded whole when the
@@ -550,7 +564,7 @@ export class BridgeSession {
 
   /** One wire string in, one reply string out — the exact native shape. */
   async handle(wire: unknown): Promise<string> {
-    if (typeof wire !== "string" || byteLength(wire) > this.limits.maxRequestBytes) {
+    if (typeof wire !== "string" || !withinByteLimit(wire, this.limits.maxRequestBytes)) {
       return errorWire("REQUEST_DENIED");
     }
     let value: unknown;
@@ -796,7 +810,7 @@ export class BridgeSession {
       const raw: unknown = storage.read(key);
       let values: unknown = null;
       try {
-        values = typeof raw === "string" && byteLength(raw) <= this.limits.maxSettingsBytes ? JSON.parse(raw) : null;
+        values = typeof raw === "string" && withinByteLimit(raw, this.limits.maxSettingsBytes) ? JSON.parse(raw) : null;
       } catch {
         values = null;
       }
@@ -808,7 +822,7 @@ export class BridgeSession {
         return errorWire("INVALID_PAYLOAD");
       }
       const encoded = JSON.stringify(values);
-      if (byteLength(encoded) > this.limits.maxSettingsBytes) return errorWire("INVALID_PAYLOAD");
+      if (!withinByteLimit(encoded, this.limits.maxSettingsBytes)) return errorWire("INVALID_PAYLOAD");
       storage.write(key, encoded);
       return replyWire(values);
     }

@@ -8023,3 +8023,71 @@ test("an async reply that lands after idle expiry says expired, not revoked", as
     "SESSION_REVOKED",
   );
 });
+
+test("byte caps refuse an over-long string without encoding it first", async () => {
+  // UTF-8 is never shorter than the UTF-16 code units it encodes, so a
+  // string already longer than a byte cap cannot fit it. Encoding it
+  // whole first let an untrusted frame make the shell allocate a second
+  // copy of an arbitrarily large wire before the request cap refused it
+  // -- before any quota, since quotas run after parsing -- and made the
+  // reply and stored-settings caps pay the same copy for a string they
+  // were certain to refuse. The exact byte check still runs for every
+  // string that could fit, multibyte text included.
+  const RealTextEncoder = TextEncoder;
+  const encodedLengths: number[] = [];
+  class CountingTextEncoder extends RealTextEncoder {
+    override encode(input = "") {
+      encodedLengths.push(input.length);
+      return super.encode(input);
+    }
+  }
+  globalThis.TextEncoder = CountingTextEncoder;
+  try {
+    const { session } = makeSession();
+    assert.equal(
+      await code(session.handle(wire("diagnostics.ready", { pad: "x".repeat(300_001) }))),
+      "REQUEST_DENIED",
+    );
+    assert.deepEqual(encodedLengths.filter((length) => length > LIMITS.maxRequestBytes), []);
+
+    encodedLengths.length = 0;
+    const { session: replying } = makeSession({
+      limits: { maxReplyBytes: 500 },
+      handlers: { backend: async () => ({ items: ["x".repeat(2_000)] }) },
+    });
+    assert.equal(
+      await code(replying.handle(wire("backend.records.list", { collection: "note" }))),
+      "RESPONSE_TOO_LARGE",
+    );
+    assert.deepEqual(encodedLengths.filter((length) => length > 500), []);
+
+    encodedLengths.length = 0;
+    const { session: stored } = makeSession({
+      handlers: {
+        settingsStorage: {
+          read: () => "x".repeat(70_000),
+          write: () => {},
+          remove: () => {},
+        },
+      },
+    });
+    assert.deepEqual(JSON.parse(await stored.handle(wire("settings.own", { operation: "get" }))), {
+      ok: true,
+      data: {},
+    });
+    assert.deepEqual(encodedLengths.filter((length) => length > LIMITS.maxSettingsBytes), []);
+  } finally {
+    globalThis.TextEncoder = RealTextEncoder;
+  }
+
+  // A string that could fit by length is still measured in bytes: one
+  // two-byte character puts this wire one byte past its own length.
+  const multibyte = wire("diagnostics.ready", { pad: "é" });
+  const { session: tight } = makeSession({ limits: { maxRequestBytes: multibyte.length } });
+  assert.equal(await code(tight.handle(multibyte)), "REQUEST_DENIED");
+  const { session: exact } = makeSession({ limits: { maxRequestBytes: multibyte.length + 1 } });
+  assert.equal(await code(exact.handle(multibyte)), "INVALID_PAYLOAD");
+  const ready = wire("diagnostics.ready");
+  const { session: ascii } = makeSession({ limits: { maxRequestBytes: ready.length } });
+  assert.deepEqual(JSON.parse(await ascii.handle(ready)), { ok: true, data: null });
+});
