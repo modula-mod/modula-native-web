@@ -3212,3 +3212,49 @@ test("an explicit undefined backend reply is a failure, never an invented null",
   const honest = makeSession({ handlers: { backend: async () => null } }).session;
   assert.equal(await honest.handle(wire("backend.records.list", { collection: "note" })), replyWire(null));
 });
+
+test("legacy records replies strip governed media ids and URLs too", async () => {
+  // records.query runs its reply through sanitizedForJavaScript, but
+  // the legacy backend.records.* actions -- the same shell-built
+  // records endpoint, list and single record alike -- crossed the
+  // backend answer verbatim. A governed media DTO on a record
+  // therefore reached contribution JavaScript with its asset and
+  // binding ids and its URL intact through whichever records action
+  // the contribution was granted, the exact leak the v1 path strips.
+  // Presentation metadata and a record's own ungoverned fields are
+  // unchanged.
+  const reply = {
+    items: [{
+      id: "r1",
+      title: "Chapter",
+      media: [{
+        assetId: "legacy-asset",
+        bindingId: "legacy-binding",
+        url: "https://x.example/bytes",
+        role: "poster",
+        width: 10,
+      }],
+    }],
+  };
+  const { session } = makeSession({ handlers: { backend: async () => reply } });
+  for (const [action, params] of [
+    ["backend.records.list", { collection: "note" }],
+    ["backend.records.get", { collection: "note", recordID: "r1" }],
+  ] as const) {
+    const wireReply = await session.handle(wire(action, params));
+    assert.deepEqual(JSON.parse(wireReply), {
+      ok: true,
+      data: { items: [{ id: "r1", title: "Chapter", media: [{ role: "poster", width: 10 }] }] },
+    });
+    for (const leaked of ["legacy-asset", "legacy-binding", "x.example"]) {
+      assert.ok(!wireReply.includes(leaked), leaked);
+    }
+  }
+  // No governed entry, no stripping: a record's own fields cross exact.
+  const own = { items: [{ id: "r2", media: [{ label: "own", count: 2 }] }] };
+  const honest = makeSession({ handlers: { backend: async () => own } }).session;
+  assert.equal(
+    await honest.handle(wire("backend.records.list", { collection: "note" })),
+    replyWire(own),
+  );
+});

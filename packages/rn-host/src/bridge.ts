@@ -579,7 +579,12 @@ export class BridgeSession {
       if (!operation || !handlers.backend) return errorWire("INVALID_BACKEND_REQUEST");
       let wire: string;
       try {
-        wire = replyWire(await handlers.backend(operation));
+        // The same governed-media strip records.query applies: this is
+        // the same records endpoint, so a media DTO on a record must
+        // not cross with its asset or binding ids or its URL through
+        // the legacy actions either. Ungoverned fields are unchanged,
+        // and an unencodable answer still hits the refusal below.
+        wire = replyWire(sanitizedForJavaScript(await handlers.backend(operation)));
       } catch (error) {
         wire = errorWire(error instanceof BackendFailure ? error.code : "BACKEND_REQUEST_FAILED");
       }
