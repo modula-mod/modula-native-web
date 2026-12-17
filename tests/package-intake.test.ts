@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readProductManifest, repositoryName } from "../apps/web/src/lib/package-intake";
+import { readProductList, readProductManifest, repositoryName } from "../apps/web/src/lib/package-intake";
 
 const product = {
   schema: "modula.product.1.0",
@@ -35,4 +35,21 @@ test("only bare owner/repo and clean GitHub HTTPS links are accepted", () => {
     "https://a@github.com/org/repo", "org/..", "org/repo#tag", "org/repo/main", "org/repo?x"]) {
     assert.throws(() => repositoryName(value));
   }
+});
+
+test("the list uses the single-product hints only and cannot preselect visibility or authority", () => {
+  const hint = readProductManifest(JSON.stringify(product));
+  const other = { ...product, identity: { ...product.identity, id: "org.example.game2" },
+    visibility: "PUBLIC", approved: true, source: { ...product.source, verified: true } };
+  const list = JSON.stringify({ schema: "modula.product-list.1", products: [product, other] });
+  assert.deepEqual(readProductList(list), [hint, { ...hint, id: other.identity.id }]);
+  assert.deepEqual(readProductList(JSON.stringify(product)), [hint]);
+});
+
+test("reject a duplicate, oversized or partly invalid queue as a whole", () => {
+  for (const products of [null, [], [product, product], [product, null], [product, { ...product, source: {} }],
+    [product, { ...product, identity: { ...product.identity, version: "bad\\n" } }], Array(21).fill(product)]) {
+    assert.throws(() => readProductList(JSON.stringify({ schema: "modula.product-list.1", products })));
+  }
+  assert.throws(() => readProductList(" ".repeat(512 * 1024 + 1)));
 });
