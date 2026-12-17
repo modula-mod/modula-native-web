@@ -224,8 +224,18 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
               // object without the slot, even one given
               // Number.prototype, is no number and keeps its own data.
               // Finite numbers, boxed or not, and a real null are
-              // unchanged.
+              // unchanged. The other values JSON cannot carry get
+              // the same refusal: stringify silently drops an
+              // undefined, function or symbol field -- a settings
+              // set whose one value was never produced would cross
+              // as an empty object and replace the stored settings
+              // with it -- and writes one in an array, a hole
+              // included, as a null nobody chose. The replacer sees
+              // every one, after toJSON, so it refuses them here.
               (_key, value: unknown) => {
+                if (value === undefined || typeof value === "function" || typeof value === "symbol") {
+                  throw new Error("The host request could not be encoded");
+                }
                 let number = typeof value === "number" ? value : undefined;
                 if (number === undefined && typeof value === "object" && value !== null) {
                   try {

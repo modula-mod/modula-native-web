@@ -4374,3 +4374,74 @@ test("shell backend body values JSON cannot carry are refused, never dropped or 
   assert.deepEqual(await backend({ method: "POST", path, body: honest }), { items: [] });
   assert.equal(calls.at(-1)?.body, JSON.stringify(honest));
 });
+
+test("client request values JSON cannot carry reject locally, never dropped or nulled", async () => {
+  // The params object itself and a non-finite number inside it are
+  // already refused, but the other values JSON cannot carry were not:
+  // stringify silently drops an undefined, function or symbol field --
+  // so a settings set whose one value the contribution failed to
+  // produce crossed as an empty object and replaced the stored
+  // settings with it -- and writes one in an array, a hole included,
+  // as a null nobody chose. Each gets the local ENCODING_FAILED every
+  // other unencodable request gets, and nothing is posted to the
+  // shell. A real null and every other JSON value are unchanged.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: { type: "modula.host.context", context: makeSession().session.context() },
+    });
+    const host = await connecting;
+
+    const sparse: unknown[] = [];
+    sparse.length = 1;
+    for (const values of [
+      { theme: undefined },
+      { nested: { theme: () => "dark" } },
+      { theme: Symbol("dark") },
+      { tags: [undefined] },
+      { tags: [() => "a"] },
+      { tags: sparse },
+      { nested: { toJSON: () => undefined } },
+    ]) {
+      await assert.rejects(
+        host.request("settings.own", { operation: "set", values }),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    const honest = { theme: null, count: 0, flag: false, text: "", tags: [null, "a"] };
+    assert.equal(await host.request("settings.own", { operation: "set", values: honest }), null);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, honest);
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
