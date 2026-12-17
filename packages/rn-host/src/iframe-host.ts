@@ -121,8 +121,20 @@ export function webShareHandler(
       await share({ text });
       return true;
     } catch (error) {
-      // A DOMException is not an Error in every browser; the name is the fact.
-      return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "AbortError";
+      // A DOMException is not an Error in every browser; the name is the
+      // fact. It is read guarded: a throwing name getter, or a revoked
+      // proxy, from untyped shell code confirms no sheet was presented,
+      // so it answers the same false an ordinary refusal does instead
+      // of escaping as a raw throw, its text included.
+      try {
+        return (
+          typeof error === "object" &&
+          error !== null &&
+          (error as { name?: unknown }).name === "AbortError"
+        );
+      } catch {
+        return false;
+      }
     }
   };
 }

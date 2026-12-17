@@ -5041,3 +5041,44 @@ test("shell backend path refuses a lone surrogate instead of requesting replacem
   }
   assert.equal(tokenReads, 3);
 });
+
+test("web share: an unreadable refusal is false, never a raw shell throw", async () => {
+  // webShareHandler promises absence and refusal answer false, but the
+  // refusal path read the rejection's name unguarded: a throwing name
+  // getter, or a revoked proxy, from untyped shell code escaped as a
+  // raw throw -- its text included -- instead of that false, and the
+  // session could only answer a backend failure for a sheet that was
+  // simply never presented. An unreadable refusal confirms no sheet,
+  // exactly like an ordinary one; a readable AbortError still means
+  // the person cancelled a sheet that was presented.
+  const throwingName = {};
+  Object.defineProperty(throwingName, "name", {
+    get() {
+      throw new Error("shell detail that must not cross");
+    },
+  });
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  for (const refusal of [throwingName, revoked.proxy]) {
+    assert.equal(
+      await webShareHandler(async () => {
+        throw refusal;
+      })("A note"),
+      false,
+    );
+  }
+  const abort = new Error("cancelled");
+  abort.name = "AbortError";
+  assert.equal(
+    await webShareHandler(async () => {
+      throw abort;
+    })("A note"),
+    true,
+  );
+  assert.equal(
+    await webShareHandler(async () => {
+      throw new Error("no gesture");
+    })("A note"),
+    false,
+  );
+});
