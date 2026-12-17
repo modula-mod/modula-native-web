@@ -3429,8 +3429,10 @@ test("client request non-finite numbers reject locally, never a silent null", as
   // at any depth. A settings or record value the contribution held as
   // a number would therefore cross, and could be stored, as a null
   // nobody chose, instead of the local ENCODING_FAILED every other
-  // unencodable request gets. Nothing is posted to the shell, and
-  // finite numbers, a real null included alongside them, are unchanged.
+  // unencodable request gets. A boxed Number is an object, so it needs
+  // the same check before JSON.stringify unboxes it. Nothing is posted
+  // to the shell, and finite numbers, boxed or not, with a real null
+  // included alongside them, are unchanged.
   let listener: ((event: unknown) => void) | undefined;
   const sent: unknown[] = [];
   const ports: MessagePort[] = [];
@@ -3466,6 +3468,10 @@ test("client request non-finite numbers reject locally, never a silent null", as
       { count: Number.POSITIVE_INFINITY },
       { nested: { counts: [1, Number.NEGATIVE_INFINITY] } },
       { toJSON: () => ({ count: Number.NaN }) },
+      { count: new Number(Number.NaN) },
+      { count: new Number(Number.POSITIVE_INFINITY) },
+      { nested: { counts: [new Number(Number.NaN)] } },
+      { nested: { counts: [1, new Number(Number.NEGATIVE_INFINITY)] } },
     ]) {
       await assert.rejects(
         host.request("settings.own", { operation: "set", values }),
@@ -3480,7 +3486,7 @@ test("client request non-finite numbers reject locally, never a silent null", as
     assert.equal(
       await host.request("settings.own", {
         operation: "set",
-        values: { count: 0, ratio: 1.5, parent: null },
+        values: { count: 0, ratio: 1.5, boxed: new Number(2.5), parent: null },
       }),
       null,
     );
@@ -3488,6 +3494,7 @@ test("client request non-finite numbers reject locally, never a silent null", as
     assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
       count: 0,
       ratio: 1.5,
+      boxed: 2.5,
       parent: null,
     });
   } finally {

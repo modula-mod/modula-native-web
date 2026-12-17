@@ -208,11 +208,24 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
               // -- and could be stored -- as a null nobody chose. The
               // replacer sees each value after toJSON, so a non-finite
               // number however it was produced fails the same way an
-              // unencodable value already does. Finite numbers and a
-              // real null are unchanged.
+              // unencodable value already does. A boxed Number is an
+              // object that stringify would only unbox after this
+              // replacer ran, so it is unboxed here first -- through
+              // Number.prototype, not any valueOf the box carries.
+              // Finite numbers, boxed or not, and a real null are
+              // unchanged.
               (_key, value: unknown) => {
-                if (typeof value === "number" && !Number.isFinite(value)) {
-                  throw new Error("The host request could not be encoded");
+                const number =
+                  typeof value === "number"
+                    ? value
+                    : value instanceof Number
+                      ? Number.prototype.valueOf.call(value)
+                      : undefined;
+                if (number !== undefined) {
+                  if (!Number.isFinite(number)) {
+                    throw new Error("The host request could not be encoded");
+                  }
+                  return number;
                 }
                 return value;
               },
