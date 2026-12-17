@@ -352,6 +352,21 @@ function isBlob(value: object): boolean {
   }
 }
 
+/** An Error, by the internal error data Error.isError probes directly
+ *  whatever realm built it -- never instanceof, which is realm-bound,
+ *  and never the prototype alone, so an object merely given
+ *  Error.prototype keeps its own data. Engines too old for Error.isError
+ *  offer no reliable brand probe, so none is guessed there.
+ *  JSON.stringify neither throws for nor carries an Error: its message
+ *  and stack are not own enumerable properties, so a caught error
+ *  would cross as an empty object, or as only any stray own
+ *  properties. An array can hold no error data, so callers spare it. */
+const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
+
+function isErrorValue(value: object): boolean {
+  return typeof ERROR_IS_ERROR === "function" && ERROR_IS_ERROR(value) === true;
+}
+
 /** A Promise, by the internal state the engine keeps it in --
  *  Promise.prototype.then checks that slot before anything else, so
  *  it probes whatever realm built the Promise, while a plain
@@ -840,6 +855,21 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                   value !== null &&
                   !Array.isArray(value) &&
                   isBlob(value)
+                ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // An Error refuses the same way, on any action, at any
+                // depth: the replacer sees each value after toJSON, so
+                // one whose toJSON honestly spells text has already
+                // become that text here, and one a toJSON produces is
+                // still seen. Without this a settings set or record
+                // field holding a caught error would be stored
+                // emptied, with no error either side.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  !Array.isArray(value) &&
+                  isErrorValue(value)
                 ) {
                   throw new Error("The host request could not be encoded");
                 }

@@ -7016,3 +7016,98 @@ test("boxed primitive fields reject locally instead of crossing lost", async () 
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+
+test("Error request values reject locally instead of crossing empty", async () => {
+  // An Error message and stack are not own enumerable properties, so
+  // JSON.stringify would store a settings or record value holding a
+  // caught error itself as an empty object, or as only stray own
+  // properties, with no error either side. It gets the local
+  // ENCODING_FAILED every other value JSON cannot carry already gets,
+  // and nothing is posted. An object merely given Error.prototype keeps
+  // its own data, and an Error whose toJSON honestly spells text
+  // crosses as that text.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    const requests: [string, Record<string, unknown>][] = [
+      ["settings.own", { operation: "set", values: { failure: new Error("boom") } }],
+      ["settings.own", { operation: "set", values: { nested: [{ failure: new TypeError("bad") }] } }],
+      ["backend.records.create", { collection: "note", data: { failure: new AggregateError([new Error("one")], "many") } }],
+      ["settings.own", { operation: "set", values: { failure: Object.assign(new Error("boom"), { note: "stray" }) } }],
+      ["settings.own", { operation: "set", values: { failure: { toJSON: () => new Error("boom") } } }],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    const impostor = Object.assign(Object.create(Error.prototype), { note: "failure" });
+    const spelled = Object.assign(new Error("boom"), { toJSON: () => "boom" });
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { impostor, spelled, plain: { message: "boom" } },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      impostor: { note: "failure" },
+      spelled: "boom",
+      plain: { message: "boom" },
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
