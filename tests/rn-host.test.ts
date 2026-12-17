@@ -4587,3 +4587,59 @@ test("shell backend unreadable envelope is one stable failure, never a raw throw
   assert.equal(okReads, 1);
   assert.equal(dataReads, 1);
 });
+
+test("shell backend success requires exact ok and a 2xx status", async () => {
+  // Exact true alone decided success, so an untyped shell fetch
+  // answer pairing ok:true with a non-2xx integer status and a valid
+  // envelope returned its data, presenting a backend failure or an
+  // unfollowed redirect as an answer. A real fetch ok is 200-299
+  // only, so both fields must agree; otherwise the status names the
+  // stable failure and the body is never read. Real 2xx answers,
+  // null data and extra envelope fields included, are unchanged.
+  const operation = { method: "GET", path: "/v1/modules/digital.modula.diagnostic/records/note", body: null };
+  const backendFor = (response: unknown) =>
+    createShellBackend({
+      fetchFn: (async () => response) as FetchFn,
+      getAccessToken: () => "t",
+      apiOrigin: "https://api.example",
+    });
+  const fails = async (response: unknown, code: string) =>
+    assert.rejects(
+      () => backendFor(response)(operation),
+      (error: unknown) => error instanceof BackendFailure && error.code === code,
+    );
+  let bodyReads = 0;
+  const claimed = (status: number) => ({
+    ok: true,
+    status,
+    json: async () => {
+      bodyReads += 1;
+      return { ok: true, data: { items: ["not an answer"] } };
+    },
+  });
+  await fails(claimed(429), "BACKEND_RATE_LIMITED");
+  await fails(claimed(500), "BACKEND_UNAVAILABLE");
+  await fails(claimed(404), "BACKEND_NOT_FOUND");
+  await fails(claimed(0), "BACKEND_REQUEST_FAILED");
+  await fails(claimed(302), "BACKEND_REQUEST_FAILED");
+  await fails(claimed(199), "BACKEND_REQUEST_FAILED");
+  await fails(claimed(300), "BACKEND_REQUEST_FAILED");
+  assert.equal(bodyReads, 0);
+  // Exact ok is still required inside 2xx, by the same status mapping.
+  await fails(
+    { ok: false, status: 200, json: async () => ({ ok: true, data: 1 }) },
+    "BACKEND_REQUEST_FAILED",
+  );
+  assert.equal(
+    await backendFor({ ok: true, status: 200, json: async () => ({ ok: true, data: null, meta: 1 }) })(operation),
+    null,
+  );
+  assert.deepEqual(
+    await backendFor({ ok: true, status: 201, json: async () => ({ ok: true, data: { items: [] } }) })(operation),
+    { items: [] },
+  );
+  assert.deepEqual(
+    await backendFor({ ok: true, status: 299, json: async () => ({ ok: true, data: { items: [] }, meta: 1 }) })(operation),
+    { items: [] },
+  );
+});

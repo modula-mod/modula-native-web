@@ -274,14 +274,21 @@ export function createShellBackend(options: ShellBackendOptions) {
     if (typeof responseStatus !== "number" || !Number.isInteger(responseStatus)) {
       throw new BackendFailure("BACKEND_REQUEST_FAILED");
     }
+    // Success needs both fields to agree: exact true alone let an
+    // untyped shell fetch answer pairing ok:true with a non-2xx
+    // integer status and a valid envelope return its data, presenting
+    // a backend failure or an unfollowed redirect as an answer. A
+    // real fetch ok is 200-299 only, so anything else is answered by
+    // its status alone, the body unread -- an unparseable failure
+    // body and an opaque status 0 included.
+    if (responseOk !== true || responseStatus < 200 || responseStatus > 299) {
+      throw new BackendFailure(codeForStatus(responseStatus));
+    }
     let body: unknown = null;
     try {
       body = await res.json();
     } catch {
       body = null;
-    }
-    if (responseOk !== true) {
-      throw new BackendFailure(codeForStatus(responseStatus));
     }
     // The data field itself must be there, exactly as replyWire, the
     // client reply reader and a function completion already require
@@ -295,8 +302,8 @@ export function createShellBackend(options: ShellBackendOptions) {
     // so a throwing ok or data getter, or a proxy whose descriptor
     // trap throws when data presence is checked, escaped as a raw
     // shell error, its text included, instead of the stable failure
-    // every other unusable reply gets. A non-ok response above is
-    // still answered by its status alone, its envelope unread.
+    // every other unusable reply gets. A non-success response above
+    // is still answered by its status alone, its envelope unread.
     let data: unknown;
     try {
       if (!isPlainObject(body) || body["ok"] !== true || !Object.hasOwn(body, "data")) {
