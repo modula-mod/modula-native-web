@@ -5219,3 +5219,104 @@ test("shell backend write carries its record body, refused before the token", as
     assert.equal(calls.at(-1)?.headers?.["Content-Type"], "application/json");
   }
 });
+
+test("binary request values reject locally instead of crossing reshaped or empty", async () => {
+  // JSON.stringify neither throws for nor carries an ArrayBuffer or a
+  // view of one: a buffer and a DataView cross as an empty object, and
+  // a typed array crosses as an object of index fields, losing the
+  // type and length the contribution built. A settings set holding
+  // bytes would therefore be stored emptied or reshaped, and a record
+  // field the same, with no error either side. Each gets the local
+  // ENCODING_FAILED every other value JSON cannot carry already gets,
+  // at any depth and whatever realm built it, and nothing is posted.
+  // The internal buffer slot is the fact, not the prototype: an object
+  // merely given Uint8Array.prototype keeps its own data, and bytes
+  // whose toJSON honestly spells an array cross as that array.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    const requests: [string, Record<string, unknown>][] = [
+      ["settings.own", { operation: "set", values: { bytes: new Uint8Array([1, 2]) } }],
+      ["settings.own", { operation: "set", values: { nested: [{ view: new DataView(new ArrayBuffer(4)) }] } }],
+      ["settings.own", { operation: "set", values: { buffer: new ArrayBuffer(4) } }],
+      ["backend.records.create", { collection: "note", data: { samples: new Float64Array([1.5]) } }],
+      ["settings.own", { operation: "set", values: { bytes: runInNewContext("new Uint8Array([1])") } }],
+      ["settings.own", { operation: "set", values: { buffer: runInNewContext("new ArrayBuffer(2)") } }],
+      ["settings.own", { operation: "set", values: { bytes: { toJSON: () => new Uint8Array([1]) } } }],
+      ["settings.own", { operation: "set", values: { bytes: new Uint8Array() } }],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    const impostor = Object.assign(Object.create(Uint8Array.prototype), { note: "kept" });
+    const spelled = Object.assign(new Uint8Array([1, 2]), { toJSON: () => [1, 2] });
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { impostor, spelled, plain: [1, 2], indexed: { 0: 1, 1: 2 } },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      impostor: { note: "kept" },
+      spelled: [1, 2],
+      plain: [1, 2],
+      indexed: { 0: 1, 1: 2 },
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

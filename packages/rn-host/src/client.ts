@@ -168,6 +168,30 @@ function isMapOrSet(value: object): boolean {
   return false;
 }
 
+/** An ArrayBuffer or a view of one, by the internal buffer slot
+ *  whatever realm built it -- ArrayBuffer.isView already answers that
+ *  way for typed arrays and a DataView, and the byteLength getter
+ *  probes a bare buffer, so an object merely given Uint8Array.prototype
+ *  keeps its own data. JSON.stringify neither throws for nor carries
+ *  any of them: a buffer and a DataView would cross as an empty object,
+ *  and a typed array as an object of index fields, its type and length
+ *  lost. */
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  "byteLength",
+)?.get;
+
+function isBinaryData(value: object): boolean {
+  if (ArrayBuffer.isView(value)) return true;
+  if (!ARRAY_BUFFER_BYTE_LENGTH) return false;
+  try {
+    ARRAY_BUFFER_BYTE_LENGTH.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The origin a context may pin: the same trustworthy origin the shell
  *  side requires of itself for the contribution CSP -- https, or http
  *  only on loopback for development. A browser serialises an origin
@@ -345,6 +369,17 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                 // stored settings, and a record field would be stored
                 // emptied, with no error either side.
                 if (typeof value === "object" && value !== null && isMapOrSet(value)) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // Binary data refuses the same way, on any action, at
+                // any depth: the replacer sees each value after toJSON,
+                // so bytes whose toJSON honestly spells an array have
+                // already become that array here, and bytes a toJSON
+                // produces are still seen. Without this a settings set
+                // holding bytes would be stored emptied or reshaped,
+                // and a record field the same, with no error either
+                // side.
+                if (typeof value === "object" && value !== null && isBinaryData(value)) {
                   throw new Error("The host request could not be encoded");
                 }
                 if (
