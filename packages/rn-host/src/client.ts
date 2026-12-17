@@ -410,6 +410,38 @@ function isHeadersOrFormData(value: object): boolean {
   return false;
 }
 
+/** A fetch Request or Response, by the internal data the platform
+ *  keeps them in -- the url and status getters probe that data
+ *  directly, never instanceof, and never the prototype alone, so an
+ *  object merely given either prototype keeps its own data. Either
+ *  global is absent in older engines, and then no such value can be
+ *  built here. JSON.stringify neither throws for nor carries them:
+ *  the URL, status and body are not own enumerable properties, so
+ *  each would cross as an empty object, or as only any stray own
+ *  properties. An array can hold neither kind of data, so callers
+ *  spare it the throwing probes. */
+const FETCH_GETTERS = [
+  typeof Request === "undefined"
+    ? undefined
+    : Object.getOwnPropertyDescriptor(Request.prototype, "url")?.get,
+  typeof Response === "undefined"
+    ? undefined
+    : Object.getOwnPropertyDescriptor(Response.prototype, "status")?.get,
+];
+
+function isRequestOrResponse(value: object): boolean {
+  for (const getter of FETCH_GETTERS) {
+    if (!getter) continue;
+    try {
+      getter.call(value);
+      return true;
+    } catch {
+      // No internal fetch data of this kind.
+    }
+  }
+  return false;
+}
+
 /** The origin a context may pin: the same trustworthy origin the shell
  *  side requires of itself for the contribution CSP -- https, or http
  *  only on loopback for development. A browser serialises an origin
@@ -721,6 +753,22 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                   value !== null &&
                   !Array.isArray(value) &&
                   isHeadersOrFormData(value)
+                ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // A fetch Request or Response refuses the same way,
+                // on any action, at any depth: the replacer sees each
+                // value after toJSON, so one whose toJSON honestly
+                // spells text has already become that text here, and
+                // one a toJSON produces is still seen. Without this a
+                // settings set or record field holding the Response
+                // itself, where the body was meant, would be stored
+                // emptied, with no error either side.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  !Array.isArray(value) &&
+                  isRequestOrResponse(value)
                 ) {
                   throw new Error("The host request could not be encoded");
                 }
