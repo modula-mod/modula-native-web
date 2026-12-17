@@ -4643,3 +4643,61 @@ test("shell backend success requires exact ok and a 2xx status", async () => {
     { items: [] },
   );
 });
+
+test("shell backend path cannot be normalised into a different request", async () => {
+  // A leading slash ends the authority, but the rest of the path was
+  // concatenated unchecked. A "#" starts a fragment that is never sent,
+  // truncating the fixed path and query after it, and URL parsing strips
+  // or rewrites ASCII controls, DEL, a raw space and a backslash -- in
+  // each case the request sent differs from the literal operation. The
+  // bridge never builds these raw: ids are validated, query values go
+  // through strictEncode, and only fixed punctuation remains, so such a
+  // path from untyped shell code is refused before the token source is
+  // even asked. No broader grammar is invented: percent-encoded values,
+  // query strings and dots are unchanged.
+  const urls: string[] = [];
+  let tokenReads = 0;
+  const fetchFn: FetchFn = async (url) => {
+    urls.push(url);
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  };
+  const backend = createShellBackend({
+    fetchFn,
+    getAccessToken: () => ((tokenReads += 1), "shell-bearer-token"),
+    apiOrigin: "https://api.example",
+  });
+  for (const path of [
+    "/v1/modules/digital.modula.diagnostic/records/note#?limit=50",
+    "/v1/modules/digital.modula.diagnostic/records/note?limit=50#fragment",
+    "/v1/modules/digital.modula.diagnostic/records/a b",
+    "/v1/modules/digital.modula.diagnostic\\records/note",
+    "/v1/modules/\u0000records/note",
+    "/v1/modules/\u0009records/note",
+    "/v1/modules/\u000arecords/note",
+    "/v1/modules/\u000drecords/note",
+    "/v1/modules/\u001frecords/note",
+    "/v1/modules/\u007frecords/note",
+  ]) {
+    await assert.rejects(
+      backend({ method: "GET", path, body: null }),
+      (error: unknown) =>
+        error instanceof BackendFailure && error.code === "INVALID_BACKEND_REQUEST",
+      JSON.stringify(path),
+    );
+  }
+  assert.deepEqual(urls, []);
+  assert.equal(tokenReads, 0);
+
+  // The shell-built shape is unchanged: dots and the other unreserved
+  // punctuation strictEncode leaves alone, a query string, and the
+  // percent-encoded spellings of the very characters refused raw above.
+  for (const path of [
+    "/v1/modules/digital.modula.diagnostic/records/note?limit=50&recordState=active&sort=updatedAt&direction=desc",
+    "/v1/modules/digital.modula.diagnostic/records/note?limit=50&q=a%20b%23c%5Cd%00%7F",
+    "/v1/modules/a.b-c_d~e/records/note.1",
+  ]) {
+    assert.deepEqual(await backend({ method: "GET", path, body: null }), { items: [] });
+    assert.equal(urls.at(-1), "https://api.example" + path);
+  }
+  assert.equal(tokenReads, 3);
+});

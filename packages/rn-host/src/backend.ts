@@ -134,6 +134,19 @@ export function createShellBackend(options: ShellBackendOptions) {
     if (typeof path !== "string" || !path.startsWith("/")) {
       throw new BackendFailure("INVALID_BACKEND_REQUEST");
     }
+    // A leading slash ends the authority, but the rest must survive
+    // URL parsing as written: a "#" starts a fragment that is never
+    // sent, truncating the fixed path and query after it, and ASCII
+    // controls, DEL, a raw space or a backslash are stripped or
+    // rewritten, so the request sent would differ from the literal
+    // operation. The bridge never builds these raw -- ids are
+    // validated, query values go through strictEncode, and only fixed
+    // punctuation remains -- so they are refused here, still before
+    // the token. No broader grammar is invented: percent-encoded
+    // values, query strings and dots are unchanged.
+    if (/[#\\\u0000-\u0020\u007f]/.test(path)) {
+      throw new BackendFailure("INVALID_BACKEND_REQUEST");
+    }
     // The method gets the same closed check: it was passed to the
     // bearer-bearing fetch exactly as read, so untyped shell code could
     // send a PUT or TRACE the bridge never builds, a lowercase or padded
