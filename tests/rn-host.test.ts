@@ -5082,3 +5082,90 @@ test("web share: an unreadable refusal is false, never a raw shell throw", async
     false,
   );
 });
+
+test("Map and Set request values reject locally instead of crossing as empty objects", async () => {
+  // JSON.stringify neither throws for nor carries a Map or a Set: their
+  // entries are not own enumerable properties, so each crosses as an
+  // empty object (or as only any stray own properties). A settings set
+  // built from a Map would therefore replace the stored settings with
+  // an empty object, and a record field built from one would be stored
+  // emptied, with no error either side. Each gets the local
+  // ENCODING_FAILED every other value JSON cannot carry already gets,
+  // at any depth and whatever realm built it, and nothing is posted.
+  // The internal collection slot is the fact, not the prototype: an
+  // object merely given Map.prototype keeps its own data, and a Map
+  // whose toJSON honestly spells a plain object crosses as that object.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: { type: "modula.host.context", context: makeSession().session.context() },
+    });
+    const host = await connecting;
+    const stray = new Map([["theme", "dark"]]) as Map<string, string> & { note?: string };
+    stray.note = "kept by stringify, entries dropped";
+    const requests: [string, Record<string, unknown>][] = [
+      ["settings.own", { operation: "set", values: new Map([["theme", "dark"]]) }],
+      ["settings.own", { operation: "set", values: { tags: new Set(["a"]) } }],
+      ["settings.own", { operation: "set", values: { nested: [{ prefs: stray }] } }],
+      ["backend.records.create", { collection: "note", data: { prefs: new Map([["a", 1]]) } }],
+      ["settings.own", { operation: "set", values: { prefs: runInNewContext("new Map([[1, 2]])") } }],
+      ["settings.own", { operation: "set", values: { tags: runInNewContext("new Set([1])") } }],
+      ["settings.own", { operation: "set", values: { prefs: { toJSON: () => new Map([["a", 1]]) } } }],
+      ["settings.own", { operation: "set", values: { prefs: new Map() } }],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    const impostor = Object.assign(Object.create(Map.prototype), { theme: "dark" });
+    const spelled = Object.assign(new Map([["theme", "dark"]]), {
+      toJSON: () => ({ theme: "dark" }),
+    });
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { impostor, spelled, plain: { tags: ["a"], empty: {} } },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      impostor: { theme: "dark" },
+      spelled: { theme: "dark" },
+      plain: { tags: ["a"], empty: {} },
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

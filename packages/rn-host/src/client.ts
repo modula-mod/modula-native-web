@@ -144,6 +144,30 @@ function parseReply(value: unknown): HostReply | null {
   return { ok: false, error: { code: code as HostErrorCode, message } };
 }
 
+/** A Map or a Set, by its internal collection slot whatever realm
+ *  built it -- never instanceof, which is realm-bound, and never the
+ *  prototype alone, so an object merely given Map.prototype keeps its
+ *  own data. JSON.stringify neither throws for nor carries either:
+ *  their entries are not own enumerable properties, so each would
+ *  cross as an empty object, or as only any stray own properties. */
+const COLLECTION_SIZES = [
+  Object.getOwnPropertyDescriptor(Map.prototype, "size")?.get,
+  Object.getOwnPropertyDescriptor(Set.prototype, "size")?.get,
+];
+
+function isMapOrSet(value: object): boolean {
+  for (const size of COLLECTION_SIZES) {
+    if (!size) continue;
+    try {
+      size.call(value);
+      return true;
+    } catch {
+      // No internal collection data of this kind.
+    }
+  }
+  return false;
+}
+
 /** The origin a context may pin: the same trustworthy origin the shell
  *  side requires of itself for the contribution CSP -- https, or http
  *  only on loopback for development. A browser serialises an origin
@@ -310,6 +334,17 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                     typeof value === "symbol") &&
                   (Array.isArray(holder) || inSettings)
                 ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // A Map or a Set refuses on any action, at any depth:
+                // the replacer sees each value after toJSON, so one
+                // whose toJSON honestly spells a plain object has
+                // already become that object here, and one a toJSON
+                // produces is still seen. Without this a settings set
+                // built from a Map would cross empty and replace the
+                // stored settings, and a record field would be stored
+                // emptied, with no error either side.
+                if (typeof value === "object" && value !== null && isMapOrSet(value)) {
                   throw new Error("The host request could not be encoded");
                 }
                 if (
