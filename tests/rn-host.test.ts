@@ -7783,3 +7783,115 @@ test("CryptoKey values reject locally instead of crossing empty", async () => {
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("Intl.DurationFormat request values reject locally instead of crossing empty", async (t) => {
+  // A duration formatter keeps its locale and options in internal
+  // Intl data, not own enumerable properties, and it has no toJSON,
+  // so JSON.stringify would store it as an empty object, or as only
+  // stray own properties, with no error either side -- the same loss
+  // every other Intl formatter already refuses for, in an engine new
+  // enough to offer this kind. It gets the local ENCODING_FAILED every
+  // other value JSON cannot carry already gets, and nothing is posted.
+  // An object merely given its prototype keeps its own data, and a
+  // value whose toJSON honestly spells text crosses as that text.
+  const DurationFormat = (
+    Intl as {
+      DurationFormat?: {
+        new (locale?: string, options?: { style?: string }): object;
+        prototype: object;
+      };
+    }
+  ).DurationFormat;
+  if (!DurationFormat) {
+    t.skip("this engine has no Intl.DurationFormat to build");
+    return;
+  }
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    const formatter = () => new DurationFormat("en", { style: "long" });
+    const requests: [string, Record<string, unknown>][] = [
+      ["settings.own", { operation: "set", values: { note: formatter() } }],
+      ["settings.own", { operation: "set", values: { nested: [{ note: formatter() }] } }],
+      ["backend.records.create", { collection: "note", data: { note: formatter() } }],
+      [
+        "settings.own",
+        { operation: "set", values: { note: Object.assign(formatter(), { stray: "kept" }) } },
+      ],
+      ["settings.own", { operation: "set", values: { note: { toJSON: () => formatter() } } }],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    const impostor = Object.assign(Object.create(DurationFormat.prototype), { note: "hi" });
+    const spelled = Object.assign(formatter(), { toJSON: () => "1 hour" });
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { impostor, spelled, plain: { title: "hi" }, list: [1, "two"] },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      impostor: { note: "hi" },
+      spelled: "1 hour",
+      plain: { title: "hi" },
+      list: [1, "two"],
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

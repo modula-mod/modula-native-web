@@ -360,10 +360,17 @@ function isBlob(value: object): boolean {
  *  JSON.stringify neither throws for nor carries one: its locale and
  *  options are not own enumerable properties, so it would cross as an
  *  empty object, or as only any stray own properties. An array can
- *  hold no formatter data, so callers spare it the throwing probes. */
+ *  hold no formatter data, so callers spare it the throwing probes.
+ *  DurationFormat is newer than the library types this package
+ *  compiles against, so it is read by shape and stays absent where
+ *  the engine has none. */
+const INTL_DURATION_FORMAT = (
+  Intl as { DurationFormat?: { prototype: { resolvedOptions: (this: unknown) => unknown } } }
+).DurationFormat;
 const INTL_RESOLVED_OPTIONS = [
   Intl.Collator?.prototype.resolvedOptions,
   Intl.DateTimeFormat?.prototype.resolvedOptions,
+  INTL_DURATION_FORMAT?.prototype.resolvedOptions,
   Intl.DisplayNames?.prototype.resolvedOptions,
   Intl.ListFormat?.prototype.resolvedOptions,
   Intl.NumberFormat?.prototype.resolvedOptions,
