@@ -4952,3 +4952,42 @@ test("backend replies refuse nested values JSON cannot carry, never dropped or n
   );
   assert.equal(replyWire(), '{"ok":true,"data":null}');
 });
+
+test("backend replies refuse a non-finite number toJSON produces, never a silent null", async () => {
+  // backendReplyWire checks the sanitised answer for a non-finite number
+  // before encoding, but a toJSON is only a function at that point:
+  // JSON.stringify runs it inside replyWire, so one returning NaN or an
+  // infinity crossed as a null nobody chose, and one returning a boxed
+  // infinity was unboxed to that null after the replacer ran. The
+  // encoding itself now refuses both, exactly as the shell backend body
+  // and the client request already do, and the session answers the
+  // stable backend failure an unencodable answer already gets. A finite
+  // number toJSON produces, boxed or not, and a real null are unchanged.
+  let answer: unknown;
+  const { session } = makeSession({ handlers: { backend: async () => answer } });
+  for (const value of [
+    { items: [{ id: "r1", count: { toJSON: () => Number.POSITIVE_INFINITY } }] },
+    { items: [{ id: "r1", count: { toJSON: () => Number.NaN } }] },
+    { items: [{ id: "r1", count: { toJSON: () => new Number(Number.NEGATIVE_INFINITY) } }] },
+    { items: [{ toJSON: () => Number.POSITIVE_INFINITY }] },
+  ]) {
+    answer = value;
+    assert.equal(
+      await session.handle(wire("backend.records.list", { collection: "note" })),
+      errorWire("BACKEND_REQUEST_FAILED"),
+    );
+  }
+
+  answer = {
+    items: [{
+      id: "r1",
+      count: { toJSON: () => 3 },
+      boxed: { toJSON: () => new Number(4) },
+      empty: null,
+    }],
+  };
+  assert.deepEqual(
+    JSON.parse(await session.handle(wire("backend.records.list", { collection: "note" }))).data,
+    { items: [{ id: "r1", count: 3, boxed: 4, empty: null }] },
+  );
+});

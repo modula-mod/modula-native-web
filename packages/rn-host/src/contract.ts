@@ -283,11 +283,31 @@ export function replyWire(...args: [data?: unknown]): string {
   // a null nobody chose. The replacer sees every value, after toJSON,
   // so it refuses them here, exactly as the shell backend body
   // encoding already does; the session answers one stable error wire.
-  // Every reply the host builds itself carries only JSON values, and a
-  // real null is unchanged.
+  // A non-finite number gets the same refusal in the encoding: the
+  // check before it sees a toJSON only as a function, so one returning
+  // NaN or an infinity would otherwise cross as a null nobody chose,
+  // and a boxed number is unboxed by its internal data through
+  // Number.prototype -- whatever realm boxed it, never any valueOf the
+  // box carries -- because stringify would only unbox it after this
+  // replacer ran. Every reply the host builds itself carries only JSON
+  // values, and a finite number and a real null are unchanged.
   return JSON.stringify({ ok: true, data }, (_key, value: unknown) => {
     if (value === undefined || typeof value === "function" || typeof value === "symbol") {
       throw new Error("The host reply could not be encoded");
+    }
+    let number = typeof value === "number" ? value : undefined;
+    if (number === undefined && typeof value === "object" && value !== null) {
+      try {
+        number = (Number.prototype.valueOf as (this: unknown) => number).call(value);
+      } catch {
+        // No internal Number data: an ordinary object.
+      }
+    }
+    if (number !== undefined) {
+      if (!Number.isFinite(number)) {
+        throw new Error("The host reply could not be encoded");
+      }
+      return number;
     }
     return value;
   });
