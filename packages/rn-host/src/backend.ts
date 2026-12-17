@@ -125,6 +125,27 @@ export function createShellBackend(options: ShellBackendOptions) {
     if (typeof path !== "string" || !path.startsWith("/")) {
       throw new BackendFailure("INVALID_BACKEND_REQUEST");
     }
+    // The body is a record or null, and it is encoded here, before the
+    // token: only truthiness was checked, so a falsy body from untyped
+    // shell code was silently dropped, a string or array was sent as
+    // the JSON body, an object whose toJSON reshaped or dropped it
+    // sent that instead, and a circular body threw inside the fetch
+    // try and answered NETWORK_UNAVAILABLE although no network was
+    // reached. The encoded text itself must be one JSON object, so
+    // toJSON runs only once; an empty record is still a body, and
+    // null alone is no body.
+    let encodedBody: string | undefined;
+    if (requestBody !== null) {
+      try {
+        if (!isPlainObject(requestBody)) throw new Error();
+        encodedBody = JSON.stringify(requestBody);
+        if (typeof encodedBody !== "string" || !isPlainObject(JSON.parse(encodedBody))) {
+          throw new Error();
+        }
+      } catch {
+        throw new BackendFailure("INVALID_BACKEND_REQUEST");
+      }
+    }
     // Only a non-empty string is a token: a truthy boolean, number or
     // object from untyped shell code must not be stringified into the
     // Authorization header, and a source that throws or rejects has
@@ -147,9 +168,9 @@ export function createShellBackend(options: ShellBackendOptions) {
         headers: {
           Accept: "application/json",
           Authorization: `Bearer ${token}`,
-          ...(requestBody ? { "Content-Type": "application/json" } : {}),
+          ...(encodedBody !== undefined ? { "Content-Type": "application/json" } : {}),
         },
-        ...(requestBody ? { body: JSON.stringify(requestBody) } : {}),
+        ...(encodedBody !== undefined ? { body: encodedBody } : {}),
       });
     } catch {
       throw new BackendFailure("NETWORK_UNAVAILABLE");

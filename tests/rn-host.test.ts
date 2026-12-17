@@ -3673,3 +3673,70 @@ test("shell backend reads one operation body, never a different one than it chec
   assert.equal(calls.at(-1)?.body, undefined);
   assert.equal(calls.at(-1)?.headers?.["Content-Type"], undefined);
 });
+
+test("shell backend body is one JSON object or no body, refused before the token", async () => {
+  // BackendOperation.body is a record or null, but only truthiness was
+  // checked: a falsy body from untyped shell code was silently dropped,
+  // a string or array was sent as the JSON body, an object whose toJSON
+  // reshaped or dropped it sent that instead, and a circular body threw
+  // inside the fetch try and answered NETWORK_UNAVAILABLE although no
+  // network was reached. The body is shaped and encoded once, before
+  // the token source is asked, exactly as the path already is.
+  const calls: { headers?: Record<string, string>; body?: string }[] = [];
+  let tokenReads = 0;
+  const fetchFn = (async (
+    _url: string,
+    init?: { headers?: Record<string, string>; body?: string },
+  ) => {
+    calls.push(init ?? {});
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  }) as FetchFn;
+  const backend = createShellBackend({
+    fetchFn,
+    getAccessToken: () => ((tokenReads += 1), "shell-bearer-token"),
+    apiOrigin: "https://api.example",
+  });
+  const path = "/v1/modules/digital.modula.diagnostic/records/note";
+  const circular: Record<string, unknown> = {};
+  circular["self"] = circular;
+  for (const body of [
+    false,
+    0,
+    "",
+    "text",
+    [{ data: {} }],
+    42,
+    undefined,
+    circular,
+    { count: 1n },
+    { toJSON: () => undefined },
+    { toJSON: () => "text" },
+    { toJSON: () => [{ data: {} }] },
+    {
+      toJSON: () => {
+        throw new Error("shell detail that must not cross");
+      },
+    },
+  ]) {
+    await assert.rejects(
+      backend({ method: "POST", path, body: body as Record<string, unknown> | null }),
+      (error: unknown) =>
+        error instanceof BackendFailure && error.code === "INVALID_BACKEND_REQUEST",
+    );
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(tokenReads, 0);
+
+  // The shell-built shapes are unchanged: a record, an empty record,
+  // and no body at all.
+  assert.deepEqual(await backend({ method: "POST", path, body: { data: { title: "note" } } }), {
+    items: [],
+  });
+  assert.equal(calls.at(-1)?.headers?.["Content-Type"], "application/json");
+  assert.equal(calls.at(-1)?.body, JSON.stringify({ data: { title: "note" } }));
+  assert.deepEqual(await backend({ method: "POST", path, body: {} }), { items: [] });
+  assert.equal(calls.at(-1)?.body, "{}");
+  assert.deepEqual(await backend({ method: "GET", path, body: null }), { items: [] });
+  assert.equal(calls.at(-1)?.body, undefined);
+  assert.equal(calls.at(-1)?.headers?.["Content-Type"], undefined);
+});
