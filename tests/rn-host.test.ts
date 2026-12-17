@@ -4701,3 +4701,81 @@ test("shell backend path cannot be normalised into a different request", async (
   }
   assert.equal(tokenReads, 3);
 });
+
+test("client requests keep the validated surface identity if the exposed context is mutated", async () => {
+  // parseContext validated the one context the shell sent, but request()
+  // re-read surfaceToken and moduleID from the mutable object handed to
+  // contribution code on every call. Mutating that exposed context --
+  // to another surface identity, or to no identity at all -- therefore
+  // changed or dropped the identity fields in the wire, so the client
+  // no longer spoke the exact envelope it had validated. The identity
+  // is captured at connect; the exposed context stays the caller's copy.
+  type StubPort = {
+    onmessage?: (event: { data: unknown }) => void;
+    onmessageerror?: () => void;
+    close: () => void;
+  };
+  const channels: { port1: StubPort; port2: object }[] = [];
+  class StubChannel {
+    port1: StubPort;
+    port2 = {};
+    constructor() {
+      this.port1 = { close: () => {} };
+      channels.push(this);
+    }
+  }
+  let listener: ((event: unknown) => void) | undefined;
+  const wires: string[] = [];
+  const parent = { postMessage: (wire: string) => void wires.push(wire) };
+  const realChannel = globalThis.MessageChannel;
+  Object.defineProperty(globalThis, "MessageChannel", { configurable: true, value: StubChannel });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: { type: "modula.host.context", context: makeSession().session.context() },
+    });
+    const host = await connecting;
+    const request = async () => {
+      const pending = host.request("diagnostics.ready");
+      const channel = channels.at(-1);
+      if (!channel) throw new Error("request made no reply channel");
+      channel.port1.onmessage?.({ data: '{"ok":true,"data":null}' });
+      assert.equal(await pending, null);
+      return JSON.parse(wires.at(-1) ?? "null");
+    };
+
+    host.context.surfaceToken = "b".repeat(64);
+    host.context.moduleID = "digital.modula.finance";
+    assert.deepEqual(await request(), {
+      version: "0.1.0",
+      surfaceToken: TOKEN,
+      moduleID: "digital.modula.diagnostic",
+      action: "diagnostics.ready",
+      params: {},
+    });
+
+    (host.context as { surfaceToken?: string }).surfaceToken = undefined;
+    (host.context as { moduleID?: string }).moduleID = undefined;
+    assert.deepEqual(await request(), {
+      version: "0.1.0",
+      surfaceToken: TOKEN,
+      moduleID: "digital.modula.diagnostic",
+      action: "diagnostics.ready",
+      params: {},
+    });
+  } finally {
+    Object.defineProperty(globalThis, "MessageChannel", { configurable: true, value: realChannel });
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

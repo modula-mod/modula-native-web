@@ -191,6 +191,13 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
       clearTimeout(timer);
       window.removeEventListener("message", onMessage);
       const shellOrigin = event.origin;
+      // The validated identity is captured here, never re-read from the
+      // mutable context handed to contribution code: mutating that
+      // exposed object -- to another surface identity, or to no
+      // identity at all -- must not change or drop the identity fields
+      // in the exact envelope this client speaks.
+      const surfaceToken = context.surfaceToken;
+      const moduleID = context.moduleID;
       resolve({
         context,
         request<T = unknown>(action: HostAction, params: Record<string, unknown> = {}): Promise<T> {
@@ -203,8 +210,8 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
           try {
             const envelope = {
               version: BRIDGE_VERSION,
-              surfaceToken: context.surfaceToken,
-              moduleID: context.moduleID,
+              surfaceToken,
+              moduleID,
               action,
               params,
             };
