@@ -8243,3 +8243,113 @@ test("a share failure after the session dies is discarded like a backend failure
   assert.equal(JSON.parse(thrownReply).error.code, "BACKEND_REQUEST_FAILED");
   assert.ok(!thrownReply.includes("shell detail"));
 });
+
+test("synchronous shell replies and failures are discarded after the session dies", async () => {
+  // revoke() promises no in-flight reply is delivered after it, and the
+  // account check runs again before any asynchronous reply is delivered.
+  // handle() is asynchronous, but only the backend and share paths kept
+  // that promise: a synchronous shell handler that ended the session, saw
+  // the account change, or crossed the idle limit before returning still
+  // delivered its answer whole -- stored settings included -- and one
+  // that threw afterwards got the generic backend failure for a session
+  // that was no longer this surface's. Live answers and failures, the
+  // deferred-teardown close included, are unchanged.
+  let revoke = () => {};
+  const stored = makeSession({
+    handlers: {
+      settingsStorage: {
+        read: () => (revoke(), JSON.stringify({ note: "old account settings" })),
+        write: () => {},
+        remove: () => {},
+      },
+    },
+  });
+  revoke = () => stored.session.revoke();
+  const storedReply = await stored.session.handle(wire("settings.own", { operation: "get" }));
+  assert.equal(JSON.parse(storedReply).error.code, "SESSION_REVOKED");
+  assert.ok(!storedReply.includes("old account settings"));
+
+  let current = true;
+  const switched = makeSession({
+    handlers: {
+      isAccountCurrent: () => current,
+      onNavigate: () => ((current = false), true),
+    },
+  }).session;
+  assert.equal(
+    await code(switched.handle(wire("navigation.open", { route: "home" }))),
+    "SESSION_REVOKED",
+  );
+
+  // Exactly the idle limit, the same boundary handle() expires on.
+  let now = 1_000_000;
+  const expired = v1Session({
+    now: () => now,
+    limits: { sessionIdleMs: 1_000 },
+    handlers: { onResizeRequest: () => ((now += 1_000), 200) },
+  }).session;
+  assert.equal(
+    await code(expired.handle(wire("surface.resizeRequest", { height: 320 }))),
+    "SESSION_EXPIRED",
+  );
+
+  // A failure after the session dies takes the same delivery check as a
+  // backend or share failure, and shell error text never crosses.
+  let end = () => {};
+  const failing = v1Session({
+    handlers: {
+      onLog: () => {
+        end();
+        throw new Error("shell detail that must not cross");
+      },
+    },
+  });
+  end = () => failing.session.revoke();
+  const failingReply = await failing.session.handle(
+    wire("diagnostics.log", { level: "info", code: "tick" }),
+  );
+  assert.equal(JSON.parse(failingReply).error.code, "SESSION_REVOKED");
+  assert.ok(!failingReply.includes("shell detail"));
+
+  // An unreadable clock proves no expiry, so it keeps the pinned revoked
+  // wire for an in-flight synchronous answer too.
+  let clock = 1_000_000;
+  const unread = makeSession({
+    now: () => clock,
+    handlers: { onDataReady: () => void (clock = Number.NaN) },
+  }).session;
+  assert.equal(await code(unread.handle(wire("diagnostics.dataReady"))), "SESSION_REVOKED");
+
+  // Live synchronous answers, a live failure and the close whose mounter
+  // defers teardown are unchanged.
+  const live = v1Session({
+    handlers: {
+      onNavigate: () => true,
+      onResizeRequest: () => 200,
+      onClose: () => {},
+      onLog: () => {
+        throw new Error("shell detail that must not cross");
+      },
+      settingsStorage: {
+        read: () => JSON.stringify({ count: 2 }),
+        write: () => {},
+        remove: () => {},
+      },
+    },
+  }).session;
+  assert.deepEqual(JSON.parse(await live.handle(wire("settings.own", { operation: "get" }))).data, {
+    count: 2,
+  });
+  assert.equal(JSON.parse(await live.handle(wire("navigation.open", { route: "home" }))).ok, true);
+  assert.deepEqual(
+    JSON.parse(await live.handle(wire("surface.resizeRequest", { height: 320 }))).data,
+    { height: 200 },
+  );
+  const liveFailure = await live.handle(wire("diagnostics.log", { level: "info", code: "tick" }));
+  assert.equal(JSON.parse(liveFailure).error.code, "BACKEND_REQUEST_FAILED");
+  assert.ok(!liveFailure.includes("shell detail"));
+  assert.deepEqual(JSON.parse(await live.handle(wire("surface.close"))), {
+    ok: true,
+    data: { closed: true },
+  });
+});

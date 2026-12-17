@@ -628,17 +628,26 @@ export class BridgeSession {
     this.requestTimes.push(now);
     if (actionCap) this.actionTimes[actionCap.key] = [...cappedTimes, now];
     if (needsSlot) this.inFlight += 1;
+    let reply: string;
     try {
-      return this.bounded(await this.dispatch(action, params));
+      reply = await this.dispatch(action, params);
     } catch {
       // An executor failure (settings storage quota or denial, a shell
       // navigation, diagnostics or close handler) still answers with one
       // stable host wire. Letting it escape would leave the contribution
       // request hanging forever, and shell error text never crosses.
-      return errorWire("BACKEND_REQUEST_FAILED");
+      reply = errorWire("BACKEND_REQUEST_FAILED");
     } finally {
       if (needsSlot) this.inFlight = Math.max(0, this.inFlight - 1);
     }
+    // Every dispatched answer takes the delivery check, not only the
+    // backend and share paths that already applied it: a synchronous
+    // shell handler can end the session, see the account change, or
+    // cross the idle limit before returning or throwing, and revoke()
+    // promises no in-flight reply -- stored settings included -- is
+    // delivered after it. A close whose mounter defers teardown is
+    // still live here, so its reply is unchanged.
+    return this.bounded(this.delivered(reply));
   }
 
   private async dispatch(action: string, params: Record<string, unknown>): Promise<string> {
