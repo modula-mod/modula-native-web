@@ -4530,3 +4530,60 @@ test("shell backend unreadable response is one stable failure, never a raw throw
   await fails({ ok: false, status: 404, json: async () => { throw new Error("not json"); } }, "BACKEND_NOT_FOUND");
   await fails({ ok: false, status: 0, json: async () => { throw new Error("opaque"); } }, "BACKEND_REQUEST_FAILED");
 });
+
+test("shell backend unreadable envelope is one stable failure, never a raw throw", async () => {
+  // The response fields and res.json() are guarded, but the envelope
+  // the json answer carries was read outside any guard: a body from
+  // untyped shell fetch code with a throwing ok or data getter, or a
+  // proxy whose descriptor trap throws when data presence is checked,
+  // escaped as a raw shell error, its text included, instead of the
+  // stable BackendFailure every other unusable reply gets. The
+  // envelope fields are read once, the status still names the
+  // failure, a present data keeps its exact value, null and extra
+  // fields included, and a non-ok response never reads the envelope.
+  const operation = { method: "GET", path: "/v1/modules/digital.modula.diagnostic/records/note", body: null };
+  const backendFor = (body: unknown, status = 200, ok = true) =>
+    createShellBackend({
+      fetchFn: (async () => ({ ok, status, json: async () => body })) as FetchFn,
+      getAccessToken: () => "t",
+      apiOrigin: "https://api.example",
+    });
+  const fails = async (body: unknown, code: string, status = 200, ok = true) =>
+    assert.rejects(
+      () => backendFor(body, status, ok)(operation),
+      (error: unknown) =>
+        error instanceof BackendFailure &&
+        error.code === code &&
+        !error.message.includes("shell detail"),
+    );
+  await fails({ get ok() { throw new Error("shell detail"); }, data: 1 }, "BACKEND_REQUEST_FAILED");
+  await fails({ ok: true, get data() { throw new Error("shell detail"); } }, "BACKEND_REQUEST_FAILED");
+  await fails(
+    new Proxy({ ok: true, data: 1 }, { getOwnPropertyDescriptor() { throw new Error("shell detail"); } }),
+    "BACKEND_REQUEST_FAILED",
+  );
+  // The status still names the failure, exactly as an unparseable body.
+  await fails({ get ok() { throw new Error("shell detail"); }, data: 1 }, "BACKEND_RATE_LIMITED", 429);
+  // A non-ok response is answered by its status alone, unread.
+  let failureReads = 0;
+  await fails(
+    { get ok() { failureReads += 1; throw new Error("shell detail"); } },
+    "BACKEND_NOT_FOUND",
+    404,
+    false,
+  );
+  assert.equal(failureReads, 0);
+  await fails({ ok: true, meta: 1 }, "BACKEND_REQUEST_FAILED");
+  assert.equal(await backendFor({ ok: true, data: null, meta: 1 })(operation), null);
+  // One reading of each envelope field is the answer.
+  let okReads = 0;
+  let dataReads = 0;
+  const body = {
+    get ok() { okReads += 1; return true; },
+    get data() { dataReads += 1; return dataReads === 1 ? { items: [] } : null; },
+    meta: 1,
+  };
+  assert.deepEqual(await backendFor(body)(operation), { items: [] });
+  assert.equal(okReads, 1);
+  assert.equal(dataReads, 1);
+});

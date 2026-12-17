@@ -280,16 +280,32 @@ export function createShellBackend(options: ShellBackendOptions) {
     } catch {
       body = null;
     }
+    if (responseOk !== true) {
+      throw new BackendFailure(codeForStatus(responseStatus));
+    }
     // The data field itself must be there, exactly as replyWire, the
     // client reply reader and a function completion already require
     // of their envelopes: ?? null read a 200 {ok:true} as a successful
     // null, presenting a reply that carried no answer as an empty
     // one. A present data keeps its exact value, null included; extra
     // envelope fields are the server's business, and the status still
-    // names a real failure either way.
-    if (responseOk !== true || !isPlainObject(body) || body["ok"] !== true || !Object.hasOwn(body, "data")) {
+    // names a real failure either way. The envelope is read once,
+    // guarded, like the response fields above: isPlainObject alone
+    // cannot promise a body from untyped shell fetch code is readable,
+    // so a throwing ok or data getter, or a proxy whose descriptor
+    // trap throws when data presence is checked, escaped as a raw
+    // shell error, its text included, instead of the stable failure
+    // every other unusable reply gets. A non-ok response above is
+    // still answered by its status alone, its envelope unread.
+    let data: unknown;
+    try {
+      if (!isPlainObject(body) || body["ok"] !== true || !Object.hasOwn(body, "data")) {
+        throw new Error();
+      }
+      data = body["data"];
+    } catch {
       throw new BackendFailure(codeForStatus(responseStatus));
     }
-    return body["data"];
+    return data;
   };
 }
