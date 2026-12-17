@@ -73,7 +73,14 @@ function validatedApiOrigin(value: unknown): string {
 }
 
 export function createShellBackend(options: ShellBackendOptions) {
-  const origin = validatedApiOrigin(options.apiOrigin ?? GREENFIELD_API_ORIGIN);
+  // Only omission defaults: ?? also read an explicit null as omitted,
+  // so a null origin from untyped shell configuration silently sent
+  // the bearer to the default origin nobody named, instead of the
+  // construction refusal every other invalid origin gets.
+  const requestedOrigin: unknown = options.apiOrigin;
+  const origin = validatedApiOrigin(
+    requestedOrigin === undefined ? GREENFIELD_API_ORIGIN : requestedOrigin,
+  );
   // Captured with the origin, never re-read from the caller's object:
   // mutating options after construction must not redirect the
   // bearer-bearing request to a replacement fetch or change where the

@@ -3354,3 +3354,48 @@ test("settings get reads only a string from storage, never a coerced value", asy
     {},
   );
 });
+
+test("shell backend refuses an explicit null API origin, never the default", async () => {
+  // Only omission defaults: ?? also read an explicit null as omitted,
+  // so a null origin from untyped shell configuration silently built
+  // the backend on the default Greenfield origin -- and the shell
+  // bearer would leave for an origin nobody named -- instead of the
+  // construction refusal every other invalid origin already gets,
+  // exactly as an explicit null records sort or direction refuses.
+  const urls: string[] = [];
+  const fetchFn: FetchFn = async (url) => {
+    urls.push(url);
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  };
+  let tokens = 0;
+  const getAccessToken = () => ((tokens += 1), "t");
+  assert.throws(
+    () =>
+      createShellBackend({
+        fetchFn,
+        getAccessToken,
+        apiOrigin: null as unknown as string,
+      }),
+    /API origin/,
+  );
+  assert.deepEqual(urls, []);
+  assert.equal(tokens, 0);
+
+  // Omission, explicit undefined included, still takes the default,
+  // and a named valid origin is still the one used.
+  const operation = {
+    method: "GET",
+    path: "/v1/modules/digital.modula.diagnostic/records/note",
+    body: null,
+  };
+  for (const options of [
+    { fetchFn, getAccessToken },
+    { fetchFn, getAccessToken, apiOrigin: undefined },
+  ]) {
+    assert.deepEqual(await createShellBackend(options)(operation), { items: [] });
+    assert.equal(urls.at(-1), "https://api.modula.digital" + operation.path);
+  }
+  const named = createShellBackend({ fetchFn, getAccessToken, apiOrigin: "https://api.example" });
+  assert.deepEqual(await named(operation), { items: [] });
+  assert.equal(urls.at(-1), "https://api.example" + operation.path);
+});
