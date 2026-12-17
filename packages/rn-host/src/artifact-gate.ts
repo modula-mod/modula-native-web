@@ -575,8 +575,15 @@ async function gate(
     files.push({ path: entry.path, sha256: entry.sha256, sizeBytes: entry.sizeBytes });
   }
   const paths = files.map((f) => f.path);
-  if (new Set(paths).size !== paths.length) {
-    bad("MPS-RN-011", `${at}.files`, "Inventory paths must be unique.");
+  // Unique ignoring case, not just as strings: bundles/IOS.js and
+  // bundles/ios.js are one file on a case-insensitive filesystem (the
+  // default on macOS and Windows), so string uniqueness alone would let
+  // one file be inventoried twice with conflicting hashes, or serve two
+  // platforms while the distinct-bundle check saw two paths. Safe paths
+  // are ASCII only, so lowercasing is exact case folding, and bundles,
+  // assets and entries must all be members, so this one check covers them.
+  if (new Set(paths.map((path) => path.toLowerCase())).size !== paths.length) {
+    bad("MPS-RN-011", `${at}.files`, "Inventory paths must be unique ignoring case; case alone never makes one file into two.");
   }
   if (JSON.stringify(paths) !== JSON.stringify([...paths].sort())) {
     bad("MPS-RN-011", `${at}.files`, "Inventory must be sorted by path so builds are reproducible.");

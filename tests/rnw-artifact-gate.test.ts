@@ -490,6 +490,34 @@ test("a dot segment cannot declare one file twice or share a bundle", async () =
   assert.ok(codes(await validateRnwArtifact(twice.manifest, twice.webBytes)).includes("MPS-RN-011"));
 });
 
+test("case alone cannot declare one file twice or share a bundle", async () => {
+  // Inventory paths must be unique, and uniqueness has to mean file
+  // uniqueness: bundles/IOS.js and bundles/ios.js are two strings but
+  // one file on a case-insensitive filesystem, so one file could carry
+  // conflicting hashes and serve two platforms at once. Paths here are
+  // ASCII only, so case folding is exact, and an honestly cased name
+  // that collides with nothing still passes.
+  const shared = base();
+  const webPath = `${ROOT}/bundles/IOS.js`;
+  const webFile = rn(shared.manifest).files.find(
+    (f: Manifest) => f.path === rn(shared.manifest).bundles.web.path,
+  );
+  webFile.path = webPath;
+  rn(shared.manifest).bundles.web.path = webPath;
+  rn(shared.manifest).files.sort((a: Manifest, b: Manifest) => (a.path < b.path ? -1 : 1));
+  assert.ok(codes(await validateRnwArtifact(shared.manifest, shared.webBytes)).includes("MPS-RN-011"));
+
+  const twice = base();
+  rn(twice.manifest).files.push(fileOf(`${ROOT}/src/Index.tsx`, "different source\n"));
+  rn(twice.manifest).files.sort((a: Manifest, b: Manifest) => (a.path < b.path ? -1 : 1));
+  assert.ok(codes(await validateRnwArtifact(twice.manifest, twice.webBytes)).includes("MPS-RN-011"));
+
+  const cased = base();
+  rn(cased.manifest).files.push(fileOf(`${ROOT}/src/Notes.tsx`, "export {};\n"));
+  rn(cased.manifest).files.sort((a: Manifest, b: Manifest) => (a.path < b.path ? -1 : 1));
+  assert.equal((await validateRnwArtifact(cased.manifest, cased.webBytes)).ok, true);
+});
+
 test("the bytes in hand are recomputed: tampered, truncated and swapped refuse", async () => {
   const { manifest, webBytes } = base();
   const tampered = new Uint8Array(webBytes);
