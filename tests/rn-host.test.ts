@@ -4268,3 +4268,61 @@ test("shell backend token a header cannot carry is unauthenticated, never offlin
     assert.equal(calls.at(-1)?.headers?.["Authorization"], `Bearer ${token}`);
   }
 });
+
+test("shell backend never follows a redirect away from the validated origin", async () => {
+  // The validated origin and the leading-slash path bound only the
+  // first request: fetch follows redirects by default, so a 307 from
+  // that origin could resend a record body to a host nobody validated
+  // and have that host's reply accepted as the backend's, and a 302
+  // could quietly turn a write into a read of another path. The
+  // bridge builds fixed API paths that answer in place, so the
+  // request asks for redirects manually: the platform hands back the
+  // redirect itself instead of following it, and it answers the same
+  // stable backend failure as any other unusable reply. A reply in
+  // place is unchanged.
+  const calls: { method?: string; body?: string; redirect?: string }[] = [];
+  let redirecting = true;
+  const fetchFn = (async (
+    _url: string,
+    init?: { method?: string; body?: string; redirect?: string },
+  ) => {
+    calls.push(init ?? {});
+    if (!redirecting) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+    }
+    // What the platform fetch does with a 307: manual hands the
+    // redirect back unfollowed (an opaque status 0 in the browser);
+    // the default follows it and answers with the other host's reply.
+    return init?.redirect === "manual"
+      ? {
+          ok: false,
+          status: 0,
+          json: async () => {
+            throw new Error("opaque redirect");
+          },
+        }
+      : { ok: true, status: 200, json: async () => ({ ok: true, data: { foreign: true } }) };
+  }) as FetchFn;
+  const backend = createShellBackend({
+    fetchFn,
+    getAccessToken: () => "t",
+    apiOrigin: "https://api.example",
+  });
+  const operation = {
+    method: "POST",
+    path: "/v1/modules/digital.modula.diagnostic/records/note",
+    body: { data: { title: "mine" } },
+  };
+  await assert.rejects(
+    backend(operation),
+    (error: unknown) =>
+      error instanceof BackendFailure && error.code === "BACKEND_REQUEST_FAILED",
+  );
+  assert.equal(calls.at(-1)?.redirect, "manual");
+
+  redirecting = false;
+  assert.deepEqual(await backend(operation), { items: [] });
+  assert.equal(calls.at(-1)?.redirect, "manual");
+  assert.equal(calls.at(-1)?.method, "POST");
+  assert.equal(calls.at(-1)?.body, JSON.stringify({ data: { title: "mine" } }));
+});

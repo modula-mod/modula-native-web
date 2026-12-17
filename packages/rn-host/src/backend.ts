@@ -29,8 +29,17 @@ export function codeForStatus(status: number): HostErrorCode {
   }
 }
 
+/** The shell fetch, asked for redirects manually (below). FetchFn
+ *  alone does not name that field, so this is the same function with
+ *  the one init field this backend always sends spelled out; an
+ *  ordinary FetchFn still satisfies it. */
+type ShellFetchFn = (
+  input: string,
+  init: NonNullable<Parameters<FetchFn>[1]> & { redirect: "manual" },
+) => ReturnType<FetchFn>;
+
 export interface ShellBackendOptions {
-  fetchFn: FetchFn;
+  fetchFn: ShellFetchFn;
   /** Current shell access token, or null when signed out. Asked per
    *  request so a refresh or sign-out is honoured immediately. */
   getAccessToken: () => string | null | Promise<string | null>;
@@ -211,10 +220,20 @@ export function createShellBackend(options: ShellBackendOptions) {
     if (typeof token !== "string" || token === "" || /[\u0000\r\n\u0100-\uffff]/.test(token)) {
       throw new BackendFailure("BACKEND_UNAUTHENTICATED");
     }
+    // The validated origin and the leading-slash path bound only the
+    // first request: fetch follows redirects by default, so a 307
+    // from that origin could resend a record body to a host nobody
+    // validated and have that host's reply accepted as the backend's,
+    // and a 302 could quietly turn a write into a read of another
+    // path. The bridge builds fixed API paths that answer in place,
+    // so redirects are manual: the platform hands the redirect back
+    // unfollowed, and below it is the same stable backend failure as
+    // any other unusable reply.
     let res: Awaited<ReturnType<FetchFn>>;
     try {
       res = await fetchFn(`${origin}${path}`, {
         method,
+        redirect: "manual",
         headers: {
           Accept: "application/json",
           Authorization: `Bearer ${token}`,
