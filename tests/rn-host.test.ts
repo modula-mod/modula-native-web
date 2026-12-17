@@ -7895,3 +7895,73 @@ test("Intl.DurationFormat request values reject locally instead of crossing empt
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("BridgeSession refuses a ready watchdog limit it cannot honour", async () => {
+  // LIMITS names the ready watchdog, so a session override of it passed
+  // construction and was then read by nothing: the session has no timer,
+  // and mountContribution owns the watchdog with its own option and the
+  // contract default. A shell that set the duration on the session got
+  // the 20-second default in silence, however short or long a duration
+  // it named. Refuse it where it cannot take effect, exactly as an
+  // unknown limit is refused, so the shell sets it on the mount instead.
+  for (const readyWatchdogMs of [1, 0, 20_000, -1, 2_147_483_648]) {
+    assert.throws(
+      () => makeSession({ limits: { readyWatchdogMs } } as never),
+      { message: "Invalid BridgeSession config: limits" },
+      String(readyWatchdogMs),
+    );
+  }
+  // Beside a limit the session does own, it is still refused whole.
+  assert.throws(
+    () => makeSession({ limits: { maxRequestsPerWindow: 1, readyWatchdogMs: 1 } } as never),
+    { message: "Invalid BridgeSession config: limits" },
+  );
+
+  // The limits the session owns are unchanged, and the watchdog still
+  // takes its duration from the mount that runs the timer.
+  const { session } = makeSession({ limits: { maxRequestsPerWindow: 1 } });
+  assert.equal(JSON.parse(await session.handle(wire("diagnostics.ready"))).ok, true);
+  assert.equal(await code(session.handle(wire("diagnostics.ready"))), "HOST_RATE_LIMITED");
+
+  const iframe = {
+    title: "",
+    referrerPolicy: "",
+    src: "",
+    style: { cssText: "" },
+    contentWindow: { postMessage: () => {} },
+    setAttribute: () => {},
+    addEventListener: () => {},
+    remove: () => {},
+  };
+  for (const [name, value] of [
+    ["location", { origin: "https://app.modula.digital" }],
+    ["document", { createElement: () => iframe }],
+    ["window", { addEventListener: () => {}, removeEventListener: () => {} }],
+  ] as const) {
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+  try {
+    let fired = false;
+    const unready = makeSession().session;
+    const mounted = mountContribution(
+      { appendChild: () => {} } as unknown as HTMLElement,
+      {
+        url: "https://modules.modula.digital/x",
+        session: unready,
+        title: "Diagnostic",
+        readyWatchdogMs: 1,
+        onWatchdog: () => void (fired = true),
+      },
+    );
+    for (let attempt = 0; attempt < 100 && !fired; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(fired, true);
+    assert.equal(unready.isLive(), false);
+    mounted.teardown();
+  } finally {
+    for (const name of ["location", "document", "window"]) {
+      Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});

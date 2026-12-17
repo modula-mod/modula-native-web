@@ -105,7 +105,10 @@ export interface BridgeSessionConfig {
   handlers: BridgeHandlers;
   surfaceToken?: string;
   now?: () => number;
-  limits?: Partial<Record<keyof typeof LIMITS, number>>;
+  /** Limits this session itself enforces. The ready watchdog is not
+   *  one: the session has no timer, and mountContribution owns that
+   *  duration with its own option. */
+  limits?: Partial<Record<Exclude<keyof typeof LIMITS, "readyWatchdogMs">, number>>;
 }
 
 /** Closed record vocabulary, a direct port of ModuleBackendRequest.parse. */
@@ -237,10 +240,14 @@ export function parseRoute(params: Record<string, unknown>): HostRoute | null {
  *  storage the key is never built, so nothing is newly refused.
  *  Limit overrides must name a real limit and be
  *  finite, since NaN or infinity would silently disable a comparison;
- *  no bounds are invented for them. Extra config or handler properties
- *  are structural and never sent, so they are left alone; the
- *  environment is exact because it is sent verbatim. The error names
- *  the field, never its value. */
+ *  no bounds are invented for them. The ready watchdog is refused
+ *  here all the same: LIMITS names it, but this session has no timer
+ *  and reads it nowhere, so an override accepted here would leave
+ *  the mount on its contract default in silence. The mount that runs
+ *  the timer takes that duration as its own option. Extra config or
+ *  handler properties are structural and never sent, so they are
+ *  left alone; the environment is exact because it is sent
+ *  verbatim. The error names the field, never its value. */
 function validateBridgeSessionConfig(value: unknown): asserts value is BridgeSessionConfig {
   function invalid(field: string): never {
     throw new Error(`Invalid BridgeSession config: ${field}`);
@@ -312,7 +319,10 @@ function validateBridgeSessionConfig(value: unknown): asserts value is BridgeSes
       !isPlainObject(limits) ||
       Object.entries(limits).some(
         ([key, limit]) =>
-          !Object.hasOwn(LIMITS, key) || typeof limit !== "number" || !Number.isFinite(limit),
+          key === "readyWatchdogMs" ||
+          !Object.hasOwn(LIMITS, key) ||
+          typeof limit !== "number" ||
+          !Number.isFinite(limit),
       )
     ) {
       invalid("limits");
