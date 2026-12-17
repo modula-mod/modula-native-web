@@ -262,6 +262,22 @@ function isWeakCollectionOrReference(value: object): boolean {
   }
 }
 
+/** A Date's internal time, whatever realm built it -- getTime probes
+ *  that slot directly, never instanceof, which is realm-bound, and
+ *  never the prototype alone, so an object merely given
+ *  Date.prototype keeps its own data. Undefined is no Date at all;
+ *  an invalid Date answers NaN. An array can hold no Date slot, so
+ *  callers spare it the throwing probe. */
+const DATE_GET_TIME = Date.prototype.getTime as (this: unknown) => number;
+
+function dateTime(value: object): number | undefined {
+  try {
+    return DATE_GET_TIME.call(value);
+  } catch {
+    return undefined;
+  }
+}
+
 /** The origin a context may pin: the same trustworthy origin the shell
  *  side requires of itself for the contribution CSP -- https, or http
  *  only on loopback for development. A browser serialises an origin
@@ -476,6 +492,38 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                   isWeakCollectionOrReference(value)
                 ) {
                   throw new Error("The host request could not be encoded");
+                }
+                // A Date refuses in the two shapes stringify loses it.
+                // An invalid one has already become null by the time
+                // the replacer runs, so a null is traced to the data
+                // property that held it -- a descriptor, never a
+                // second getter or toJSON call -- and refused only
+                // when that property held a Date with no finite time;
+                // a real null and a valid Date spelled null are
+                // unchanged. A Date object still here (one a toJSON
+                // produced, or one with no callable toJSON) would
+                // cross empty or as only stray own properties, its
+                // time never spelled. A valid Date normally arrives
+                // as its ISO text, and one whose toJSON honestly
+                // spells text as that text.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  !Array.isArray(value) &&
+                  dateTime(value) !== undefined
+                ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                if (value === null && typeof holder === "object" && holder !== null) {
+                  const held = Object.getOwnPropertyDescriptor(holder, key);
+                  const original: unknown =
+                    held && "value" in held ? held.value : undefined;
+                  if (typeof original === "object" && original !== null) {
+                    const time = dateTime(original);
+                    if (time !== undefined && !Number.isFinite(time)) {
+                      throw new Error("The host request could not be encoded");
+                    }
+                  }
                 }
                 if (
                   typeof value === "object" &&

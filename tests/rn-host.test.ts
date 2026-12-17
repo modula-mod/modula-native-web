@@ -5622,3 +5622,108 @@ test("weak collection and reference request values reject locally instead of cro
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("invalid and unspelled Date request values reject locally instead of crossing as null or empty", async () => {
+  // JSON.stringify writes an invalid Date as a null nobody chose, at
+  // any depth, so a settings or record time that failed to parse would
+  // be stored as an explicit null with no error either side. A Date
+  // object that reaches the replacer itself -- one a toJSON produced,
+  // or one with no callable toJSON -- is just as lossy: stringify
+  // never spells its time, so it would cross empty or as only stray
+  // own properties. Both get the local ENCODING_FAILED every other
+  // value JSON cannot carry already gets, whatever realm built them,
+  // and nothing is posted. A valid Date still crosses as its ISO
+  // text, a real null stays null, an object merely given
+  // Date.prototype keeps its own data, and a Date whose toJSON
+  // honestly spells text crosses as that text.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    const requests: [string, Record<string, unknown>][] = [
+      ["settings.own", { operation: "set", values: { when: new Date(Number.NaN) } }],
+      ["settings.own", { operation: "set", values: { nested: [{ when: new Date("not a date") }] } }],
+      ["settings.own", { operation: "set", values: { whens: [new Date(Number.NaN)] } }],
+      ["backend.records.create", { collection: "note", data: { when: new Date(Number.NaN) } }],
+      ["settings.own", { operation: "set", values: { when: runInNewContext("new Date(NaN)") } }],
+      ["settings.own", { operation: "set", values: { when: { toJSON: () => new Date(Number.NaN) } } }],
+      ["settings.own", { operation: "set", values: { when: { toJSON: () => new Date(0) } } }],
+      ["settings.own", { operation: "set", values: { when: Object.defineProperty(new Date(0), "toJSON", { value: undefined }) } }],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    const impostor = Object.assign(
+      Object.defineProperty(Object.create(Date.prototype), "toJSON", { value: undefined }),
+      { note: "kept" },
+    );
+    const spelled = Object.assign(new Date(Number.NaN), { toJSON: () => "never" });
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { when: new Date(0), nothing: null, impostor, spelled },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      when: "1970-01-01T00:00:00.000Z",
+      nothing: null,
+      impostor: { note: "kept" },
+      spelled: "never",
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
