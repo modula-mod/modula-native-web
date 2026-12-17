@@ -8091,3 +8091,78 @@ test("byte caps refuse an over-long string without encoding it first", async () 
   const { session: ascii } = makeSession({ limits: { maxRequestBytes: ready.length } });
   assert.deepEqual(JSON.parse(await ascii.handle(ready)), { ok: true, data: null });
 });
+
+test("function and symbol object fields reject locally instead of crossing dropped", async () => {
+  // Undefined alone is omission for an optional object field. A function
+  // or symbol is a value the contribution actually supplied, but
+  // JSON.stringify dropped either outside settings and arrays: filters
+  // supplied as a function crossed as no filters at all, widening the
+  // query, and a record or function-input field crossed without the
+  // field. Each gets the local ENCODING_FAILED every other unencodable
+  // request gets, and nothing is posted. The replacer sees values after
+  // toJSON, so a toJSON producing one refuses too, while a function
+  // whose toJSON honestly spells text and an undefined optional field
+  // are unchanged.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: { type: "modula.host.context", context: makeSession().session.context() },
+    });
+    const host = await connecting;
+
+    for (const [action, params] of [
+      ["records.query", { collection: "notes", filters: () => ({ status: "open" }) }],
+      ["records.query", { collection: "notes", query: Symbol("open") }],
+      ["backend.records.create", { collection: "note", data: { title: "t", note: () => "n" } }],
+      [
+        "function.invoke",
+        { functionId: "run", functionVersion: "1.0.0", input: { nested: { note: Symbol("n") } } },
+      ],
+      ["backend.records.create", { collection: "note", data: { note: { toJSON: () => () => "n" } } }],
+      ["backend.records.create", { collection: "note", data: { note: { toJSON: () => Symbol("n") } } }],
+    ] as const) {
+      await assert.rejects(
+        host.request(action, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    const spelled = Object.assign(() => "ignored", { toJSON: () => "open" });
+    assert.equal(
+      await host.request("records.query", { collection: "notes", query: spelled, cursor: undefined }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params, { collection: "notes", query: "open" });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

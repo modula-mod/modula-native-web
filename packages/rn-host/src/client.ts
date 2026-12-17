@@ -868,13 +868,19 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
               // Number.prototype, is no number and keeps its own data.
               // Finite numbers, boxed or not, and a real null are
               // unchanged. The other values JSON cannot carry refuse
-              // only where losing one changes the request: stringify
-              // writes an undefined, function or symbol array entry,
-              // a hole included, as a null nobody chose, and silently
-              // drops one inside a settings values object -- a set
-              // whose one value was never produced would cross as an
-              // empty object and replace the stored settings with it.
-              // An undefined object field anywhere else still encodes
+              // where losing one changes the request: stringify writes
+              // an undefined, function or symbol array entry, a hole
+              // included, as a null nobody chose, and silently drops
+              // one from an object -- a settings set whose one value
+              // was never produced would cross as an empty object and
+              // replace the stored settings with it, filters supplied
+              // as a function would cross as no filters at all and
+              // widen the query, and a record or function-input field
+              // would cross without the field. A function or symbol is
+              // a value actually supplied, so either refuses anywhere;
+              // undefined refuses in an array or a settings values
+              // object. An undefined object field anywhere else still
+              // encodes
               // exactly as omission, as it always has: optional
               // records.query or backend.records.list fields built
               // from optional state are the ordinary case, and the
@@ -911,10 +917,9 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                 const inSettings =
                   typeof holder === "object" && holder !== null && settingsContainers.has(holder);
                 if (
-                  (value === undefined ||
-                    typeof value === "function" ||
-                    typeof value === "symbol") &&
-                  (Array.isArray(holder) || inSettings)
+                  typeof value === "function" ||
+                  typeof value === "symbol" ||
+                  (value === undefined && (Array.isArray(holder) || inSettings))
                 ) {
                   throw new Error("The host request could not be encoded");
                 }
