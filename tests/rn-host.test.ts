@@ -5515,3 +5515,110 @@ test("regular expression request values reject locally instead of crossing empty
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("weak collection and reference request values reject locally instead of crossing empty", async () => {
+  // JSON.stringify neither throws for nor carries a WeakMap, a WeakSet
+  // or a WeakRef: their entries and target are not own enumerable
+  // properties, so each would cross as an empty object, or as only any
+  // stray own properties, and a settings set holding one would be
+  // stored emptied and a record field the same, with no error either
+  // side. They get the local ENCODING_FAILED every other value JSON
+  // cannot carry already gets, at any depth and whatever realm built
+  // them, and nothing is posted. The internal weak slot is the fact,
+  // not the prototype: objects merely given those prototypes keep
+  // their own data, and a weak collection whose toJSON honestly spells
+  // plain data crosses as that data.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    const requests: [string, Record<string, unknown>][] = [
+      ["settings.own", { operation: "set", values: { weak: new WeakMap([[{}, 1]]) } }],
+      ["settings.own", { operation: "set", values: { weak: new WeakSet([{}]) } }],
+      ["settings.own", { operation: "set", values: { weak: new WeakRef({}) } }],
+      ["settings.own", { operation: "set", values: { nested: [{ weak: new WeakMap([[{}, 1]]) }] } }],
+      ["backend.records.create", { collection: "note", data: { weak: new WeakSet([{}]) } }],
+      ["settings.own", { operation: "set", values: { weak: Object.assign(new WeakRef({}), { note: "stray" }) } }],
+      ["settings.own", { operation: "set", values: { weak: runInNewContext("new WeakMap([[{}, 1]])") } }],
+      ["settings.own", { operation: "set", values: { weak: runInNewContext("new WeakSet([{}])") } }],
+      ["settings.own", { operation: "set", values: { weak: runInNewContext("new WeakRef({})") } }],
+      ["settings.own", { operation: "set", values: { weak: { toJSON: () => new WeakMap([[{}, 1]]) } } }],
+      ["settings.own", { operation: "set", values: { weak: new WeakMap() } }],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    const impostors = {
+      map: Object.assign(Object.create(WeakMap.prototype), { note: "map" }),
+      set: Object.assign(Object.create(WeakSet.prototype), { note: "set" }),
+      ref: Object.assign(Object.create(WeakRef.prototype), { note: "ref" }),
+    };
+    const spelled = Object.assign(new WeakMap([[{}, 1]]), { toJSON: () => [["key", 1]] });
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { impostors, spelled, plain: { note: "kept" } },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      impostors: { map: { note: "map" }, set: { note: "set" }, ref: { note: "ref" } },
+      spelled: [["key", 1]],
+      plain: { note: "kept" },
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

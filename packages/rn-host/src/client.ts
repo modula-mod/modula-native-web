@@ -222,6 +222,46 @@ function isRegExp(value: object): boolean {
   }
 }
 
+/** A WeakMap, a WeakSet or a WeakRef, by its internal weak slot
+ *  whatever realm built it -- each prototype method probes its own
+ *  slot directly, never instanceof, which is realm-bound, and never
+ *  the prototype alone, so an object merely given one of those
+ *  prototypes keeps its own data. WeakRef itself is absent in older
+ *  engines, and then no weak reference can be built here.
+ *  JSON.stringify neither throws for nor carries any of them: their
+ *  entries and target are not own enumerable properties, so each
+ *  would cross as an empty object, or as only any stray own
+ *  properties. */
+const WEAK_MAP_HAS = WeakMap.prototype.has as (this: unknown, key: object) => boolean;
+const WEAK_SET_HAS = WeakSet.prototype.has as (this: unknown, value: object) => boolean;
+const WEAK_REF_DEREF =
+  typeof WeakRef === "undefined"
+    ? undefined
+    : (WeakRef.prototype.deref as (this: unknown) => object | undefined);
+
+function isWeakCollectionOrReference(value: object): boolean {
+  try {
+    WEAK_MAP_HAS.call(value, value);
+    return true;
+  } catch {
+    // No internal WeakMap data.
+  }
+  try {
+    WEAK_SET_HAS.call(value, value);
+    return true;
+  } catch {
+    // No internal WeakSet data.
+  }
+  if (!WEAK_REF_DEREF) return false;
+  try {
+    WEAK_REF_DEREF.call(value);
+    return true;
+  } catch {
+    // No internal WeakRef data.
+    return false;
+  }
+}
+
 /** The origin a context may pin: the same trustworthy origin the shell
  *  side requires of itself for the contribution CSP -- https, or http
  *  only on loopback for development. A browser serialises an origin
@@ -420,6 +460,21 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                 // holding a pattern would be stored emptied, and a
                 // record field the same, with no error either side.
                 if (typeof value === "object" && value !== null && isRegExp(value)) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // A weak collection or reference refuses the same
+                // way, on any action, at any depth: the replacer sees
+                // each value after toJSON, so one whose toJSON
+                // honestly spells plain data has already become that
+                // data here, and one a toJSON produces is still seen.
+                // Without this a settings set holding one would be
+                // stored emptied, and a record field the same, with
+                // no error either side.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  isWeakCollectionOrReference(value)
+                ) {
                   throw new Error("The host request could not be encoded");
                 }
                 if (
