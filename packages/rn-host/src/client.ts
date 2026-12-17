@@ -443,19 +443,22 @@ function isRequestOrResponse(value: object): boolean {
 }
 
 /** An own enumerable array field JSON would drop -- stringify writes
- *  an array from its indices alone, so a named field hung on a list,
- *  or a key that only looks like an index ("01", "-1", one past the
- *  last index an array can hold), would cross silently lost while the
- *  entries crossed. Only a canonical index inside the length is one
- *  JSON carries; a field that is not enumerable was never JSON's to
- *  carry, and Object.keys reads no getter, so a refused field is
- *  never run. */
+ *  an array from its indices alone, so a named or symbol field hung on
+ *  a list, or a key that only looks like an index ("01", "-1", one
+ *  past the last index an array can hold), would cross silently lost
+ *  while the entries crossed. Only a canonical index inside the length
+ *  is one JSON carries; a field that is not enumerable was never
+ *  JSON's to carry, and keys and descriptors read no getter, so a
+ *  refused field is never run. */
 function hasDroppedArrayField(value: unknown[]): boolean {
   for (const key of Object.keys(value)) {
     const index = Number(key);
     if (!Number.isInteger(index) || index < 0 || index >= value.length || String(index) !== key) {
       return true;
     }
+  }
+  for (const key of Object.getOwnPropertySymbols(value)) {
+    if (Object.getOwnPropertyDescriptor(value, key)?.enumerable) return true;
   }
   return false;
 }
