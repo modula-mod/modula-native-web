@@ -246,10 +246,15 @@ export function isHostVersionRange(value: string): boolean {
     RANGE_TERM.lastIndex = at;
     const match = RANGE_TERM.exec(value);
     if (!match) return false;
-    terms.push({
-      operator: match[1] ?? "",
-      version: [Number(match[2]), Number(match[3]), Number(match[4])],
-    });
+    const version: Version = [Number(match[2]), Number(match[3]), Number(match[4])];
+    // A component past the safe integers need not be the digits written,
+    // and at 2^53 an increment equals the component itself: the patch + 1
+    // below would collapse onto its own lower bound and admit a range no
+    // version can satisfy, and the caret and tilde uppers collapse the
+    // same way. Refuse outright; the largest safe component and its
+    // increments stay exact.
+    if (!version.every((component) => Number.isSafeInteger(component))) return false;
+    terms.push({ operator: match[1] ?? "", version });
     at = RANGE_TERM.lastIndex;
   }
   if (terms.length > 2 || (terms.length === 2 && terms.some((term) => term.operator === ""))) {

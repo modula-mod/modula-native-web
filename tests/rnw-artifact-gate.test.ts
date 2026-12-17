@@ -295,6 +295,33 @@ test("a host range between neighbouring versions can satisfy nothing", () => {
   }
 });
 
+test("host range components beyond safe integers are refused", () => {
+  // 9007199254740992 is 2^53, where patch + 1 equals patch in a JS
+  // number, so the unsatisfiable equal-bounds range there collapsed to
+  // its own lower bound and passed. Caret and tilde increment a
+  // component the same way, and a component past 2^53 is not even read
+  // back as the digits written. All of them refuse outright.
+  for (const badRange of [
+    ">1.0.9007199254740992<=1.0.9007199254740992",
+    "^9007199254740992.0.0",
+    "~1.9007199254740992.0",
+    "^0.0.9007199254740992",
+    ">=1.0.9007199254740993",
+    ">1.0.9007199254740991<=1.0.9007199254740991",
+  ]) {
+    assert.equal(isHostVersionRange(badRange), false, badRange);
+  }
+  // The largest safe component stays exact, its increments included.
+  for (const good of [
+    ">1.0.9007199254740990<=1.0.9007199254740991",
+    "^9007199254740991.0.0",
+    "~1.9007199254740991.0",
+    "^0.0.9007199254740991",
+  ]) {
+    assert.equal(isHostVersionRange(good), true, good);
+  }
+});
+
 test("imports, capabilities and collections stay inside what review approved", async () => {
   const thirdParty = base();
   rn(thirdParty.manifest).allowedImports = ["react", "lodash"];
