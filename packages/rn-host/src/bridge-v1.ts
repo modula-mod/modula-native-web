@@ -213,7 +213,11 @@ function recordsQueryOperation(
 /** Governed media DTOs reach JS as presentation metadata only, exactly
  *  RNBridgeV1.sanitizedForJavaScript: a `media` array whose entries
  *  carry an asset or binding id is reduced to the allowlisted fields,
- *  so ids and any URL on those entries stay host-side. The honest
+ *  so ids and any URL on those entries stay host-side. The kept fields
+ *  are sanitised the same way as everything else, never copied by
+ *  reference: a governed media DTO nested inside one of them (progress
+ *  is object-shaped) must not cross with the ids the outer entry was
+ *  stripped of. The honest
  *  limit is iOS's too: this recognises that one DTO shape. A URL or id
  *  the server puts anywhere else in a reply, or in a record's own
  *  fields, passes through untouched — the server contract is what
@@ -238,7 +242,11 @@ export function sanitizedForJavaScript(value: unknown): unknown {
           key,
           item.map((entry) =>
             isPlainObject(entry)
-              ? Object.fromEntries(Object.entries(entry).filter(([field]) => kept.has(field)))
+              ? Object.fromEntries(
+                  Object.entries(entry)
+                    .filter(([field]) => kept.has(field))
+                    .map(([field, keptValue]) => [field, sanitizedForJavaScript(keptValue)]),
+                )
               : {},
           ),
         ];

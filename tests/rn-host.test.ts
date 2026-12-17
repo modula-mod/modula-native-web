@@ -3089,3 +3089,42 @@ test("shell backend success without data is a failure, never an invented null", 
     "BACKEND_REQUEST_FAILED",
   );
 });
+
+test("governed media nested in an allowlisted field is stripped too", async () => {
+  // The sanitiser recurses everywhere except the fields it keeps on a
+  // recognised media entry, which it copied by reference. A governed
+  // media DTO nested inside one of those fields -- progress is the
+  // object-shaped one -- therefore crossed to contribution JavaScript
+  // with its asset and binding ids and its URL intact, the exact leak
+  // the outer entry was stripped to prevent. Legitimate kept values,
+  // nested scalars included, are unchanged.
+  const reply = {
+    items: [{
+      media: [{
+        assetId: "outer-a",
+        url: "https://x.example/outer",
+        role: "poster",
+        caption: "hi",
+        progress: {
+          positionSeconds: 12,
+          media: [{ assetId: "inner-a", bindingId: "inner-b", url: "https://x.example/bytes", role: "preview", width: 8 }],
+        },
+      }],
+    }],
+  };
+  assert.deepEqual(sanitizedForJavaScript(reply), {
+    items: [{
+      media: [{
+        role: "poster",
+        caption: "hi",
+        progress: { positionSeconds: 12, media: [{ role: "preview", width: 8 }] },
+      }],
+    }],
+  });
+  const { session } = v1Session({ handlers: { backend: async () => reply } });
+  const wireReply = await session.handle(wire("records.query", { collection: "chapter", mediaRoles: ["poster"] }));
+  assert.equal(JSON.parse(wireReply).ok, true);
+  for (const leaked of ["outer-a", "inner-a", "inner-b", "x.example"]) {
+    assert.ok(!wireReply.includes(leaked), leaked);
+  }
+});
