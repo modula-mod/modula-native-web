@@ -429,8 +429,14 @@ async function gate(
     const standalone = identityKind === kind;
     const want = kind === "tab" ? ["tab", "navigation.tab"] : ["panel"];
     const contributions = Array.isArray(manifest.contributions) ? manifest.contributions : [];
+    // Named by the exact string only: String(["panel"]) is "panel", so a
+    // coercing check would let an array in untrusted parsed JSON declare
+    // a surface review never saw named that way.
     const declared = contributions.some(
-      (c) => isPlainObject(c) && (want.includes(String(c.placement)) || want.includes(String(c.kind))),
+      (c) =>
+        isPlainObject(c) &&
+        ((isString(c.placement) && want.includes(c.placement)) ||
+          (isString(c.kind) && want.includes(c.kind))),
     );
     if (!standalone && !declared) {
       bad("MPS-RN-006", "contributions", `An RN ${kind} must be a standalone ${kind} product or be declared in contributions[] so review sees where the host mounts it.`);

@@ -195,6 +195,20 @@ test("surface must match: no third shape", async () => {
   }
 });
 
+test("a declared extension surface is named by a string, never coerced", async () => {
+  // String(["panel"]) is "panel", so a coercing check would let an array
+  // declare where review saw a surface mount. The descriptor is untrusted
+  // parsed JSON, where that array is a real shape: placement and kind name
+  // a surface only as the exact string, anything else declares nothing.
+  for (const contributions of [[{ placement: ["panel"] }], [{ kind: ["panel"] }]]) {
+    const { manifest, webBytes } = base();
+    manifest.identity.kind = "addon";
+    rn(manifest).kind = "panel";
+    manifest.contributions = contributions;
+    assert.ok(codes(await validateRnwArtifact(manifest, webBytes)).includes("MPS-RN-006"));
+  }
+});
+
 test("MPS 1.0, a wrong schema, a missing block and non-RN modes refuse", async () => {
   const cases: Array<(m: Manifest) => void> = [
     (m) => { m.productStandard = "1.0"; m.schema = "modula.product.1.0"; },
