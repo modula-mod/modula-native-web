@@ -7537,3 +7537,112 @@ test("cycling or over-long prototype chains reject locally instead of looping", 
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("older-engine Error fallback honours the exact prototype bound", async () => {
+  // Node has Error.isError, so the older-engine fallback was judged by
+  // reading alone. Re-importing the client with Error.isError removed
+  // force-exercises it: a genuine Error still refuses by its internal
+  // name, an object merely tagged "Error" or given Error.prototype
+  // keeps its own data, and the shared 1,000-link bound means the same
+  // thing here as in the encoder's early and inherited walks. Those
+  // walks start at the first prototype, so exactly 1,000 prototype
+  // links pass and the 1,001st refuses; the fallback used to start at
+  // the value itself, refusing an honest 1,000-link record one link
+  // earlier on an older engine alone.
+  const isError = Object.getOwnPropertyDescriptor(Error, "isError");
+  Reflect.deleteProperty(Error, "isError");
+  let older: typeof import("../packages/rn-host/src/client");
+  try {
+    older = await import(
+      new URL("../packages/rn-host/src/client.ts?older-engine-error", import.meta.url).href
+    );
+  } finally {
+    if (isError) Object.defineProperty(Error, "isError", isError);
+  }
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = older.connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    const withPrototypes = (links: number) => {
+      let prototype: object | null = null;
+      for (let link = 0; link < links; link += 1) prototype = Object.create(prototype);
+      return Object.assign(Object.create(prototype), { title: "hi" });
+    };
+    const refused = async (values: Record<string, unknown>) => {
+      await assert.rejects(
+        host.request("settings.own", { operation: "set", values }),
+        (error: unknown) =>
+          error instanceof older.HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    };
+    await refused({ failure: new Error("boom") });
+    await refused({ nested: [{ failure: new TypeError("bad") }] });
+    await refused({ record: withPrototypes(1_001) });
+    assert.deepEqual(sent, []);
+
+    const impostor = Object.assign(Object.create(Error.prototype), { note: "error" });
+    const tagged: Record<string, unknown> = { note: "tagged" };
+    Object.defineProperty(tagged, Symbol.toStringTag, { value: "Error" });
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { exact: withPrototypes(1_000), impostor, tagged, plain: { title: "hi" } },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      exact: { title: "hi" },
+      impostor: { note: "error" },
+      tagged: { note: "tagged" },
+      plain: { title: "hi" },
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

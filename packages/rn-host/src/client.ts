@@ -579,12 +579,15 @@ const OBJECT_TO_STRING = Object.prototype.toString as (this: unknown) => string;
 function isErrorValue(value: object): boolean {
   if (ERROR_IS_ERROR) return ERROR_IS_ERROR(value);
   try {
-    const chain = boundedPrototypeChain(value);
+    const prototypes = boundedPrototypeChain(Object.getPrototypeOf(value));
     // Past the bound no walk can prove no link carries a tag, so the
     // value refuses here exactly as an Error does, never looping and
-    // never guessing about the links past the bound.
-    if (chain === null) return true;
-    for (const current of chain) {
+    // never guessing about the links past the bound. The bound counts
+    // prototype links, as in the encoder's early and inherited walks,
+    // so the value itself is checked for a tag beside the chain rather
+    // than spending one of its links.
+    if (prototypes === null) return true;
+    for (const current of [value, ...prototypes]) {
       if (Object.getOwnPropertyDescriptor(current, Symbol.toStringTag)) return false;
     }
     return OBJECT_TO_STRING.call(value) === "[object Error]";
