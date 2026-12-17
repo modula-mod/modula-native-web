@@ -154,8 +154,17 @@ function isString(value: unknown): value is string {
 function isInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value);
 }
-function stringArray(value: unknown): string[] | undefined {
-  return Array.isArray(value) && value.every(isString) ? value : undefined;
+/** Length first where the contract declares a bound: a collection over
+ *  it is refused without its contents being examined, so an untrusted
+ *  descriptor cannot buy an unbounded scan -- or a refusal per entry --
+ *  by arriving bigger. Lists with no declared bound in this gate (the
+ *  root capability lists) are read as they are; the surface lists
+ *  checked against them are bounded, so refusals stay bounded too. */
+function stringArray(value: unknown, maxLength?: number): string[] | undefined {
+  if (!Array.isArray(value) || (maxLength !== undefined && value.length > maxLength)) {
+    return undefined;
+  }
+  return value.every(isString) ? value : undefined;
 }
 function safePath(value: unknown): value is string {
   return isString(value) && value.length >= 1 && value.length <= 240 && SAFE_PATH.test(value);
@@ -253,6 +262,11 @@ export function isHostVersionRange(value: string): boolean {
     lower = tighterLower(lower, allowed.lower);
     upper = tighterUpper(upper, allowed.upper);
   }
+  // Versions start at 0.0.0, so an exclusive upper bound there (<0.0.0)
+  // leaves nothing to satisfy the range, lower bound or not.
+  if (upper && !upper.inclusive && compareVersions(upper.version, [0, 0, 0]) === 0) {
+    return false;
+  }
   if (lower && upper) {
     const order = compareVersions(lower.version, upper.version);
     if (order > 0 || (order === 0 && !(lower.inclusive && upper.inclusive))) return false;
@@ -284,6 +298,9 @@ interface DeclaredFile {
  * Validate one MPS 1.1 descriptor and the web bundle bytes fetched for
  * it, fail-closed: every refusal found is reported, and anything this
  * gate cannot read as exactly the contract is a refusal, never a guess.
+ * A collection over its declared bound is refused by its length alone,
+ * contents unexamined, so untrusted input cannot buy unbounded work or
+ * unbounded refusals by arriving bigger.
  * The descriptor is untrusted input (parsed JSON in the real flow); a
  * value that throws while being read refuses whole rather than escaping.
  */
@@ -455,11 +472,8 @@ async function gate(
   ) {
     bad("MPS-RN-007", `${at}.versions.bundlers`, "Native bundles are full Metro bundles; record Metro and the web bundler at exact versions.");
   }
-  const declaredImports = stringArray(rn.allowedImports);
-  if (
-    !declaredImports || declaredImports.length > ALLOWED_IMPORTS.length ||
-    new Set(declaredImports).size !== declaredImports.length
-  ) {
+  const declaredImports = stringArray(rn.allowedImports, ALLOWED_IMPORTS.length);
+  if (!declaredImports || new Set(declaredImports).size !== declaredImports.length) {
     bad("MPS-RN-008", `${at}.allowedImports`, "Allowed imports are the closed RN allowlist, each at most once.");
   }
   for (const name of declaredImports ?? []) {
@@ -486,8 +500,8 @@ async function gate(
     optional: new Set(stringArray(rootCapabilities.requests) ?? []),
   };
   for (const list of ["required", "optional"] as const) {
-    const caps = stringArray(capabilities[list]);
-    if (!caps || caps.length > 64 || new Set(caps).size !== caps.length) {
+    const caps = stringArray(capabilities[list], 64);
+    if (!caps || new Set(caps).size !== caps.length) {
       bad("MPS-RN-009", `${at}.capabilities.${list}`, "Capabilities are at most 64 name@major strings, each once.");
       continue;
     }
@@ -498,8 +512,8 @@ async function gate(
       }
     }
   }
-  const collections = stringArray(rn.collections);
-  if (!collections || collections.length > 64 || new Set(collections).size !== collections.length ||
+  const collections = stringArray(rn.collections, 64);
+  if (!collections || new Set(collections).size !== collections.length ||
       collections.some((id) => id.length < 1 || id.length > 128)) {
     bad("MPS-RN-010", `${at}.collections`, "Collections are at most 64 own record collection ids, each once.");
   } else {
@@ -515,10 +529,17 @@ async function gate(
   // frontend/react-native/, sorted, each with its own hash and size;
   // bundles, entries and assets must be members with agreeing metadata.
   const files: DeclaredFile[] = [];
-  if (!Array.isArray(rn.files) || rn.files.length < 1 || rn.files.length > MAX_PACKAGE_FILES) {
+  // Length first: an oversized inventory is refused whole, never
+  // validated entry by entry, sorted or scanned, so every lookup below
+  // works on at most MAX_PACKAGE_FILES files whatever arrived.
+  const declaredFiles =
+    Array.isArray(rn.files) && rn.files.length >= 1 && rn.files.length <= MAX_PACKAGE_FILES
+      ? rn.files
+      : undefined;
+  if (!declaredFiles) {
     bad("MPS-RN-011", `${at}.files`, `Inventory must name 1-${MAX_PACKAGE_FILES} files.`);
   }
-  for (const entry of Array.isArray(rn.files) ? rn.files : []) {
+  for (const entry of declaredFiles ?? []) {
     if (
       !isPlainObject(entry) || !exactKeys(entry, ["path", "sha256", "sizeBytes"]) ||
       !safePath(entry.path) || !isString(entry.sha256) || !SHA256.test(entry.sha256) ||
@@ -603,10 +624,15 @@ async function gate(
   }
 
   const assetPaths = new Set<string>();
-  if (!Array.isArray(rn.assets) || rn.assets.length > 128) {
+  // Length first, as the inventory: at most 128 assets are ever looked
+  // up in at most MAX_PACKAGE_FILES files, so the pair can never be
+  // made quadratic by a bigger descriptor.
+  const declaredAssets =
+    Array.isArray(rn.assets) && rn.assets.length <= 128 ? rn.assets : undefined;
+  if (!declaredAssets) {
     bad("MPS-RN-017", `${at}.assets`, "Assets are at most 128 inventoried files.");
   }
-  for (const asset of Array.isArray(rn.assets) ? rn.assets : []) {
+  for (const asset of declaredAssets ?? []) {
     if (
       !isPlainObject(asset) || !exactKeys(asset, ["path", "sha256", "sizeBytes", "mediaType"]) ||
       !safePath(asset.path) || !asset.path.startsWith(`${RN_ROOT}/assets/`) ||
@@ -617,6 +643,10 @@ async function gate(
       member(asset.path)?.sha256 !== asset.sha256 || member(asset.path)?.sizeBytes !== asset.sizeBytes
     ) {
       bad("MPS-RN-017", `${at}.assets`, "Assets are inventoried files under assets/ with a media type, within the size limit, hashes agreeing.");
+      continue;
+    }
+    if (assetPaths.has(asset.path)) {
+      bad("MPS-RN-017", `${at}.assets`, "Asset paths must be unique; the same inventoried file declared twice is not two assets.");
       continue;
     }
     assetPaths.add(asset.path);

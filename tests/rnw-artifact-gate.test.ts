@@ -260,10 +260,10 @@ test("pins are exact: React, React Native, RNW, bridge, bundlers, SDK", async ()
 });
 
 test("host ranges keep the MPS validator's semantics", () => {
-  for (const good of ["^1.0.0", "~1.2.0", ">=1.1.0", "=1.0.0", "1.0.0", ">=1.2.0<2.0.0", "^0.2.0"]) {
+  for (const good of ["^1.0.0", "~1.2.0", ">=1.1.0", "=1.0.0", "1.0.0", ">=1.2.0<2.0.0", "^0.2.0", "<=0.0.0", "<0.0.1"]) {
     assert.equal(isHostVersionRange(good), true, good);
   }
-  for (const badRange of ["", "latest", "*", ">=1.2.0 <2.0.0", "1.0.0<2.0.0", ">=2.0.0<1.0.0", ">1.0.0<=1.0.0", "^1.0", "v1.0.0"]) {
+  for (const badRange of ["", "latest", "*", ">=1.2.0 <2.0.0", "1.0.0<2.0.0", ">=2.0.0<1.0.0", ">1.0.0<=1.0.0", "^1.0", "v1.0.0", "<0.0.0", ">=0.0.0<0.0.0"]) {
     assert.equal(isHostVersionRange(badRange), false, badRange);
   }
 });
@@ -351,6 +351,68 @@ test("the root is host-owned and the entries are inventoried source", async () =
   const asset = base();
   rn(asset.manifest).assets[0].sizeBytes = 5_242_881;
   assert.ok(codes(await validateRnwArtifact(asset.manifest, asset.webBytes)).includes("MPS-RN-017"));
+});
+
+test("oversized collections refuse by length alone: contents unexamined, refusals bounded", async () => {
+  // A descriptor is untrusted: a collection over its declared bound must
+  // cost one length check, not a scan of however much arrived, and never
+  // a refusal per entry. The throwing first element proves the contents
+  // are not examined at all -- a scan would refuse whole with
+  // RNW-ARTIFACT-001 instead of naming the collection that is too big.
+  const unexamined = (length: number): unknown[] => {
+    const oversized: unknown[] = [];
+    oversized.length = length;
+    Object.defineProperty(oversized, "0", {
+      enumerable: true,
+      get() {
+        throw new Error("oversized contents examined");
+      },
+    });
+    return oversized;
+  };
+  const count = (found: string[], code: string) => found.filter((c) => c === code).length;
+
+  const imports = base();
+  rn(imports.manifest).allowedImports = unexamined(10_000);
+  assert.deepEqual(codes(await validateRnwArtifact(imports.manifest, imports.webBytes)), ["MPS-RN-008"]);
+
+  const caps = base();
+  rn(caps.manifest).capabilities.required = unexamined(10_000);
+  assert.deepEqual(codes(await validateRnwArtifact(caps.manifest, caps.webBytes)), ["MPS-RN-009"]);
+
+  const collections = base();
+  rn(collections.manifest).collections = unexamined(10_000);
+  assert.deepEqual(codes(await validateRnwArtifact(collections.manifest, collections.webBytes)), ["MPS-RN-010"]);
+
+  // Files and assets also strand the members that pointed at them, so
+  // those refusals follow -- bounded by the contract (three bundles, one
+  // entry, the declared assets), never by how much input arrived.
+  const files = base();
+  rn(files.manifest).files = unexamined(10_000);
+  const fileCodes = codes(await validateRnwArtifact(files.manifest, files.webBytes));
+  assert.equal(count(fileCodes, "MPS-RN-011"), 1);
+  assert.ok(!fileCodes.includes("RNW-ARTIFACT-001"), fileCodes.join(","));
+  assert.ok(fileCodes.length <= 6, fileCodes.join(","));
+
+  const assets = base();
+  rn(assets.manifest).assets = unexamined(10_000);
+  const assetCodes = codes(await validateRnwArtifact(assets.manifest, assets.webBytes));
+  assert.equal(count(assetCodes, "MPS-RN-017"), 1);
+  assert.ok(!assetCodes.includes("RNW-ARTIFACT-001"), assetCodes.join(","));
+  assert.ok(assetCodes.length <= 2, assetCodes.join(","));
+});
+
+test("duplicate asset declarations refuse, like every other exact inventory", async () => {
+  const same = base();
+  rn(same.manifest).assets.push({ ...rn(same.manifest).assets[0] });
+  assert.ok(codes(await validateRnwArtifact(same.manifest, same.webBytes)).includes("MPS-RN-017"));
+
+  // The path is what must be unique, not the whole declaration: the same
+  // inventoried file declared again under another media type is still a
+  // duplicate, never two assets.
+  const retyped = base();
+  rn(retyped.manifest).assets.push({ ...rn(retyped.manifest).assets[0], mediaType: "image/jpeg" });
+  assert.ok(codes(await validateRnwArtifact(retyped.manifest, retyped.webBytes)).includes("MPS-RN-017"));
 });
 
 test("the bytes in hand are recomputed: tampered, truncated and swapped refuse", async () => {
