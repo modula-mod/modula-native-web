@@ -607,9 +607,14 @@ async function gate(
     if (!file.path.startsWith(`${RN_ROOT}/`)) {
       bad("MPS-RN-012", file.path, `RN files live under ${RN_ROOT}/ with safe relative paths.`);
     }
+    // Folded, like the extension and the uniqueness check above: the
+    // forbidden directory names matched as written would let
+    // src/NODE_MODULES/dependency.ts pass as honest source, though it
+    // is node_modules on a case-insensitive filesystem. Whole segments
+    // only, so a name merely containing one of these stays honest.
     if (
       NATIVE_EXTENSIONS.has(extension(file.path).toLowerCase()) ||
-      /(^|\/)(ios|android|Pods|node_modules)(\/|$)/.test(file.path)
+      /(^|\/)(ios|android|pods|node_modules)(\/|$)/i.test(file.path)
     ) {
       bad("MPS-RN-013", file.path, "Native code, native projects and vendored dependencies are forbidden.");
     }

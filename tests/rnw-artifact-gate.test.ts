@@ -544,6 +544,32 @@ test("one inventoried path cannot be both a file and a directory", async () => {
   assert.equal((await validateRnwArtifact(honest.manifest, honest.webBytes)).ok, true);
 });
 
+test("case cannot smuggle a native project or vendored dependency", async () => {
+  // Native extensions were already folded, and inventory uniqueness is
+  // case-insensitive, but the forbidden directory names were matched as
+  // written: src/NODE_MODULES/dependency.ts is the same directory as
+  // node_modules on a case-insensitive filesystem, yet passed as honest
+  // source. The same spelling trick hid ios, android and Pods.
+  for (const segment of ["IOS", "Android", "pods", "NODE_MODULES"]) {
+    const smuggled = base();
+    rn(smuggled.manifest).files.push(
+      fileOf(`${ROOT}/src/${segment}/dependency.ts`, "export {};\n"),
+    );
+    rn(smuggled.manifest).files.sort((a: Manifest, b: Manifest) => (a.path < b.path ? -1 : 1));
+    assert.ok(
+      codes(await validateRnwArtifact(smuggled.manifest, smuggled.webBytes)).includes("MPS-RN-013"),
+      segment,
+    );
+  }
+
+  // Whole segments only: a directory whose name merely contains a
+  // forbidden name is honest source and still passes.
+  const honest = base();
+  rn(honest.manifest).files.push(fileOf(`${ROOT}/src/ios-notes/list.ts`, "export {};\n"));
+  rn(honest.manifest).files.sort((a: Manifest, b: Manifest) => (a.path < b.path ? -1 : 1));
+  assert.equal((await validateRnwArtifact(honest.manifest, honest.webBytes)).ok, true);
+});
+
 test("the bytes in hand are recomputed: tampered, truncated and swapped refuse", async () => {
   const { manifest, webBytes } = base();
   const tampered = new Uint8Array(webBytes);
