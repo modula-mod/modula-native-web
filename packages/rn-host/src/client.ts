@@ -328,6 +328,30 @@ function isBoxedSymbol(value: object): boolean {
   }
 }
 
+/** A Blob, by the internal data the platform keeps its bytes in --
+ *  the size getter probes that slot directly, never instanceof, and
+ *  never the prototype alone, so an object merely given
+ *  Blob.prototype keeps its own data. Blob itself is absent in
+ *  older engines, and then no Blob can be built here.
+ *  JSON.stringify neither throws for nor carries a Blob: its bytes
+ *  and type are not own enumerable properties, so it would cross as
+ *  an empty object, or as only any stray own properties. An array
+ *  can hold no Blob slot, so callers spare it the throwing probe. */
+const BLOB_SIZE =
+  typeof Blob === "undefined"
+    ? undefined
+    : Object.getOwnPropertyDescriptor(Blob.prototype, "size")?.get;
+
+function isBlob(value: object): boolean {
+  if (!BLOB_SIZE) return false;
+  try {
+    BLOB_SIZE.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The origin a context may pin: the same trustworthy origin the shell
  *  side requires of itself for the contribution CSP -- https, or http
  *  only on loopback for development. A browser serialises an origin
@@ -593,6 +617,21 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                   value !== null &&
                   !Array.isArray(value) &&
                   isBoxedSymbol(value)
+                ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // A Blob refuses the same way, on any action, at any
+                // depth: the replacer sees each value after toJSON, so
+                // one whose toJSON honestly spells text has already
+                // become that text here, and one a toJSON produces is
+                // still seen. Without this a settings set or record
+                // field holding a file would be stored emptied, with
+                // no error either side.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  !Array.isArray(value) &&
+                  isBlob(value)
                 ) {
                   throw new Error("The host request could not be encoded");
                 }
