@@ -125,6 +125,16 @@ export function createShellBackend(options: ShellBackendOptions) {
     if (typeof path !== "string" || !path.startsWith("/")) {
       throw new BackendFailure("INVALID_BACKEND_REQUEST");
     }
+    // The method gets the same closed check: it was passed to the
+    // bearer-bearing fetch exactly as read, so untyped shell code could
+    // send a PUT or TRACE the bridge never builds, a lowercase or padded
+    // spelling, or a non-string, and a method fetch cannot even spell
+    // threw inside the fetch try and answered NETWORK_UNAVAILABLE
+    // although no network was reached. The bridge builds GET, POST,
+    // PATCH and DELETE only.
+    if (method !== "GET" && method !== "POST" && method !== "PATCH" && method !== "DELETE") {
+      throw new BackendFailure("INVALID_BACKEND_REQUEST");
+    }
     // The body is a record or null, and it is encoded here, before the
     // token: only truthiness was checked, so a falsy body from untyped
     // shell code was silently dropped, a string or array was sent as

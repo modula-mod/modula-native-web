@@ -3740,3 +3740,42 @@ test("shell backend body is one JSON object or no body, refused before the token
   assert.equal(calls.at(-1)?.body, undefined);
   assert.equal(calls.at(-1)?.headers?.["Content-Type"], undefined);
 });
+
+test("shell backend method is one the bridge builds, refused before the token", async () => {
+  // The path and body are checked before the token, but the method was
+  // passed to the bearer-bearing fetch exactly as read: untyped shell
+  // code could send a PUT or TRACE the bridge never builds, a lowercase
+  // or padded spelling, or a non-string, and a method fetch cannot even
+  // spell threw inside the fetch try and answered NETWORK_UNAVAILABLE
+  // although no network was reached. The bridge builds GET, POST, PATCH
+  // and DELETE only, so that closed vocabulary is the method.
+  const calls: { method?: string }[] = [];
+  let tokenReads = 0;
+  const fetchFn = (async (_url: string, init?: { method?: string }) => {
+    calls.push(init ?? {});
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  }) as FetchFn;
+  const backend = createShellBackend({
+    fetchFn,
+    getAccessToken: () => ((tokenReads += 1), "shell-bearer-token"),
+    apiOrigin: "https://api.example",
+  });
+  const path = "/v1/modules/digital.modula.diagnostic/records/note";
+  for (const method of ["PUT", "TRACE", "OPTIONS", "get", "GET ", "GE T", "", undefined, null, 42, {}]) {
+    await assert.rejects(
+      backend({ method: method as string, path, body: null }),
+      (error: unknown) =>
+        error instanceof BackendFailure && error.code === "INVALID_BACKEND_REQUEST",
+    );
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(tokenReads, 0);
+
+  // Every method the bridge actually builds is unchanged.
+  for (const method of ["GET", "POST", "PATCH", "DELETE"]) {
+    assert.deepEqual(await backend({ method, path, body: method === "GET" ? null : {} }), {
+      items: [],
+    });
+    assert.equal(calls.at(-1)?.method, method);
+  }
+});
