@@ -123,9 +123,16 @@ export function createShellBackend(options: ShellBackendOptions) {
     } catch {
       body = null;
     }
-    if (!res.ok || !isPlainObject(body) || body["ok"] !== true) {
+    // The data field itself must be there, exactly as replyWire, the
+    // client reply reader and a function completion already require
+    // of their envelopes: ?? null read a 200 {ok:true} as a successful
+    // null, presenting a reply that carried no answer as an empty
+    // one. A present data keeps its exact value, null included; extra
+    // envelope fields are the server's business, and the status still
+    // names a real failure either way.
+    if (!res.ok || !isPlainObject(body) || body["ok"] !== true || !Object.hasOwn(body, "data")) {
       throw new BackendFailure(codeForStatus(res.status));
     }
-    return body["data"] ?? null;
+    return body["data"];
   };
 }

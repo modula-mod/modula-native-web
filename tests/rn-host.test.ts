@@ -3055,3 +3055,37 @@ test("BridgeSession refuses a lone-surrogate account scope when settings storage
     "UNSUPPORTED_ACTION",
   );
 });
+
+test("shell backend success without data is a failure, never an invented null", async () => {
+  // Every other envelope this host reads or writes requires the data
+  // field itself: replyWire refuses a dropped one, the client refuses
+  // {ok:true} alone, and a function completion carrying no output is a
+  // failure. The shell backend alone read a 200 {ok:true} through
+  // ?? null, so a reply that carried no answer at all crossed to
+  // contribution JavaScript as a successful null -- a records list
+  // that never arrived presented as an empty answer. A data field
+  // that is present keeps its exact value, null included, and extra
+  // envelope fields are the server's business.
+  const operation = { method: "GET", path: "/v1/modules/digital.modula.diagnostic/records/note", body: null };
+  const backendFor = (status: number, body: unknown) =>
+    createShellBackend({
+      fetchFn: (async () => ({ ok: status < 300, status, json: async () => body })) as FetchFn,
+      getAccessToken: () => "t",
+      apiOrigin: "https://api.example",
+    });
+  for (const body of [{ ok: true }, { ok: true, meta: { page: 1 } }]) {
+    await assert.rejects(() => backendFor(200, body)(operation), /BACKEND_REQUEST_FAILED/);
+  }
+  // The status still names a real failure, data or no data.
+  await assert.rejects(() => backendFor(404, { ok: true })(operation), /BACKEND_NOT_FOUND/);
+  await assert.rejects(() => backendFor(429, { ok: false })(operation), /BACKEND_RATE_LIMITED/);
+  for (const data of [null, false, 0, "", [], { items: [] }]) {
+    assert.deepEqual(await backendFor(200, { ok: true, data, meta: 1 })(operation), data);
+  }
+  // Through the session it is one stable host wire, never a success.
+  const { session } = makeSession({ handlers: { backend: backendFor(200, { ok: true }) } });
+  assert.equal(
+    await code(session.handle(wire("backend.records.list", { collection: "note" }))),
+    "BACKEND_REQUEST_FAILED",
+  );
+});
