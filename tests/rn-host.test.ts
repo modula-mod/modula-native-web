@@ -3423,3 +3423,75 @@ test("records.query filter refuses a lone surrogate instead of querying unreal t
     assert.ok(request.operation.path.includes("filter.count=2"), request.operation.path);
   }
 });
+
+test("client request non-finite numbers reject locally, never a silent null", async () => {
+  // JSON.stringify does not throw for NaN or infinity: it writes null,
+  // at any depth. A settings or record value the contribution held as
+  // a number would therefore cross, and could be stored, as a null
+  // nobody chose, instead of the local ENCODING_FAILED every other
+  // unencodable request gets. Nothing is posted to the shell, and
+  // finite numbers, a real null included alongside them, are unchanged.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: { type: "modula.host.context", context: makeSession().session.context() },
+    });
+    const host = await connecting;
+
+    for (const values of [
+      { count: Number.NaN },
+      { count: Number.POSITIVE_INFINITY },
+      { nested: { counts: [1, Number.NEGATIVE_INFINITY] } },
+      { toJSON: () => ({ count: Number.NaN }) },
+    ]) {
+      await assert.rejects(
+        host.request("settings.own", { operation: "set", values }),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { count: 0, ratio: 1.5, parent: null },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      count: 0,
+      ratio: 1.5,
+      parent: null,
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

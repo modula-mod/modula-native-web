@@ -195,13 +195,28 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
           // posted to the shell, and the raw encoding error is dropped.
           let wire: string;
           try {
-            wire = JSON.stringify({
-              version: BRIDGE_VERSION,
-              surfaceToken: context.surfaceToken,
-              moduleID: context.moduleID,
-              action,
-              params,
-            });
+            wire = JSON.stringify(
+              {
+                version: BRIDGE_VERSION,
+                surfaceToken: context.surfaceToken,
+                moduleID: context.moduleID,
+                action,
+                params,
+              },
+              // JSON.stringify writes NaN and infinity as null, at any
+              // depth, so a numeric settings or record value would cross
+              // -- and could be stored -- as a null nobody chose. The
+              // replacer sees each value after toJSON, so a non-finite
+              // number however it was produced fails the same way an
+              // unencodable value already does. Finite numbers and a
+              // real null are unchanged.
+              (_key, value: unknown) => {
+                if (typeof value === "number" && !Number.isFinite(value)) {
+                  throw new Error("The host request could not be encoded");
+                }
+                return value;
+              },
+            );
             // JSON.stringify throws for a cycle or a BigInt, but it
             // silently drops a function, a symbol, or a value whose
             // toJSON returns one of those, which would post an
