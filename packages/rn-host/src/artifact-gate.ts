@@ -582,8 +582,23 @@ async function gate(
   // platforms while the distinct-bundle check saw two paths. Safe paths
   // are ASCII only, so lowercasing is exact case folding, and bundles,
   // assets and entries must all be members, so this one check covers them.
-  if (new Set(paths.map((path) => path.toLowerCase())).size !== paths.length) {
+  const foldedPaths = paths.map((path) => path.toLowerCase());
+  if (new Set(foldedPaths).size !== paths.length) {
     bad("MPS-RN-011", `${at}.files`, "Inventory paths must be unique ignoring case; case alone never makes one file into two.");
+  }
+  // The paths must also be able to coexist: src/index.tsx as a file and
+  // src/index.tsx/extra.ts under it need one path to be a file and a
+  // directory at once, which no filesystem holds, so that exact
+  // inventory names a package that cannot exist. Folded, as above, and
+  // only whole segments count -- a sibling whose name merely starts
+  // with a file's name is honest.
+  const folded = new Set(foldedPaths);
+  const fileAsDirectory = foldedPaths.some((path) => {
+    const parts = path.split("/");
+    return parts.some((_, index) => index > 0 && folded.has(parts.slice(0, index).join("/")));
+  });
+  if (fileAsDirectory) {
+    bad("MPS-RN-011", `${at}.files`, "Inventory paths must be able to coexist; one path is never both a file and a directory.");
   }
   if (JSON.stringify(paths) !== JSON.stringify([...paths].sort())) {
     bad("MPS-RN-011", `${at}.files`, "Inventory must be sorted by path so builds are reproducible.");

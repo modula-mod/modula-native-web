@@ -518,6 +518,32 @@ test("case alone cannot declare one file twice or share a bundle", async () => {
   assert.equal((await validateRnwArtifact(cased.manifest, cased.webBytes)).ok, true);
 });
 
+test("one inventoried path cannot be both a file and a directory", async () => {
+  // The exact inventory names every file in the package, so its paths
+  // have to be able to coexist: src/index.tsx is a file, and
+  // src/index.tsx/extra.ts needs that same path to be a directory. No
+  // such package exists on any filesystem, yet string uniqueness,
+  // sorting and the source rules each passed on their own. Case folding
+  // applies here too, for the same reason it applies to uniqueness.
+  const nested = base();
+  rn(nested.manifest).files.push(fileOf(`${ROOT}/src/index.tsx/extra.ts`, "export {};\n"));
+  rn(nested.manifest).files.sort((a: Manifest, b: Manifest) => (a.path < b.path ? -1 : 1));
+  assert.ok(codes(await validateRnwArtifact(nested.manifest, nested.webBytes)).includes("MPS-RN-011"));
+
+  const cased = base();
+  rn(cased.manifest).files.push(fileOf(`${ROOT}/src/Index.tsx/extra.ts`, "export {};\n"));
+  rn(cased.manifest).files.sort((a: Manifest, b: Manifest) => (a.path < b.path ? -1 : 1));
+  assert.ok(codes(await validateRnwArtifact(cased.manifest, cased.webBytes)).includes("MPS-RN-011"));
+
+  // A real subdirectory, and a sibling whose name merely starts with a
+  // file's name, are both honest shapes and still pass.
+  const honest = base();
+  rn(honest.manifest).files.push(fileOf(`${ROOT}/src/notes/list.ts`, "export {};\n"));
+  rn(honest.manifest).files.push(fileOf(`${ROOT}/src/index.tsx-extra.ts`, "export {};\n"));
+  rn(honest.manifest).files.sort((a: Manifest, b: Manifest) => (a.path < b.path ? -1 : 1));
+  assert.equal((await validateRnwArtifact(honest.manifest, honest.webBytes)).ok, true);
+});
+
 test("the bytes in hand are recomputed: tampered, truncated and swapped refuse", async () => {
   const { manifest, webBytes } = base();
   const tampered = new Uint8Array(webBytes);
