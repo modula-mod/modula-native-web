@@ -3258,3 +3258,49 @@ test("legacy records replies strip governed media ids and URLs too", async () =>
     replyWire(own),
   );
 });
+
+test("function.invoke output strips governed media ids and URLs too", async () => {
+  // records.query and the legacy records actions run their replies
+  // through sanitizedForJavaScript, but a completed function output
+  // crossed verbatim. A function that returns a record therefore
+  // handed contribution JavaScript the governed media DTO with its
+  // asset and binding ids and its URL intact -- ids JavaScript may
+  // never supply, so it has no legitimate use for them either. The
+  // shell backend answers parsed JSON, so the recogniser changes
+  // that one DTO shape and nothing else: presentation metadata, a
+  // function's own ungoverned fields and scalars cross exact.
+  let answer: unknown = {
+    status: "completed",
+    output: {
+      record: {
+        id: "r1",
+        title: "Chapter",
+        media: [{
+          assetId: "function-asset",
+          bindingId: "function-binding",
+          url: "https://x.example/bytes",
+          role: "poster",
+          width: 10,
+        }],
+      },
+    },
+  };
+  const { session } = v1Session({ handlers: { backend: async () => answer } });
+  const invoke = () =>
+    session.handle(wire("function.invoke", { functionId: "create-daily", functionVersion: "1.0.0", input: {} }));
+  const wireReply = await invoke();
+  assert.deepEqual(JSON.parse(wireReply), {
+    ok: true,
+    data: { record: { id: "r1", title: "Chapter", media: [{ role: "poster", width: 10 }] } },
+  });
+  for (const leaked of ["function-asset", "function-binding", "x.example"]) {
+    assert.ok(!wireReply.includes(leaked), leaked);
+  }
+  // No governed entry, no stripping: own fields, an own __proto__ key
+  // and scalars keep their exact JSON value.
+  const own = JSON.parse('{"media":[{"label":"own","count":2}],"__proto__":{"kept":true},"n":null}');
+  answer = { status: "completed", output: own };
+  assert.equal(await invoke(), replyWire(own));
+  answer = { status: "completed", output: "done" };
+  assert.equal(await invoke(), replyWire("done"));
+});

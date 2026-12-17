@@ -645,9 +645,15 @@ export class BridgeSession {
           const value = await handlers.backend(request.operation);
           if (request.action === "function.invoke") {
             // Only a completed output reaches JS. A host dispatch is a
-            // failure in v1, never a poll.
+            // failure in v1, never a poll. The output takes the same
+            // governed-media strip as the records replies: a function
+            // that returns a record must not hand JS the media DTO's
+            // asset or binding ids or its URL. The shell backend
+            // answers parsed JSON, so ungoverned values are unchanged.
             const outcome = functionInvokeOutput(value);
-            wire = outcome.completed ? replyWire(outcome.output) : errorWire("BACKEND_REQUEST_FAILED");
+            wire = outcome.completed
+              ? replyWire(sanitizedForJavaScript(outcome.output))
+              : errorWire("BACKEND_REQUEST_FAILED");
           } else {
             wire = replyWire(sanitizedForJavaScript(value));
           }
