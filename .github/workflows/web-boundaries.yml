@@ -8,6 +8,12 @@ on:
     branches: [main]
   pull_request:
 
+# A newer push to the same branch supersedes the run before it: cancel the
+# stale run instead of paying for two full runs on every stacked push.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   boundary-and-runtime:
     runs-on: ubuntu-latest
@@ -17,9 +23,23 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+      - run: npm ci --no-audit --no-fund
+      # typecheck and tests are pure readers (no generated files), so they
+      # run concurrently. Every step after them stays sequential in its
+      # original order: the check and build steps run svelte-kit sync,
+      # which rewrites the .svelte-kit generated files, and the builds
+      # share the same build output, so running any of them together
+      # risks torn reads or overwritten artifacts.
+      - name: Typecheck and tests (parallel)
+        run: |
+          npm run typecheck > /tmp/typecheck.log 2>&1 & tc_pid=$!
+          npm test > /tmp/test.log 2>&1 & test_pid=$!
+          tc_status=0
+          test_status=0
+          wait $tc_pid || tc_status=$?
+          wait $test_pid || test_status=$?
+          cat /tmp/typecheck.log /tmp/test.log
+          exit $((tc_status || test_status))
       # App-only artifact first: check:app syncs .svelte-kit to
       # src/routes-app, build:app builds it and asserts the expected app
       # routes are present and no other site's routes/markers are. The
