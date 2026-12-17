@@ -200,6 +200,28 @@ function isBinaryData(value: object): boolean {
   return false;
 }
 
+/** A RegExp, by its internal pattern slot whatever realm built it --
+ *  the source getter probes that slot directly, never instanceof,
+ *  which is realm-bound, and never the prototype alone, so an object
+ *  merely given RegExp.prototype keeps its own data. RegExp.prototype
+ *  itself also answers the getter, and it carries no pattern JSON
+ *  could carry either. JSON.stringify neither throws for nor carries
+ *  a pattern: its source and flags are not own enumerable properties,
+ *  so it would cross as an empty object, or as only any stray own
+ *  properties. */
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, "source")?.get;
+
+function isRegExp(value: object): boolean {
+  if (!REGEXP_SOURCE) return false;
+  try {
+    REGEXP_SOURCE.call(value);
+    return true;
+  } catch {
+    // No internal pattern data.
+    return false;
+  }
+}
+
 /** The origin a context may pin: the same trustworthy origin the shell
  *  side requires of itself for the contribution CSP -- https, or http
  *  only on loopback for development. A browser serialises an origin
@@ -388,6 +410,16 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                 // and a record field the same, with no error either
                 // side.
                 if (typeof value === "object" && value !== null && isBinaryData(value)) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // A pattern refuses the same way, on any action, at
+                // any depth: the replacer sees each value after toJSON,
+                // so one whose toJSON honestly spells its text has
+                // already become that text here, and one a toJSON
+                // produces is still seen. Without this a settings set
+                // holding a pattern would be stored emptied, and a
+                // record field the same, with no error either side.
+                if (typeof value === "object" && value !== null && isRegExp(value)) {
                   throw new Error("The host request could not be encoded");
                 }
                 if (
