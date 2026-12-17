@@ -3980,3 +3980,79 @@ test("backend replies refuse an overflowing number, never a silent null", async 
     { big: 1e308, empty: null, spelling: "1e999" },
   );
 });
+
+test("client replies refuse an overflowing number, never Infinity as data", async () => {
+  // The host refuses a non-finite number before encoding a reply, and
+  // JSON.stringify could never spell one as 1e999 in any case. The
+  // client parser still accepted that wire, because JSON.parse reads
+  // the overflow as Infinity and data was left untouched -- handing
+  // contribution JavaScript a value no host reply carried, instead of
+  // the one stable unreadable-reply failure every other wire this host
+  // did not send already gets.
+  type StubPort = {
+    onmessage?: (event: { data: unknown }) => void;
+    onmessageerror?: () => void;
+    close: () => void;
+  };
+  const channels: { port1: StubPort; port2: object }[] = [];
+  class StubChannel {
+    port1: StubPort;
+    port2 = {};
+    constructor() {
+      this.port1 = { close: () => {} };
+      channels.push(this);
+    }
+  }
+  let listener: ((event: unknown) => void) | undefined;
+  const parent = { postMessage: () => {} };
+  const realChannel = globalThis.MessageChannel;
+  Object.defineProperty(globalThis, "MessageChannel", { configurable: true, value: StubChannel });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: { type: "modula.host.context", context: makeSession().session.context() },
+    });
+    const host = await connecting;
+    const request = (reply: string) => {
+      const pending = host.request("diagnostics.ready");
+      const channel = channels.at(-1);
+      if (!channel) throw new Error("request made no reply channel");
+      channel.port1.onmessage?.({ data: reply });
+      return pending;
+    };
+
+    for (const reply of [
+      '{"ok":true,"data":1e999}',
+      '{"ok":true,"data":{"items":[{"nested":{"counts":[1,-1e999]}}]}}',
+    ]) {
+      await assert.rejects(
+        request(reply),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host reply could not be read.",
+      );
+    }
+
+    // A large finite number, a real null and the same spelling as a
+    // string still cross whole.
+    assert.deepEqual(
+      await request('{"ok":true,"data":{"big":1e308,"empty":null,"spelling":"1e999"}}'),
+      { big: 1e308, empty: null, spelling: "1e999" },
+    );
+  } finally {
+    Object.defineProperty(globalThis, "MessageChannel", { configurable: true, value: realChannel });
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

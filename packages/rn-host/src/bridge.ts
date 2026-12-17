@@ -15,6 +15,7 @@ import {
   errorWire,
   exactKeys,
   hasLoneSurrogate,
+  hasNonFiniteNumber,
   isPlainObject,
   isPropertyName,
   newSurfaceToken,
@@ -395,31 +396,6 @@ function snapshotBridgeSessionConfig(config: BridgeSessionConfig): BridgeSession
     now: boundTo(config.now, config),
     limits: limits ? { ...limits } : undefined,
   };
-}
-
-/** JSON.parse reads an overflowing number such as 1e999 as Infinity,
- *  and JSON.stringify writes that back as null. The client refuses a
- *  non-finite number before posting, but the iframe can post a raw wire
- *  string, so the params are checked here too, at any depth: otherwise
- *  a settings value, a record field or a function input nobody chose
- *  as null would be stored or sent as one. The params came from
- *  JSON.parse, so they hold no cycle or getter; the walk is iterative
- *  so a deeply nested wire cannot exhaust the stack either, and items
- *  are pushed in a loop rather than spread, so a wide array or object
- *  inside the request limit cannot exhaust it as call arguments. A
- *  large finite number and a real null are untouched. */
-function hasNonFiniteNumber(value: unknown): boolean {
-  const pending: unknown[] = [value];
-  while (pending.length > 0) {
-    const item = pending.pop();
-    if (typeof item === "number" && !Number.isFinite(item)) return true;
-    if (Array.isArray(item)) {
-      for (const entry of item) pending.push(entry);
-    } else if (isPlainObject(item)) {
-      for (const entry of Object.values(item)) pending.push(entry);
-    }
-  }
-  return false;
 }
 
 /** One backend answer on its way to contribution JavaScript: the

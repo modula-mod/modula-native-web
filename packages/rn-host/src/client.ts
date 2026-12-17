@@ -9,6 +9,7 @@ import {
   BRIDGE_VERSION,
   ERROR_MESSAGES,
   exactKeys,
+  hasNonFiniteNumber,
   isPlainObject,
   validModuleID,
   type HostAction,
@@ -110,8 +111,11 @@ function parseContext(value: unknown): ModuleContext | null {
  *  backend or transport text never crosses. Anything else is not a reply
  *  this host sent, however plausible its shape, so it reads as null here
  *  and the request fails closed instead of dereferencing it or settling
- *  on it loosely. Data itself is untouched: null, false, 0, "" and empty
- *  containers are all legitimate answers. */
+ *  on it loosely. Data itself is otherwise untouched: null, false, 0,
+ *  "" and empty containers are all legitimate answers. The one refusal
+ *  inside it is a non-finite number: the host refuses one before
+ *  encoding and JSON.stringify could never spell one as 1e999, so a
+ *  wire JSON.parse reads as Infinity is not one this host sent. */
 type HostReply =
   | { ok: true; data: unknown }
   | { ok: false; error: { code: HostErrorCode; message: string } };
@@ -126,7 +130,9 @@ function parseReply(value: unknown): HostReply | null {
   }
   if (!isPlainObject(parsed)) return null;
   if (parsed["ok"] === true) {
-    return exactKeys(parsed, ["ok", "data"]) ? { ok: true, data: parsed["data"] } : null;
+    return exactKeys(parsed, ["ok", "data"]) && !hasNonFiniteNumber(parsed["data"])
+      ? { ok: true, data: parsed["data"] }
+      : null;
   }
   if (parsed["ok"] !== false || !exactKeys(parsed, ["ok", "error"])) return null;
   const error = parsed["error"];

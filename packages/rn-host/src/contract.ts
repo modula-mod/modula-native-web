@@ -212,6 +212,30 @@ export function exactKeys(value: Record<string, unknown>, keys: readonly string[
   return actual.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 }
 
+/** JSON.parse reads an overflowing number such as 1e999 as Infinity,
+ *  and JSON.stringify writes that back as null, so a non-finite number
+ *  at any depth is a value no JSON wire honestly carried: the session
+ *  refuses one in request params, stored settings and backend answers,
+ *  and the client refuses one in a reply. The values checked came from
+ *  JSON.parse or the governed strip of one, so they hold no cycle or
+ *  getter; the walk is iterative so a deeply nested value cannot
+ *  exhaust the stack either, and items are pushed in a loop rather than
+ *  spread, so a wide array or object cannot exhaust it as call
+ *  arguments. A large finite number and a real null are untouched. */
+export function hasNonFiniteNumber(value: unknown): boolean {
+  const pending: unknown[] = [value];
+  while (pending.length > 0) {
+    const item = pending.pop();
+    if (typeof item === "number" && !Number.isFinite(item)) return true;
+    if (Array.isArray(item)) {
+      for (const entry of item) pending.push(entry);
+    } else if (isPlainObject(item)) {
+      for (const entry of Object.values(item)) pending.push(entry);
+    }
+  }
+  return false;
+}
+
 /** ModulaBridge.validID, plus one web refusal: a lone "." or ".." is a
  *  URL dot segment, and fetch URL normalisation can collapse it, so a
  *  record, user or post ID of exactly that shape would no longer address
