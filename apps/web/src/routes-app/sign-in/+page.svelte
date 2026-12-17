@@ -25,10 +25,8 @@
     <SignIn />
     <div class="entry-new">
       <strong>New to modula?</strong>
-      <p>
-        Account creation is not on the web yet. Create your account in the modula app, and it
-        will be waiting for you here.
-      </p>
+      <p>Create your account here, when registration is open.</p>
+      <button class="button secondary" type="button" onclick={() => goto("/register")}>Create account</button>
     </div>
   </section>
 </main>
