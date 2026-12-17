@@ -4991,3 +4991,53 @@ test("backend replies refuse a non-finite number toJSON produces, never a silent
     { items: [{ id: "r1", count: 3, boxed: 4, empty: null }] },
   );
 });
+
+test("shell backend path refuses a lone surrogate instead of requesting replacement text", async () => {
+  // The raw-character and dot-segment refusals above left one lossy
+  // spelling in place: a lone surrogate is not Unicode, so URL parsing
+  // silently substitutes U+FFFD before the request leaves, and the
+  // bearer-bearing request names replacement text nobody chose, in the
+  // path or the query alike. The bridge never builds one -- ids are
+  // ASCII, and search and filter text are checked for a lone surrogate
+  // before strictEncode -- so such a path from untyped shell code is
+  // refused before the token source is even asked, exactly as the other
+  // normalised spellings are. No ASCII grammar is invented: a paired
+  // surrogate, a genuine U+FFFD and ordinary non-ASCII text are real
+  // Unicode the URL parser encodes without loss, and stay unchanged.
+  const urls: string[] = [];
+  let tokenReads = 0;
+  const fetchFn: FetchFn = async (url) => {
+    urls.push(url);
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  };
+  const backend = createShellBackend({
+    fetchFn,
+    getAccessToken: () => ((tokenReads += 1), "shell-bearer-token"),
+    apiOrigin: "https://api.example",
+  });
+  for (const path of [
+    "/v1/modules/a\ud800b/records/note",
+    "/v1/modules/a\udc00b/records/note",
+    "/v1/modules/digital.modula.diagnostic/records/note?q=a\ud800",
+    "/v1/modules/digital.modula.diagnostic/records/note?q=\udc00\ud800",
+  ]) {
+    await assert.rejects(
+      backend({ method: "GET", path, body: null }),
+      (error: unknown) =>
+        error instanceof BackendFailure && error.code === "INVALID_BACKEND_REQUEST",
+      JSON.stringify(path),
+    );
+  }
+  assert.deepEqual(urls, []);
+  assert.equal(tokenReads, 0);
+
+  for (const path of [
+    "/v1/modules/digital.modula.diagnostic/records/note?q=\ud83d\ude00",
+    "/v1/modules/digital.modula.diagnostic/records/note?q=\ufffd",
+    "/v1/modules/digital.modula.diagnostic/records/note?q=caf\u00e9",
+  ]) {
+    assert.deepEqual(await backend({ method: "GET", path, body: null }), { items: [] });
+    assert.equal(urls.at(-1), "https://api.example" + path);
+  }
+  assert.equal(tokenReads, 3);
+});

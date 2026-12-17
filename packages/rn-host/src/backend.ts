@@ -5,7 +5,7 @@
 // URLs never reach contribution JavaScript (Swift HostErrorCode.init).
 
 import { GREENFIELD_API_ORIGIN, type FetchFn } from "../../api-client/src/client";
-import { isPlainObject, type HostErrorCode } from "./contract";
+import { hasLoneSurrogate, isPlainObject, type HostErrorCode } from "./contract";
 import { BackendFailure, type BackendOperation } from "./bridge";
 
 export function codeForStatus(status: number): HostErrorCode {
@@ -148,11 +148,17 @@ export function createShellBackend(options: ShellBackendOptions) {
     // before the request leaves, so a path naming one module's
     // records could be sent, bearer token attached, to a different,
     // shallower path. validID already refuses those ids, so no
-    // shell-built path carries one. No broader grammar is invented:
-    // percent-encoded values, query strings and dots inside a segment
+    // shell-built path carries one. A lone surrogate is lossy the same
+    // way: it is not Unicode, so URL parsing substitutes U+FFFD in the
+    // path or the query before the request leaves. The bridge never
+    // builds one either -- ids are ASCII, and search and filter text
+    // are checked before strictEncode. No broader grammar is invented:
+    // percent-encoded values, query strings, dots inside a segment, a
+    // paired surrogate, a genuine U+FFFD and ordinary non-ASCII text
     // are unchanged.
     if (
       /[#\\\u0000-\u0020\u007f]/.test(path) ||
+      hasLoneSurrogate(path) ||
       path
         .split("?")[0]
         .split("/")
