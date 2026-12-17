@@ -531,6 +531,32 @@ function isAbortSignalOrController(value: object): boolean {
   return false;
 }
 
+/** A CryptoKey, by the internal data the platform keeps its material
+ *  in -- the type getter probes that data directly, never instanceof,
+ *  and never the prototype alone, so an object merely given
+ *  CryptoKey.prototype keeps its own data. CryptoKey itself is absent
+ *  where Web Crypto is, and then no key can be built here.
+ *  JSON.stringify neither throws for nor carries a key: its material,
+ *  algorithm and usages are not own enumerable properties and it has
+ *  no toJSON, so it would cross as an empty object, or as only any
+ *  stray own properties. An array can hold no key data, so callers
+ *  spare it the throwing probe. */
+const CRYPTO_KEY_TYPE =
+  typeof CryptoKey === "undefined"
+    ? undefined
+    : Object.getOwnPropertyDescriptor(CryptoKey.prototype, "type")?.get;
+
+function isCryptoKey(value: object): boolean {
+  if (!CRYPTO_KEY_TYPE) return false;
+  try {
+    CRYPTO_KEY_TYPE.call(value);
+    return true;
+  } catch {
+    // No internal key data.
+    return false;
+  }
+}
+
 /** The prototype links a walk may follow, or null past a generous
  *  bound. A genuine chain is a handful of links -- a class hierarchy
  *  and the platform prototypes under it -- but a Proxy getPrototypeOf
@@ -1107,6 +1133,22 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                   value !== null &&
                   !Array.isArray(value) &&
                   isAbortSignalOrController(value)
+                ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // A CryptoKey refuses the same way, on any action, at
+                // any depth: the replacer sees each value after toJSON,
+                // so a key whose toJSON honestly spells an exported
+                // record has already become that record here, and one
+                // a toJSON produces is still seen. Without this a
+                // settings set or record field holding the key itself,
+                // where an exported key was meant, would be stored
+                // emptied, with no error either side.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  !Array.isArray(value) &&
+                  isCryptoKey(value)
                 ) {
                   throw new Error("The host request could not be encoded");
                 }

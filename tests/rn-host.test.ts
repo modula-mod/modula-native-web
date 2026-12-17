@@ -7627,10 +7627,25 @@ test("older-engine Error fallback honours the exact prototype bound", async () =
     const impostor = Object.assign(Object.create(Error.prototype), { note: "error" });
     const tagged: Record<string, unknown> = { note: "tagged" };
     Object.defineProperty(tagged, Symbol.toStringTag, { value: "Error" });
+    // A record with no prototype at all has no link for the walk to
+    // misread, and a tag held hundreds of links down still spells the
+    // name, so neither honest record is refused as an Error.
+    const nullPrototype = Object.assign(Object.create(null), { note: "null" });
+    let deepPrototype: object = {};
+    Object.defineProperty(deepPrototype, Symbol.toStringTag, { value: "Error" });
+    for (let link = 0; link < 500; link += 1) deepPrototype = Object.create(deepPrototype);
+    const deepTagged = Object.assign(Object.create(deepPrototype), { note: "deep" });
     assert.equal(
       await host.request("settings.own", {
         operation: "set",
-        values: { exact: withPrototypes(1_000), impostor, tagged, plain: { title: "hi" } },
+        values: {
+          exact: withPrototypes(1_000),
+          impostor,
+          tagged,
+          nullPrototype,
+          deepTagged,
+          plain: { title: "hi" },
+        },
       }),
       null,
     );
@@ -7639,7 +7654,129 @@ test("older-engine Error fallback honours the exact prototype bound", async () =
       exact: { title: "hi" },
       impostor: { note: "error" },
       tagged: { note: "tagged" },
+      nullPrototype: { note: "null" },
+      deepTagged: { note: "deep" },
       plain: { title: "hi" },
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("CryptoKey values reject locally instead of crossing empty", async () => {
+  // JSON.stringify neither throws for nor carries a CryptoKey: its
+  // material, algorithm and usages are internal platform data and it
+  // has no toJSON, so a contribution storing a key itself, where an
+  // exported key was meant, would store an empty object -- or only
+  // any stray own properties -- with no error either side, and read
+  // the loss back only when the key was needed. A key now refuses
+  // with the local ENCODING_FAILED on any action, at any depth, while
+  // an object merely given CryptoKey.prototype, a key whose toJSON
+  // honestly spells text, an exported key record and plain values
+  // are unchanged.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    const secret = await crypto.subtle.generateKey(
+      { name: "AES-GCM", length: 128 },
+      true,
+      ["encrypt", "decrypt"],
+    );
+    const pair = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" },
+      true,
+      ["sign", "verify"],
+    );
+    const requests: [string, Record<string, unknown>][] = [
+      ["settings.own", { operation: "set", values: { key: secret } }],
+      ["settings.own", { operation: "set", values: { nested: [{ key: pair.privateKey }] } }],
+      ["backend.records.create", { collection: "note", data: { key: pair.publicKey } }],
+      [
+        "settings.own",
+        { operation: "set", values: { key: Object.assign(secret, { note: "stray" }) } },
+      ],
+      ["settings.own", { operation: "set", values: { key: { toJSON: () => secret } } }],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    const impostor = Object.assign(Object.create(CryptoKey.prototype), { note: "key" });
+    const spelled = Object.assign(
+      await crypto.subtle.generateKey({ name: "AES-GCM", length: 128 }, true, ["encrypt"]),
+      { toJSON: () => "exported" },
+    );
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: {
+          impostor,
+          spelled,
+          exported: { kty: "oct", alg: "A128GCM" },
+          plain: { title: "hi" },
+          list: [1, "two"],
+        },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      impostor: { note: "key" },
+      spelled: "exported",
+      exported: { kty: "oct", alg: "A128GCM" },
+      plain: { title: "hi" },
+      list: [1, "two"],
     });
   } finally {
     for (const port of ports) port.close();
