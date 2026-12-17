@@ -457,6 +457,16 @@ function hasDroppedArrayField(value: unknown[]): boolean {
       return true;
     }
   }
+  return hasEnumerableSymbolField(value);
+}
+
+/** An own enumerable symbol field JSON would drop -- stringify writes
+ *  an object from its string keys alone and an array from its indices
+ *  alone, so a field held under a symbol would cross silently lost
+ *  while the rest crossed. A field that is not enumerable was never
+ *  JSON's to carry, and symbols and descriptors read no getter, so a
+ *  refused field is never run. */
+function hasEnumerableSymbolField(value: object): boolean {
   for (const key of Object.getOwnPropertySymbols(value)) {
     if (Object.getOwnPropertyDescriptor(value, key)?.enumerable) return true;
   }
@@ -802,6 +812,22 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                 // a list with a note beside its entries would be
                 // stored without the note, with no error either side.
                 if (Array.isArray(value) && hasDroppedArrayField(value)) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // An enumerable symbol object field refuses the same
+                // way, on any action, at any depth: the replacer sees
+                // each value after toJSON, so an object whose toJSON
+                // honestly spells a plain object has already become
+                // that object here, and one a toJSON produces is still
+                // seen. Without this a settings set or record field
+                // holding a note under a symbol would be stored
+                // without the note, with no error either side.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  !Array.isArray(value) &&
+                  hasEnumerableSymbolField(value)
+                ) {
                   throw new Error("The host request could not be encoded");
                 }
                 if (value === null && typeof holder === "object" && holder !== null) {

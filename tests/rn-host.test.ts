@@ -6577,3 +6577,125 @@ test("enumerable symbol array fields reject locally instead of crossing lost", a
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("enumerable symbol object fields reject locally instead of crossing lost", async () => {
+  // Spread copies an own enumerable symbol field as data, but
+  // JSON.stringify writes an object from its string keys alone, so a
+  // note held on an object under a symbol would cross silently lost,
+  // with no error either side, and a settings set or a record field
+  // would be stored without it. Such an object gets the local
+  // ENCODING_FAILED the enumerable symbol array fields already get,
+  // its getter is never run, and nothing is posted. A plain object,
+  // a symbol field that is not enumerable, and an object whose toJSON
+  // honestly spells a plain object are unchanged.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    const note = Symbol("note");
+    let getterReads = 0;
+    const guarded = { title: "hi" };
+    Object.defineProperty(guarded, note, {
+      enumerable: true,
+      get: () => {
+        getterReads += 1;
+        return "lost";
+      },
+    });
+    const requests: [string, Record<string, unknown>][] = [
+      [
+        "settings.own",
+        { operation: "set", values: { record: { title: "hi", [note]: "lost" } } },
+      ],
+      ["settings.own", { operation: "set", values: { nested: [{ record: guarded }] } }],
+      [
+        "backend.records.create",
+        { collection: "note", data: { title: "hi", [note]: "lost" } },
+      ],
+      [
+        "settings.own",
+        {
+          operation: "set",
+          values: { record: { toJSON: () => ({ title: "hi", [note]: "lost" }) } },
+        },
+      ],
+      ["settings.own", { operation: "set", values: { title: "hi" }, [note]: "lost" }],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.equal(getterReads, 0);
+    assert.deepEqual(sent, []);
+
+    const hidden = { title: "hi" };
+    Object.defineProperty(hidden, note, { value: "never enumerable" });
+    const spelled = Object.assign(
+      { title: "hi", [note]: "lost" },
+      { toJSON: () => ({ title: "hi" }) },
+    );
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { plain: { title: "hi", count: 2 }, hidden, spelled },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      plain: { title: "hi", count: 2 },
+      hidden: { title: "hi" },
+      spelled: { title: "hi" },
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
