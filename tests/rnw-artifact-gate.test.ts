@@ -282,6 +282,19 @@ test("host ranges keep the MPS validator's semantics", () => {
   }
 });
 
+test("a host range between neighbouring versions can satisfy nothing", () => {
+  // Versions in this gate are whole triples, so an exclusive pair with no
+  // triple between them is as unsatisfiable as an empty interval, however
+  // well ordered its bounds look. The neighbours that do hold a version
+  // (including a patch past 9) stay accepted.
+  for (const badRange of [">1.0.0<1.0.1", ">0.0.0<0.0.1"]) {
+    assert.equal(isHostVersionRange(badRange), false, badRange);
+  }
+  for (const good of [">1.0.0<1.0.2", ">1.0.0<=1.0.1", ">1.0.9<1.1.0", ">=1.0.0<1.0.1"]) {
+    assert.equal(isHostVersionRange(good), true, good);
+  }
+});
+
 test("imports, capabilities and collections stay inside what review approved", async () => {
   const thirdParty = base();
   rn(thirdParty.manifest).allowedImports = ["react", "lodash"];

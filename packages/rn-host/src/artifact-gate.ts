@@ -268,8 +268,13 @@ export function isHostVersionRange(value: string): boolean {
     return false;
   }
   if (lower && upper) {
-    const order = compareVersions(lower.version, upper.version);
-    if (order > 0 || (order === 0 && !(lower.inclusive && upper.inclusive))) return false;
+    // Versions are whole triples, so ordered bounds are not enough:
+    // >1.0.0<1.0.1 holds no version at all. The smallest version the
+    // lower bound admits must itself satisfy the upper bound.
+    const [major, minor, patch] = lower.version;
+    const smallest: Version = lower.inclusive ? lower.version : [major, minor, patch + 1];
+    const order = compareVersions(smallest, upper.version);
+    if (order > 0 || (order === 0 && !upper.inclusive)) return false;
   }
   return true;
 }
