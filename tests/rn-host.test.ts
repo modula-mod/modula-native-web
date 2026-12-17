@@ -5320,3 +5320,101 @@ test("binary request values reject locally instead of crossing reshaped or empty
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("bare shared buffers reject locally instead of crossing empty", async () => {
+  // A bare SharedArrayBuffer is binary data JSON.stringify neither
+  // throws for nor carries, exactly like a bare ArrayBuffer: it would
+  // cross as an empty object and a settings set holding one would be
+  // stored emptied. Neither existing probe sees it -- it is no view,
+  // and the ArrayBuffer byteLength getter throws for a shared buffer
+  // -- so the shared buffer slot is probed too. It gets the local
+  // ENCODING_FAILED every other value JSON cannot carry already gets,
+  // at any depth and whatever realm built it, and nothing is posted.
+  // The internal slot is the fact, not the prototype: an object merely
+  // given SharedArrayBuffer.prototype keeps its own data, and a shared
+  // buffer whose toJSON honestly spells an array crosses as that array.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    const requests: [string, Record<string, unknown>][] = [
+      ["settings.own", { operation: "set", values: { buffer: new SharedArrayBuffer(4) } }],
+      ["settings.own", { operation: "set", values: { nested: [{ buffer: new SharedArrayBuffer(4) }] } }],
+      ["backend.records.create", { collection: "note", data: { buffer: new SharedArrayBuffer(8) } }],
+      ["settings.own", { operation: "set", values: { buffer: runInNewContext("new SharedArrayBuffer(2)") } }],
+      ["settings.own", { operation: "set", values: { buffer: { toJSON: () => new SharedArrayBuffer(2) } } }],
+      ["settings.own", { operation: "set", values: { buffer: new SharedArrayBuffer(0) } }],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    const impostor = Object.assign(Object.create(SharedArrayBuffer.prototype), { note: "kept" });
+    const spelled = Object.assign(new SharedArrayBuffer(2), { toJSON: () => [1, 2] });
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { impostor, spelled, plain: [1, 2] },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      impostor: { note: "kept" },
+      spelled: [1, 2],
+      plain: [1, 2],
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

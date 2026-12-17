@@ -168,28 +168,36 @@ function isMapOrSet(value: object): boolean {
   return false;
 }
 
-/** An ArrayBuffer or a view of one, by the internal buffer slot
- *  whatever realm built it -- ArrayBuffer.isView already answers that
- *  way for typed arrays and a DataView, and the byteLength getter
- *  probes a bare buffer, so an object merely given Uint8Array.prototype
- *  keeps its own data. JSON.stringify neither throws for nor carries
- *  any of them: a buffer and a DataView would cross as an empty object,
- *  and a typed array as an object of index fields, its type and length
- *  lost. */
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  "byteLength",
-)?.get;
+/** An ArrayBuffer, a SharedArrayBuffer or a view of one, by the
+ *  internal buffer slot whatever realm built it -- ArrayBuffer.isView
+ *  already answers that way for typed arrays and a DataView, and each
+ *  byteLength getter probes its own bare buffer (the ArrayBuffer one
+ *  throws for a shared buffer), so an object merely given
+ *  Uint8Array.prototype keeps its own data. SharedArrayBuffer itself
+ *  is absent where the page is not cross-origin isolated, and then no
+ *  shared buffer can be built here. JSON.stringify neither throws
+ *  for nor carries any of them: a buffer and a DataView would cross
+ *  as an empty object, and a typed array as an object of index
+ *  fields, its type and length lost. */
+const BUFFER_BYTE_LENGTHS = [
+  Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")?.get,
+  typeof SharedArrayBuffer === "undefined"
+    ? undefined
+    : Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")?.get,
+];
 
 function isBinaryData(value: object): boolean {
   if (ArrayBuffer.isView(value)) return true;
-  if (!ARRAY_BUFFER_BYTE_LENGTH) return false;
-  try {
-    ARRAY_BUFFER_BYTE_LENGTH.call(value);
-    return true;
-  } catch {
-    return false;
+  for (const byteLength of BUFFER_BYTE_LENGTHS) {
+    if (!byteLength) continue;
+    try {
+      byteLength.call(value);
+      return true;
+    } catch {
+      // No internal buffer data of this kind.
+    }
   }
+  return false;
 }
 
 /** The origin a context may pin: the same trustworthy origin the shell
