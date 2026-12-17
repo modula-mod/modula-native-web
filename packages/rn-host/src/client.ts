@@ -473,6 +473,54 @@ function hasEnumerableSymbolField(value: object): boolean {
   return false;
 }
 
+/** An inherited enumerable data field JSON would drop -- stringify
+ *  writes an object from its own enumerable string keys alone and an
+ *  array from its indices alone, so a note a contribution can read
+ *  straight off its record, held on a prototype under a string key or
+ *  a symbol, would cross silently lost while the rest crossed. The one
+ *  inherited field JSON does carry is a canonical array index inside
+ *  the length, read through the prototype like any other entry. Only
+ *  data fields answer here: an inherited accessor is never run to ask
+ *  what it holds (a platform prototype's accessors throw for an object
+ *  merely given that prototype, and that object keeps its own data), a
+ *  function, undefined or symbol was never data JSON carries, a field
+ *  that is not enumerable was never JSON's to carry, and one shadowed
+ *  by a nearer field is that field's to answer for. */
+function hasDroppedInheritedField(value: object): boolean {
+  const seen = new Set<string | symbol>([
+    ...Object.getOwnPropertyNames(value),
+    ...Object.getOwnPropertySymbols(value),
+  ]);
+  let prototype: object | null = Object.getPrototypeOf(value);
+  while (prototype !== null) {
+    for (const key of [
+      ...Object.getOwnPropertyNames(prototype),
+      ...Object.getOwnPropertySymbols(prototype),
+    ]) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const field = Object.getOwnPropertyDescriptor(prototype, key);
+      if (!field?.enumerable || !("value" in field)) continue;
+      const held: unknown = field.value;
+      if (held === undefined || typeof held === "function" || typeof held === "symbol") continue;
+      if (typeof key === "string" && Array.isArray(value)) {
+        const index = Number(key);
+        if (
+          Number.isInteger(index) &&
+          index >= 0 &&
+          index < value.length &&
+          String(index) === key
+        ) {
+          continue;
+        }
+      }
+      return true;
+    }
+    prototype = Object.getPrototypeOf(prototype);
+  }
+  return false;
+}
+
 /** The origin a context may pin: the same trustworthy origin the shell
  *  side requires of itself for the contribution CSP -- https, or http
  *  only on loopback for development. A browser serialises an origin
@@ -827,6 +875,21 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                   value !== null &&
                   !Array.isArray(value) &&
                   hasEnumerableSymbolField(value)
+                ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // An inherited enumerable data field refuses the same way,
+                // on any action, at any depth: the replacer sees each
+                // value after toJSON, so a record whose toJSON honestly
+                // spells a plain object has already become that object
+                // here, and one a toJSON produces is still seen. Without
+                // this a settings set or record field holding a note on
+                // its prototype would be stored without the note, with
+                // no error either side.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  hasDroppedInheritedField(value)
                 ) {
                   throw new Error("The host request could not be encoded");
                 }

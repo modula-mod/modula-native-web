@@ -6699,3 +6699,176 @@ test("enumerable symbol object fields reject locally instead of crossing lost", 
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("inherited enumerable data fields reject locally instead of crossing lost", async () => {
+  // A field a contribution can read straight off its record is not
+  // always one JSON carries: JSON.stringify writes an object from its
+  // own enumerable string keys alone and an array from its indices
+  // alone, so a note held on a prototype -- under a string key or a
+  // symbol, on an object or beside a list -- would cross silently
+  // lost, with no error either side, and a settings set or a record
+  // field would be stored without it. Such a value gets the local
+  // ENCODING_FAILED the own dropped fields already get and nothing is
+  // posted. A plain object, an inherited field that is not enumerable,
+  // one shadowed by an own field, an inherited accessor (never run to
+  // ask what it holds), an inherited array index inside the length
+  // (the one inherited field JSON does carry), and an object whose
+  // toJSON honestly spells a plain object are unchanged.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    const note = Symbol("note");
+    let getterReads = 0;
+    const guardedPrototype = {};
+    Object.defineProperty(guardedPrototype, "note", {
+      enumerable: true,
+      get: () => {
+        getterReads += 1;
+        return "lost";
+      },
+    });
+    const list = ["hi"];
+    Object.setPrototypeOf(
+      list,
+      Object.create(Array.prototype, { note: { value: "lost", enumerable: true } }),
+    );
+    const requests: [string, Record<string, unknown>][] = [
+      [
+        "settings.own",
+        {
+          operation: "set",
+          values: { record: Object.assign(Object.create({ note: "lost" }), { title: "hi" }) },
+        },
+      ],
+      [
+        "settings.own",
+        {
+          operation: "set",
+          values: {
+            nested: [{ record: Object.assign(Object.create({ note: "lost" }), { title: "hi" }) }],
+          },
+        },
+      ],
+      [
+        "backend.records.create",
+        {
+          collection: "note",
+          data: Object.assign(Object.create({ [note]: "lost" }), { title: "hi" }),
+        },
+      ],
+      ["settings.own", { operation: "set", values: { list } }],
+      [
+        "settings.own",
+        {
+          operation: "set",
+          values: {
+            record: {
+              toJSON: () => Object.assign(Object.create({ note: "lost" }), { title: "hi" }),
+            },
+          },
+        },
+      ],
+      [
+        "settings.own",
+        Object.assign(Object.create({ note: "lost" }), {
+          operation: "set",
+          values: { title: "hi" },
+        }),
+      ],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.equal(getterReads, 0);
+    assert.deepEqual(sent, []);
+
+    const hiddenPrototype = {};
+    Object.defineProperty(hiddenPrototype, "note", { value: "never enumerable" });
+    Object.defineProperty(hiddenPrototype, note, { value: "never enumerable" });
+    const hidden = Object.assign(Object.create(hiddenPrototype), { title: "hi" });
+    const guarded = Object.assign(Object.create(guardedPrototype), { title: "hi" });
+    const shadowed = Object.assign(Object.create({ note: "inherited" }), {
+      title: "hi",
+      note: "own",
+    });
+    const carried = new Array<unknown>(2);
+    carried[0] = "hi";
+    Object.setPrototypeOf(
+      carried,
+      Object.create(Array.prototype, { "1": { value: "kept", enumerable: true } }),
+    );
+    const spelled = Object.assign(Object.create({ note: "lost" }), {
+      title: "hi",
+      toJSON: () => ({ title: "hi" }),
+    });
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { plain: { title: "hi", count: 2 }, hidden, guarded, shadowed, carried, spelled },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      plain: { title: "hi", count: 2 },
+      hidden: { title: "hi" },
+      guarded: { title: "hi" },
+      shadowed: { title: "hi", note: "own" },
+      carried: ["hi", "kept"],
+      spelled: { title: "hi" },
+    });
+    assert.equal(getterReads, 0);
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
