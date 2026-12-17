@@ -6021,3 +6021,109 @@ test("Blob request values reject locally instead of crossing empty", async () =>
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("Promise request values reject locally instead of crossing empty", async () => {
+  // A Promise's state and settled value are internal data, not own
+  // enumerable properties, so JSON.stringify would store a settings or
+  // record value a contribution forgot to await as an empty object,
+  // or as only stray own properties, with no error either side. It
+  // gets the local ENCODING_FAILED every other value JSON cannot carry
+  // already gets, and nothing is posted. An object merely given
+  // Promise.prototype keeps its own data, and a Promise whose toJSON
+  // honestly spells text crosses as that text.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    class SubPromise extends Promise<string> {}
+    const requests: [string, Record<string, unknown>][] = [
+      ["settings.own", { operation: "set", values: { note: Promise.resolve("hi") } }],
+      ["settings.own", { operation: "set", values: { nested: [{ note: new Promise<string>(() => {}) }] } }],
+      ["backend.records.create", { collection: "note", data: { note: (async () => "hi")() } }],
+      ["settings.own", { operation: "set", values: { note: Object.assign(Promise.resolve("hi"), { stray: "kept" }) } }],
+      ["settings.own", { operation: "set", values: { note: SubPromise.resolve("hi") } }],
+      ["settings.own", { operation: "set", values: { note: { toJSON: () => Promise.resolve("hi") } } }],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    // A rejected Promise refuses the same way, and probing it leaves
+    // no unhandled rejection behind: the request is made in the same
+    // turn that rejects it, so the probe's own handler is the first.
+    const rejected = host.request("settings.own", {
+      operation: "set",
+      values: { note: Promise.reject(new Error("never awaited")) },
+    });
+    await assert.rejects(
+      rejected,
+      (error: unknown) => error instanceof HostError && error.code === "ENCODING_FAILED",
+    );
+    assert.deepEqual(sent, []);
+
+    const impostor = Object.assign(Object.create(Promise.prototype), { note: "later" });
+    const spelled = Object.assign(Promise.resolve("hi"), { toJSON: () => "hi" });
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { impostor, spelled },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      impostor: { note: "later" },
+      spelled: "hi",
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

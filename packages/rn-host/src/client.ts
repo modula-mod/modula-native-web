@@ -352,6 +352,32 @@ function isBlob(value: object): boolean {
   }
 }
 
+/** A Promise, by the internal state the engine keeps it in --
+ *  Promise.prototype.then checks that slot before anything else, so
+ *  it probes whatever realm built the Promise, while a plain
+ *  thenable or an object merely given Promise.prototype throws and
+ *  keeps its own data. The probe carries an inert rejection handler,
+ *  so probing a rejected Promise leaves no unhandled rejection
+ *  behind. JSON.stringify neither throws for nor carries a Promise:
+ *  its state and settled value are not own enumerable properties, so
+ *  a value a contribution forgot to await would cross as an empty
+ *  object, or as only any stray own properties. An array can hold no
+ *  Promise slot, so callers spare it the throwing probe. */
+const PROMISE_THEN = Promise.prototype.then as (
+  this: unknown,
+  onFulfilled: undefined,
+  onRejected: () => undefined,
+) => unknown;
+
+function isPromise(value: object): boolean {
+  try {
+    PROMISE_THEN.call(value, undefined, () => undefined);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The origin a context may pin: the same trustworthy origin the shell
  *  side requires of itself for the contribution CSP -- https, or http
  *  only on loopback for development. A browser serialises an origin
@@ -632,6 +658,22 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                   value !== null &&
                   !Array.isArray(value) &&
                   isBlob(value)
+                ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // A Promise refuses the same way, on any action, at
+                // any depth: the replacer sees each value after
+                // toJSON, so one whose toJSON honestly spells text
+                // has already become that text here, and one a
+                // toJSON produces is still seen. Without this a
+                // settings set or record field holding a value
+                // nobody awaited would be stored emptied, with no
+                // error either side.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  !Array.isArray(value) &&
+                  isPromise(value)
                 ) {
                   throw new Error("The host request could not be encoded");
                 }
