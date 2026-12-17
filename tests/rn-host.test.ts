@@ -3604,8 +3604,10 @@ test("shell backend reads one operation body, never a different one than it chec
   const path = "/v1/modules/digital.modula.diagnostic/records/note";
 
   let nullFirstReads = 0;
-  assert.deepEqual(
-    await backend({
+  // The one reading is null, so the write refuses as bodyless: a second
+  // reading that would have supplied a body is never taken.
+  await assert.rejects(
+    backend({
       method: "POST",
       path,
       get body() {
@@ -3613,11 +3615,12 @@ test("shell backend reads one operation body, never a different one than it chec
         return nullFirstReads === 1 ? null : { data: { title: "sent anyway" } };
       },
     }),
-    { items: [] },
+    (error: unknown) =>
+      error instanceof BackendFailure && error.code === "INVALID_BACKEND_REQUEST",
   );
   assert.equal(nullFirstReads, 1);
-  assert.equal(calls.at(-1)?.body, undefined);
-  assert.equal(calls.at(-1)?.headers?.["Content-Type"], undefined);
+  assert.equal(calls.length, 0);
+  assert.equal(tokenReads, 0);
 
   let swappedReads = 0;
   assert.deepEqual(
@@ -5167,5 +5170,52 @@ test("Map and Set request values reject locally instead of crossing as empty obj
   } finally {
     for (const port of ports) port.close();
     Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("shell backend write carries its record body, refused before the token", async () => {
+  // The pairing was checked one way only: a GET with a body refuses, but
+  // a POST, PATCH or DELETE with a null body still reached the
+  // bearer-bearing fetch with no body and no Content-Type, although
+  // every write the bridge builds carries one JSON object -- a record, an
+  // expected revision, or a function input with its mutation id. A write
+  // whose body an untyped shell source failed to produce must refuse
+  // with the other invalid operations, before the token source is asked,
+  // never leave as a bodyless mutation for the server to interpret.
+  const calls: { method?: string; body?: string; headers?: Record<string, string> }[] = [];
+  let tokenReads = 0;
+  const fetchFn = (async (
+    _url: string,
+    init?: { method?: string; body?: string; headers?: Record<string, string> },
+  ) => {
+    calls.push(init ?? {});
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  }) as FetchFn;
+  const backend = createShellBackend({
+    fetchFn,
+    getAccessToken: () => ((tokenReads += 1), "shell-bearer-token"),
+    apiOrigin: "https://api.example",
+  });
+  const path = "/v1/modules/digital.modula.diagnostic/records/note";
+  for (const method of ["POST", "PATCH", "DELETE"]) {
+    await assert.rejects(
+      backend({ method, path, body: null }),
+      (error: unknown) =>
+        error instanceof BackendFailure && error.code === "INVALID_BACKEND_REQUEST",
+      method,
+    );
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(tokenReads, 0);
+
+  // The shell-built pairings are unchanged: a bodyless GET, and an empty
+  // record is still a body on every write.
+  assert.deepEqual(await backend({ method: "GET", path, body: null }), { items: [] });
+  assert.equal(calls.at(-1)?.body, undefined);
+  for (const method of ["POST", "PATCH", "DELETE"]) {
+    assert.deepEqual(await backend({ method, path, body: {} }), { items: [] });
+    assert.equal(calls.at(-1)?.method, method);
+    assert.equal(calls.at(-1)?.body, "{}");
+    assert.equal(calls.at(-1)?.headers?.["Content-Type"], "application/json");
   }
 });

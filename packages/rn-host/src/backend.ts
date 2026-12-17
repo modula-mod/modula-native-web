@@ -180,10 +180,13 @@ export function createShellBackend(options: ShellBackendOptions) {
     // bridge builds has a null body, and fetch itself refuses a body
     // on a GET, so an operation pairing the two from untyped shell
     // code threw inside the fetch try below and answered
-    // NETWORK_UNAVAILABLE although no network was reached. An empty
-    // record is still a body; the methods the bridge sends a record
-    // with are unchanged.
-    if (method === "GET" && requestBody !== null) {
+    // NETWORK_UNAVAILABLE although no network was reached. Every
+    // write carries one JSON object -- a record, an expected revision,
+    // or a function input with its mutation id -- so a null body on a
+    // POST, PATCH or DELETE refuses the same way instead of leaving
+    // as a bodyless bearer-bearing mutation. An empty record is still
+    // a body.
+    if ((method === "GET") !== (requestBody === null)) {
       throw new BackendFailure("INVALID_BACKEND_REQUEST");
     }
     // The body is a record or null, and it is encoded here, before the
