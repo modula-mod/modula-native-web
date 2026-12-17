@@ -3900,3 +3900,37 @@ test("a wide array inside the request limit is walked without spreading it", asy
   assert.equal(operations.length, 1);
   assert.deepEqual(operations[0]?.body, { data: { values: wide } });
 });
+
+test("settings get refuses a stored overflowing number, never a silent null", async () => {
+  // Set can never have written one: dispatch refuses a non-finite
+  // number in the wire whole. But a get checked only the stored
+  // object's keys, so corrupt or foreign-written storage holding
+  // 1e999 parsed as Infinity and JSON.stringify crossed it to
+  // contribution JavaScript as a null nobody chose. Storage the host
+  // cannot vouch for reads as no settings, exactly like the other
+  // stored objects set could never have written.
+  const storage = memoryStorage();
+  const { session } = makeSession({ handlers: { settingsStorage: storage } });
+  await session.handle(wire("settings.own", { operation: "set", values: { count: 2 } }));
+  const [key] = [...storage.map.keys()];
+  for (const stored of [
+    '{"count":1e999}',
+    '{"nested":{"counts":[1,-1e999]}}',
+    '{"count":2,"nested":1e999}',
+  ]) {
+    storage.map.set(key, stored);
+    assert.deepEqual(
+      JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data,
+      {},
+      stored,
+    );
+  }
+  // A large finite number, a real null and the same spelling as a
+  // string are settings set can write, and still read back whole.
+  storage.map.set(key, '{"big":1e308,"empty":null,"spelling":"1e999"}');
+  assert.deepEqual(JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data, {
+    big: 1e308,
+    empty: null,
+    spelling: "1e999",
+  });
+});

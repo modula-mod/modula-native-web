@@ -742,13 +742,21 @@ export class BridgeSession {
       `modula.rn-host.settings.v1:${encodeURIComponent(this.config.accountScope)}:` +
       encodeURIComponent(this.config.moduleID);
     // One shape rule for both directions: a stored object set could
-    // never have written -- more keys than the cap, or a name that is
-    // not a property name -- is corrupt or foreign-written storage,
-    // and reads as no settings rather than crossing to JS.
+    // never have written -- more keys than the cap, a name that is
+    // not a property name, or a non-finite number JSON.parse read
+    // from an overflow such as 1e999, which stringify would cross
+    // as a null nobody chose -- is corrupt or foreign-written
+    // storage, and reads as no settings rather than crossing to JS.
+    // Dispatch already refuses a non-finite wire whole, so set is
+    // unchanged; a large finite number and a real null still pass.
     const validSettings = (values: unknown): values is Record<string, unknown> => {
       if (!isPlainObject(values)) return false;
       const keys = Object.keys(values);
-      return keys.length <= this.limits.maxSettingsKeys && keys.every(isPropertyName);
+      return (
+        keys.length <= this.limits.maxSettingsKeys &&
+        keys.every(isPropertyName) &&
+        !hasNonFiniteNumber(values)
+      );
     };
     if (request.operation === "get") {
       // Only a string is stored settings: TextEncoder.encode and
