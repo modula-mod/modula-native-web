@@ -6343,3 +6343,117 @@ test("Request and Response request values reject locally instead of crossing emp
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("array fields JSON would drop reject locally instead of crossing lost", async () => {
+  // JSON.stringify writes an array from its indices alone, so an own
+  // enumerable field a contribution hung on a list -- a note beside the
+  // entries, or a key that only looks like an index -- would cross
+  // silently lost, with no error either side, and a settings set or a
+  // record field would be stored without it. Such an array gets the
+  // local ENCODING_FAILED every other value JSON cannot carry already
+  // gets, and nothing is posted. A plain list, a field JSON never
+  // claimed to carry because it is not enumerable, and an array whose
+  // toJSON honestly spells a plain list are unchanged.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    const requests: [string, Record<string, unknown>][] = [
+      [
+        "settings.own",
+        { operation: "set", values: { list: Object.assign(["hi"], { note: "lost" }) } },
+      ],
+      [
+        "settings.own",
+        { operation: "set", values: { nested: [{ list: Object.assign(["hi"], { "01": "lost" }) }] } },
+      ],
+      [
+        "backend.records.create",
+        { collection: "note", data: { list: Object.assign(["hi"], { "-1": "lost" }) } },
+      ],
+      [
+        "backend.records.create",
+        { collection: "note", data: { list: Object.assign(["hi"], { "4294967295": "lost" }) } },
+      ],
+      [
+        "settings.own",
+        {
+          operation: "set",
+          values: { list: { toJSON: () => Object.assign(["hi"], { note: "lost" }) } },
+        },
+      ],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    const hidden = ["hi"];
+    Object.defineProperty(hidden, "note", { value: "never enumerable" });
+    const spelled = Object.assign(["hi"], { note: "lost", toJSON: () => ["hi"] });
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { plain: ["hi", 2], hidden, spelled },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      plain: ["hi", 2],
+      hidden: ["hi"],
+      spelled: ["hi"],
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

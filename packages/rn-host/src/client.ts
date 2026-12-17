@@ -442,6 +442,24 @@ function isRequestOrResponse(value: object): boolean {
   return false;
 }
 
+/** An own enumerable array field JSON would drop -- stringify writes
+ *  an array from its indices alone, so a named field hung on a list,
+ *  or a key that only looks like an index ("01", "-1", one past the
+ *  last index an array can hold), would cross silently lost while the
+ *  entries crossed. Only a canonical index inside the length is one
+ *  JSON carries; a field that is not enumerable was never JSON's to
+ *  carry, and Object.keys reads no getter, so a refused field is
+ *  never run. */
+function hasDroppedArrayField(value: unknown[]): boolean {
+  for (const key of Object.keys(value)) {
+    const index = Number(key);
+    if (!Number.isInteger(index) || index < 0 || index >= value.length || String(index) !== key) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** The origin a context may pin: the same trustworthy origin the shell
  *  side requires of itself for the contribution CSP -- https, or http
  *  only on loopback for development. A browser serialises an origin
@@ -770,6 +788,17 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                   !Array.isArray(value) &&
                   isRequestOrResponse(value)
                 ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // An array field JSON would drop refuses the same way,
+                // on any action, at any depth: the replacer sees each
+                // value after toJSON, so a list whose toJSON honestly
+                // spells a plain list has already become that list
+                // here, and one a toJSON produces is still seen.
+                // Without this a settings set or record field holding
+                // a list with a note beside its entries would be
+                // stored without the note, with no error either side.
+                if (Array.isArray(value) && hasDroppedArrayField(value)) {
                   throw new Error("The host request could not be encoded");
                 }
                 if (value === null && typeof holder === "object" && holder !== null) {
