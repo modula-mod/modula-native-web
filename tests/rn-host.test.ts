@@ -3128,3 +3128,52 @@ test("governed media nested in an allowlisted field is stripped too", async () =
     assert.ok(!wireReply.includes(leaked), leaked);
   }
 });
+
+test("function.invoke version is exact semver, not dotted text", async () => {
+  // The host documents an exact semver, but the prerelease and build
+  // parts were one loose character class: empty identifiers, a bare
+  // dot, and a numeric prerelease with a leading zero all built a
+  // shell path naming a version that cannot exist, instead of the
+  // refusal every other malformed version already gets here.
+  const parse = (functionVersion: string) =>
+    parseBridgeV1Request(
+      "function.invoke",
+      { functionId: "create-daily", functionVersion, input: {} },
+      v1Context,
+    );
+  for (const version of [
+    "1.0.0-alpha..1",
+    "1.0.0-.1",
+    "1.0.0-alpha.",
+    "1.0.0-01",
+    "1.0.0+build..1",
+    "1.0.0+.",
+    "1.0.0+build.",
+  ]) {
+    assert.equal(parse(version), null, version);
+  }
+  // Real versions keep working, build leading zeros included: semver
+  // forbids those only in a numeric prerelease identifier.
+  for (const version of [
+    "1.0.0",
+    "0.0.0",
+    "1.0.0-alpha.1",
+    "1.0.0-0.3.7",
+    "1.0.0-x-y-z.-",
+    "1.0.0+build.01",
+    "1.0.0-rc.1+build.1",
+  ]) {
+    assert.notEqual(parse(version), null, version);
+  }
+  // Through the session it is the existing refusal, and no backend
+  // operation is built for a version that cannot exist.
+  let calls = 0;
+  const { session } = v1Session({
+    handlers: { backend: async () => (calls += 1, { status: "completed", output: null }) },
+  });
+  assert.equal(
+    await code(session.handle(wire("function.invoke", { functionId: "create-daily", functionVersion: "1.0.0-01", input: {} }))),
+    "INVALID_BACKEND_REQUEST",
+  );
+  assert.equal(calls, 0);
+});

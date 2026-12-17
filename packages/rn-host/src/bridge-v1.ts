@@ -270,7 +270,14 @@ function isGovernedFunctionId(value: string, productId: string): boolean {
   return segments.length > 0 && segments.every((segment) => /^[a-z][a-z0-9-]+$/.test(segment));
 }
 
-const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+/** Exact semver, as documented: dot-separated prerelease and build
+ *  identifiers, never empty, and no leading zero in a numeric
+ *  prerelease identifier. One loose character class let 1.0.0-alpha..1
+ *  or 1.0.0-01 build a shell path naming a version that cannot exist,
+ *  instead of the refusal every other malformed version gets here.
+ *  Build identifiers keep their leading zeros, as semver allows. */
+const SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
 
 function functionInvokeOperation(
   params: Record<string, unknown>,
