@@ -210,17 +210,24 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
               // number however it was produced fails the same way an
               // unencodable value already does. A boxed Number is an
               // object that stringify would only unbox after this
-              // replacer ran, so it is unboxed here first -- through
-              // Number.prototype, not any valueOf the box carries.
+              // replacer ran, so it is unboxed here first. Stringify
+              // unboxes by the internal Number data whatever realm
+              // boxed it, so that slot is probed directly through
+              // Number.prototype -- not instanceof, which is
+              // realm-bound, and not any valueOf the box carries. An
+              // object without the slot, even one given
+              // Number.prototype, is no number and keeps its own data.
               // Finite numbers, boxed or not, and a real null are
               // unchanged.
               (_key, value: unknown) => {
-                const number =
-                  typeof value === "number"
-                    ? value
-                    : value instanceof Number
-                      ? Number.prototype.valueOf.call(value)
-                      : undefined;
+                let number = typeof value === "number" ? value : undefined;
+                if (number === undefined && typeof value === "object" && value !== null) {
+                  try {
+                    number = (Number.prototype.valueOf as (this: unknown) => number).call(value);
+                  } catch {
+                    // No internal Number data: an ordinary object.
+                  }
+                }
                 if (number !== undefined) {
                   if (!Number.isFinite(number)) {
                     throw new Error("The host request could not be encoded");

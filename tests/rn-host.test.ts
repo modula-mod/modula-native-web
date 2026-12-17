@@ -4,6 +4,7 @@
 // stub, and the bearer it sees must never appear in a reply.
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import assert from "node:assert/strict";
 import { BackendFailure, BridgeSession, parseRecordsRequest, type SettingsStorage } from "../packages/rn-host/src/bridge";
 import { createShellBackend } from "../packages/rn-host/src/backend";
@@ -3430,9 +3431,13 @@ test("client request non-finite numbers reject locally, never a silent null", as
   // a number would therefore cross, and could be stored, as a null
   // nobody chose, instead of the local ENCODING_FAILED every other
   // unencodable request gets. A boxed Number is an object, so it needs
-  // the same check before JSON.stringify unboxes it. Nothing is posted
-  // to the shell, and finite numbers, boxed or not, with a real null
-  // included alongside them, are unchanged.
+  // the same check before JSON.stringify unboxes it -- by its internal
+  // Number data, not instanceof, which is realm-bound: a Number boxed
+  // in another realm is no instance of this realm's Number, while a
+  // plain object merely given Number.prototype carries no Number data
+  // and must keep its own. Nothing is posted to the shell, and finite
+  // numbers, boxed or not, with a real null included alongside them,
+  // are unchanged.
   let listener: ((event: unknown) => void) | undefined;
   const sent: unknown[] = [];
   const ports: MessagePort[] = [];
@@ -3463,6 +3468,8 @@ test("client request non-finite numbers reject locally, never a silent null", as
     });
     const host = await connecting;
 
+    const CrossRealmNumber = runInNewContext("Number") as typeof Number;
+    assert.equal(new CrossRealmNumber(2.5) instanceof Number, false);
     for (const values of [
       { count: Number.NaN },
       { count: Number.POSITIVE_INFINITY },
@@ -3472,6 +3479,10 @@ test("client request non-finite numbers reject locally, never a silent null", as
       { count: new Number(Number.POSITIVE_INFINITY) },
       { nested: { counts: [new Number(Number.NaN)] } },
       { nested: { counts: [1, new Number(Number.NEGATIVE_INFINITY)] } },
+      { count: new CrossRealmNumber(Number.NaN) },
+      { count: new CrossRealmNumber(Number.POSITIVE_INFINITY) },
+      { nested: { counts: [new CrossRealmNumber(Number.NaN)] } },
+      { nested: { counts: [1, new CrossRealmNumber(Number.NEGATIVE_INFINITY)] } },
     ]) {
       await assert.rejects(
         host.request("settings.own", { operation: "set", values }),
@@ -3486,7 +3497,14 @@ test("client request non-finite numbers reject locally, never a silent null", as
     assert.equal(
       await host.request("settings.own", {
         operation: "set",
-        values: { count: 0, ratio: 1.5, boxed: new Number(2.5), parent: null },
+        values: {
+          count: 0,
+          ratio: 1.5,
+          boxed: new Number(2.5),
+          crossRealm: new CrossRealmNumber(3.5),
+          prototypeOnly: Object.setPrototypeOf({ x: 1 }, Number.prototype),
+          parent: null,
+        },
       }),
       null,
     );
@@ -3495,6 +3513,8 @@ test("client request non-finite numbers reject locally, never a silent null", as
       count: 0,
       ratio: 1.5,
       boxed: 2.5,
+      crossRealm: 3.5,
+      prototypeOnly: { x: 1 },
       parent: null,
     });
   } finally {
