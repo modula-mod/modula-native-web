@@ -95,6 +95,25 @@ export function createShellBackend(options: ShellBackendOptions) {
     options,
   ) as ShellBackendOptions["getAccessToken"];
   return async (operation: BackendOperation): Promise<unknown> => {
+    // The validated origin only bounds the request if the path starts
+    // one: concatenated unchecked, a path with no leading slash
+    // continues the authority, so ".evil.example/..." names another
+    // host, "@evil.example/..." makes the validated host mere
+    // credentials for it, and ":8443/..." changes the port -- the
+    // bearer would leave for an origin nobody validated. Every path
+    // the session builds starts with "/", and a leading slash ends the
+    // authority, so anything else, a non-string or an unreadable
+    // operation from untyped shell code included, is refused before
+    // the token source is even asked. The path is read once, here.
+    let path: unknown;
+    try {
+      path = operation.path;
+    } catch {
+      throw new BackendFailure("INVALID_BACKEND_REQUEST");
+    }
+    if (typeof path !== "string" || !path.startsWith("/")) {
+      throw new BackendFailure("INVALID_BACKEND_REQUEST");
+    }
     // Only a non-empty string is a token: a truthy boolean, number or
     // object from untyped shell code must not be stringified into the
     // Authorization header, and a source that throws or rejects has
@@ -112,7 +131,7 @@ export function createShellBackend(options: ShellBackendOptions) {
     }
     let res: Awaited<ReturnType<FetchFn>>;
     try {
-      res = await fetchFn(`${origin}${operation.path}`, {
+      res = await fetchFn(`${origin}${path}`, {
         method: operation.method,
         headers: {
           Accept: "application/json",

@@ -3522,3 +3522,57 @@ test("client request non-finite numbers reject locally, never a silent null", as
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("shell backend path cannot move the bearer off the validated origin", async () => {
+  // The API origin is validated as one canonical trustworthy origin, but
+  // the request was that origin with the operation path concatenated
+  // unchecked: a path with no leading slash continues the authority
+  // instead of starting the path, so ".evil.example/..." names another
+  // host, "@evil.example/..." makes the validated host mere credentials
+  // for it, and ":8443/..." changes the port. Every path the session
+  // builds starts with "/", and a leading slash ends the authority, so
+  // anything else -- a non-string from untyped shell code included -- is
+  // refused before the token source is even asked.
+  const urls: string[] = [];
+  let tokenReads = 0;
+  const fetchFn: FetchFn = async (url) => {
+    urls.push(url);
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  };
+  const backend = createShellBackend({
+    fetchFn,
+    getAccessToken: () => (tokenReads += 1, "shell-bearer-token"),
+    apiOrigin: "https://api.example",
+  });
+  for (const path of [
+    ".evil.example/v1/modules",
+    "@evil.example/v1/modules",
+    ":8443/v1/modules",
+    "evil.example/v1/modules",
+    "v1/modules",
+    "\\evil.example/v1/modules",
+    "",
+    42,
+    null,
+    { toString: () => "/v1/modules" },
+  ]) {
+    await assert.rejects(
+      backend({ method: "GET", path: path as unknown as string, body: null }),
+      (error: unknown) =>
+        error instanceof BackendFailure && error.code === "INVALID_BACKEND_REQUEST",
+      String(path),
+    );
+  }
+  assert.deepEqual(urls, []);
+  assert.equal(tokenReads, 0);
+
+  // The shell-built shape is unchanged, query included.
+  const operation = {
+    method: "GET",
+    path: "/v1/modules/digital.modula.diagnostic/records/note?limit=50",
+    body: null,
+  };
+  assert.deepEqual(await backend(operation), { items: [] });
+  assert.deepEqual(urls, ["https://api.example" + operation.path]);
+  assert.equal(tokenReads, 1);
+});
