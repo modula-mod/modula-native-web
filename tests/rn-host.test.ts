@@ -7965,3 +7965,61 @@ test("BridgeSession refuses a ready watchdog limit it cannot honour", async () =
     }
   }
 });
+
+test("an async reply that lands after idle expiry says expired, not revoked", async () => {
+  // handle() names an idle-expired session SESSION_EXPIRED before
+  // dispatch, but the three asynchronous replies -- legacy records,
+  // bridge v1 backend and the share sheet -- collapsed every dead
+  // session into SESSION_REVOKED. A slow answer crossing the idle
+  // limit therefore told the contribution its session had been
+  // revoked (account change, uninstall, teardown) when it had only
+  // expired, so code that re-authenticates or reopens on expiry and
+  // stops for good on revocation made the wrong choice. The reply is
+  // still discarded whole either way.
+  const grants = [...GRANTS, "records.query", "share.host"];
+  const expiring = (during: () => void) => {
+    let now = 1_000_000;
+    const { session } = makeSession({
+      grantedCapabilities: grants,
+      now: () => now,
+      limits: { sessionIdleMs: 1_000 },
+      handlers: {
+        backend: async () => (during(), { items: ["late data"] }),
+        onShare: async () => (during(), true),
+      },
+    });
+    return { session, advance: (ms: number) => void (now += ms) };
+  };
+
+  for (const [action, params] of [
+    ["backend.records.list", { collection: "note" }],
+    ["records.query", { collection: "note" }],
+    ["share.host", { text: "A note" }],
+  ] as const) {
+    // Exactly the idle limit, the same boundary handle() expires on.
+    let advance = (_ms: number) => {};
+    const made = expiring(() => advance(1_000));
+    advance = made.advance;
+    const reply = await made.session.handle(wire(action, params));
+    assert.equal(JSON.parse(reply).error.code, "SESSION_EXPIRED", action);
+    assert.ok(!reply.includes("late data"), action);
+
+    // One millisecond inside it the same slow answer still crosses.
+    let inside = (_ms: number) => {};
+    const live = expiring(() => inside(999));
+    inside = live.advance;
+    assert.equal(JSON.parse(await live.session.handle(wire(action, params))).ok, true, action);
+  }
+
+  // Revocation during the wait is still revocation, even when the
+  // idle limit also passes: the shell ended that session itself.
+  let advance = (_ms: number) => {};
+  let revoke = () => {};
+  const made = expiring(() => (revoke(), advance(1_000)));
+  advance = made.advance;
+  revoke = () => made.session.revoke();
+  assert.equal(
+    await code(made.session.handle(wire("backend.records.list", { collection: "note" }))),
+    "SESSION_REVOKED",
+  );
+});

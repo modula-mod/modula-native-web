@@ -499,7 +499,7 @@ export class BridgeSession {
     return this.live(false) === "ok";
   }
 
-  private live(renew: boolean): "ok" | "expired" | "revoked" {
+  private live(renew: boolean): "ok" | "expired" | "revoked" | "unreadable" {
     if (this.revokedFlag) return "revoked";
     try {
       const isAccountCurrent = this.config.handlers.isAccountCurrent;
@@ -517,13 +517,35 @@ export class BridgeSession {
       return "revoked";
     }
     const now = this.clock();
-    if (now === null || now - this.lastActiveAt >= this.limits.sessionIdleMs) return "expired";
+    // No reading is its own state: before dispatch it expires the
+    // request, but an in-flight reply keeps the pinned revoked wire
+    // (see delivered()). Only a readable clock can prove idle expiry.
+    if (now === null) return "unreadable";
+    if (now - this.lastActiveAt >= this.limits.sessionIdleMs) return "expired";
     if (renew) this.lastActiveAt = now;
     return "ok";
   }
 
   private bounded(wire: string): string {
     return byteLength(wire) <= this.limits.maxReplyBytes ? wire : errorWire("RESPONSE_TOO_LARGE");
+  }
+
+  /** One asynchronous answer on its way out: discarded whole when the
+   *  session died during the wait, named by what can be proved about
+   *  that death. Collapsing every dead session into
+   *  SESSION_REVOKED told a contribution whose slow answer merely
+   *  crossed the idle limit that the shell had revoked it -- account
+   *  change, uninstall, teardown -- so code that reopens on expiry
+   *  and stops for good on revocation made the wrong choice.
+   *  Revocation is checked first, so a session the shell ended stays
+   *  revoked even when the idle limit also passed. An unreadable clock
+   *  (NaN, non-finite, throwing) proves no expiry, so it keeps the
+   *  existing SESSION_REVOKED wire for an in-flight reply. */
+  private delivered(wire: string): string {
+    const state = this.live(false);
+    return state === "ok"
+      ? wire
+      : errorWire(state === "expired" ? "SESSION_EXPIRED" : "SESSION_REVOKED");
   }
 
   /** One wire string in, one reply string out — the exact native shape. */
@@ -552,7 +574,11 @@ export class BridgeSession {
       return errorWire("REQUEST_DENIED");
     }
     const state = this.live(true);
-    if (state !== "ok") return errorWire(state === "expired" ? "SESSION_EXPIRED" : "SESSION_REVOKED");
+    if (state !== "ok") {
+      // Unreadable included: no clock reading admits nothing, under
+      // the same expired wire as before.
+      return errorWire(state === "revoked" ? "SESSION_REVOKED" : "SESSION_EXPIRED");
+    }
 
     const action = value["action"];
     const params = value["params"];
@@ -630,7 +656,7 @@ export class BridgeSession {
       }
       // A reply that arrives after revocation or an account change is
       // discarded, exactly as on iOS.
-      return this.live(false) === "ok" ? wire : errorWire("SESSION_REVOKED");
+      return this.delivered(wire);
     }
     if (action === "navigation.open") {
       const route = parseRoute(params);
@@ -700,7 +726,7 @@ export class BridgeSession {
         } catch (error) {
           wire = errorWire(error instanceof BackendFailure ? error.code : "BACKEND_REQUEST_FAILED");
         }
-        return this.live(false) === "ok" ? wire : errorWire("SESSION_REVOKED");
+        return this.delivered(wire);
       }
       case "settings.own":
         return this.settings(request);
@@ -721,9 +747,7 @@ export class BridgeSession {
         const presented = await handlers.onShare(request.text);
         // A sheet answered after an account change is not this surface's
         // reply any more, exactly like a backend reply.
-        return this.live(false) === "ok"
-          ? replyWire({ presented: presented === true })
-          : errorWire("SESSION_REVOKED");
+        return this.delivered(replyWire({ presented: presented === true }));
       }
       case "diagnostics.log":
         if (handlers.onLog) handlers.onLog(request.level, request.code);
