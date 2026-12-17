@@ -153,12 +153,36 @@ export function createShellBackend(options: ShellBackendOptions) {
     // try and answered NETWORK_UNAVAILABLE although no network was
     // reached. The encoded text itself must be one JSON object, so
     // toJSON runs only once; an empty record is still a body, and
-    // null alone is no body.
+    // null alone is no body. The encoding also refuses a non-finite
+    // number, exactly as the client request already does: plain
+    // JSON.stringify writes NaN and infinity as null at any depth,
+    // so one in an operation from untyped shell code would be sent
+    // as a null nobody chose. The replacer sees each value after
+    // toJSON, and a boxed Number is unboxed by its internal data
+    // through Number.prototype -- whatever realm boxed it, never
+    // any valueOf the box carries -- because stringify would only
+    // unbox it after this replacer ran. An object without that
+    // slot, even one given Number.prototype, keeps its own data; a
+    // large finite number and a real null are unchanged.
     let encodedBody: string | undefined;
     if (requestBody !== null) {
       try {
         if (!isPlainObject(requestBody)) throw new Error();
-        encodedBody = JSON.stringify(requestBody);
+        encodedBody = JSON.stringify(requestBody, (_key, value: unknown) => {
+          let number = typeof value === "number" ? value : undefined;
+          if (number === undefined && typeof value === "object" && value !== null) {
+            try {
+              number = (Number.prototype.valueOf as (this: unknown) => number).call(value);
+            } catch {
+              // No internal Number data: an ordinary object.
+            }
+          }
+          if (number !== undefined) {
+            if (!Number.isFinite(number)) throw new Error();
+            return number;
+          }
+          return value;
+        });
         if (typeof encodedBody !== "string" || !isPlainObject(JSON.parse(encodedBody))) {
           throw new Error();
         }

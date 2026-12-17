@@ -4156,3 +4156,64 @@ test("ready watchdog reports only a live surface that never said ready", async (
     }
   }
 });
+
+test("shell backend body refuses a non-finite number, never a silent null", async () => {
+  // The body was shaped and encoded once before the token, but plain
+  // JSON.stringify writes NaN and infinity as null at any depth, so a
+  // non-finite value in an operation from untyped shell code would be
+  // sent to the backend as a null nobody chose -- exactly what the
+  // client request, the session wire, stored settings and backend
+  // replies already refuse. The encoding refuses it with the other
+  // invalid bodies, before the token source is asked.
+  const calls: { body?: string }[] = [];
+  let tokenReads = 0;
+  const fetchFn = (async (_url: string, init?: { body?: string }) => {
+    calls.push(init ?? {});
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  }) as FetchFn;
+  const backend = createShellBackend({
+    fetchFn,
+    getAccessToken: () => ((tokenReads += 1), "shell-bearer-token"),
+    apiOrigin: "https://api.example",
+  });
+  const path = "/v1/modules/digital.modula.diagnostic/records/note";
+  for (const body of [
+    { data: { count: Number.NaN } },
+    { data: { values: [Number.POSITIVE_INFINITY] } },
+    { data: { count: Number.NEGATIVE_INFINITY } },
+    // Stringify unboxes a boxed Number only after a replacer ran, by
+    // its internal data whatever realm boxed it.
+    { data: { count: new Number(Number.NaN) } },
+    { data: { count: runInNewContext("new Number(Infinity)") } },
+    { toJSON: () => ({ data: { count: Number.NaN } }) },
+  ]) {
+    await assert.rejects(
+      backend({ method: "POST", path, body: body as Record<string, unknown> }),
+      (error: unknown) =>
+        error instanceof BackendFailure && error.code === "INVALID_BACKEND_REQUEST",
+    );
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(tokenReads, 0);
+
+  // A large finite number, a finite boxed number, a real null, and an
+  // ordinary object merely given Number.prototype are unchanged.
+  assert.deepEqual(
+    await backend({
+      method: "POST",
+      path,
+      body: { data: { count: 1e308, ratio: new Number(2.5), note: null } },
+    }),
+    { items: [] },
+  );
+  assert.equal(calls.at(-1)?.body, JSON.stringify({ data: { count: 1e308, ratio: 2.5, note: null } }));
+  assert.deepEqual(
+    await backend({
+      method: "POST",
+      path,
+      body: { data: Object.assign(Object.create(Number.prototype), { count: 1 }) },
+    }),
+    { items: [] },
+  );
+  assert.equal(calls.at(-1)?.body, JSON.stringify({ data: { count: 1 } }));
+});
