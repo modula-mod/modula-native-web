@@ -170,7 +170,10 @@ function recordsQueryOperation(
     for (const field of fields) {
       const value = (filtersValue as Record<string, unknown>)[field];
       if (!isPropertyName(field)) return null;
-      if (typeof value === "string" && value.length > 500) return null;
+      // Query text, so the contract lone-surrogate rule applies here
+      // too: JSON.stringify would escape the lone half into a filter
+      // naming text that is not Unicode, instead of refusing it.
+      if (typeof value === "string" && (value.length > 500 || hasLoneSurrogate(value))) return null;
       if (typeof value === "number" && !Number.isFinite(value)) return null;
       filters.push([field, value]);
     }

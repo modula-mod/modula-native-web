@@ -3399,3 +3399,27 @@ test("shell backend refuses an explicit null API origin, never the default", asy
   assert.deepEqual(await named(operation), { items: [] });
   assert.equal(urls.at(-1), "https://api.example" + operation.path);
 });
+
+test("records.query filter refuses a lone surrogate instead of querying unreal text", () => {
+  // contract.ts: text the shell encodes into a path or query is checked
+  // for a lone surrogate first. The search query already is, but a
+  // string filter was not: JSON.stringify escapes the lone half, so the
+  // shell built a filter naming text that is not Unicode at all and
+  // sent it, instead of the refusal every other malformed filter gets
+  // here. A paired surrogate and a genuine U+FFFD are real text and
+  // stay, as do the non-string scalars.
+  const parse = (params: Record<string, unknown>) => parseBridgeV1Request("records.query", params, v1Context);
+  for (const value of ["\ud800", "\udc00", "a\ud800b", "a\udc00", "\udc00\ud800"]) {
+    assert.equal(parse({ collection: "note", filters: { folder: value } }), null, JSON.stringify(value));
+  }
+  const request = parse({
+    collection: "note",
+    filters: { folder: "café 😀", title: "\ufffd", count: 2, pinned: true, parent: null },
+  });
+  assert.equal(request?.action, "records.query");
+  if (request?.action === "records.query") {
+    assert.ok(request.operation.path.includes("filter.folder=%22caf%C3%A9%20%F0%9F%98%80%22"), request.operation.path);
+    assert.ok(request.operation.path.includes("filter.title=%22%EF%BF%BD%22"), request.operation.path);
+    assert.ok(request.operation.path.includes("filter.count=2"), request.operation.path);
+  }
+});
