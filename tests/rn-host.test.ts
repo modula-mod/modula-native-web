@@ -4217,3 +4217,54 @@ test("shell backend body refuses a non-finite number, never a silent null", asyn
   );
   assert.equal(calls.at(-1)?.body, JSON.stringify({ data: { count: 1 } }));
 });
+
+test("shell backend token a header cannot carry is unauthenticated, never offline", async () => {
+  // Only a non-empty string was required of the token, but an
+  // Authorization header cannot carry every string: fetch throws
+  // building the headers for a NUL, CR or LF, and for any character
+  // above U+00FF, which is no ByteString. That throw landed inside
+  // the fetch try and answered NETWORK_UNAVAILABLE although no
+  // network was reached -- exactly the misreport the closed method
+  // and the GET-with-a-body refusals already removed. A token no
+  // header can spell confirms no session, so it answers the stable
+  // unauthenticated code before fetch is called. No format beyond
+  // what a header can carry is invented: punctuation, a Latin-1
+  // character and an internal space are unchanged.
+  const calls: { headers?: Record<string, string> }[] = [];
+  const fetchFn = (async (_url: string, init?: { headers?: Record<string, string> }) => {
+    calls.push(init ?? {});
+    // The header construction real fetch performs, so a token that
+    // reaches this stub unspellable fails the way fetch itself would.
+    new Headers(init?.headers);
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  }) as FetchFn;
+  const operation = {
+    method: "GET",
+    path: "/v1/modules/digital.modula.diagnostic/records/note",
+    body: null,
+  };
+  for (const token of ["a\0b", "a\rb", "a\nb", "a\r\nb", "a€b", "a😀b", "a\ud800b"]) {
+    const backend = createShellBackend({
+      fetchFn,
+      getAccessToken: () => token,
+      apiOrigin: "https://api.example",
+    });
+    await assert.rejects(
+      backend(operation),
+      (error: unknown) =>
+        error instanceof BackendFailure && error.code === "BACKEND_UNAUTHENTICATED",
+      JSON.stringify(token),
+    );
+  }
+  assert.equal(calls.length, 0);
+
+  for (const token of ["shell-bearer-token", "a.b-c_d~+/=", "tök", "a b"]) {
+    const backend = createShellBackend({
+      fetchFn,
+      getAccessToken: () => token,
+      apiOrigin: "https://api.example",
+    });
+    assert.deepEqual(await backend(operation), { items: [] });
+    assert.equal(calls.at(-1)?.headers?.["Authorization"], `Bearer ${token}`);
+  }
+});

@@ -194,15 +194,21 @@ export function createShellBackend(options: ShellBackendOptions) {
     // object from untyped shell code must not be stringified into the
     // Authorization header, and a source that throws or rejects has
     // confirmed no session, so it answers the same stable code a
-    // signed-out shell does -- shell error text never crosses. No
-    // format is invented for the string itself.
+    // signed-out shell does -- shell error text never crosses. The
+    // string itself must be one a header can carry, and no format
+    // beyond that is invented: fetch throws building the headers for
+    // a NUL, CR or LF, and for any character above U+00FF, which is
+    // no ByteString, so such a token threw inside the fetch try below
+    // and answered NETWORK_UNAVAILABLE although no network was
+    // reached. Punctuation, a Latin-1 character and an internal space
+    // are unchanged.
     let token: unknown;
     try {
       token = await getAccessToken();
     } catch {
       throw new BackendFailure("BACKEND_UNAUTHENTICATED");
     }
-    if (typeof token !== "string" || token === "") {
+    if (typeof token !== "string" || token === "" || /[\u0000\r\n\u0100-\uffff]/.test(token)) {
       throw new BackendFailure("BACKEND_UNAUTHENTICATED");
     }
     let res: Awaited<ReturnType<FetchFn>>;
