@@ -254,6 +254,26 @@ export function createShellBackend(options: ShellBackendOptions) {
     } catch {
       throw new BackendFailure("NETWORK_UNAVAILABLE");
     }
+    // The response fields are read once, guarded, like the operation
+    // above: the fetch and res.json() were guarded but res.ok and
+    // res.status were not, so a null or undefined answer from untyped
+    // shell fetch code, or a throwing getter, escaped as a raw throw
+    // instead of the stable failure every other unusable reply gets.
+    // The status must be the integer a response carries -- a string
+    // was coerced by the 5xx comparison -- and ok is exact true below,
+    // so a truthy non-boolean cannot present a failure as a success.
+    // An unparseable body still lets the status name a real failure.
+    let responseOk: unknown;
+    let responseStatus: unknown;
+    try {
+      responseOk = res.ok;
+      responseStatus = res.status;
+    } catch {
+      throw new BackendFailure("BACKEND_REQUEST_FAILED");
+    }
+    if (typeof responseStatus !== "number" || !Number.isInteger(responseStatus)) {
+      throw new BackendFailure("BACKEND_REQUEST_FAILED");
+    }
     let body: unknown = null;
     try {
       body = await res.json();
@@ -267,8 +287,8 @@ export function createShellBackend(options: ShellBackendOptions) {
     // one. A present data keeps its exact value, null included; extra
     // envelope fields are the server's business, and the status still
     // names a real failure either way.
-    if (!res.ok || !isPlainObject(body) || body["ok"] !== true || !Object.hasOwn(body, "data")) {
-      throw new BackendFailure(codeForStatus(res.status));
+    if (responseOk !== true || !isPlainObject(body) || body["ok"] !== true || !Object.hasOwn(body, "data")) {
+      throw new BackendFailure(codeForStatus(responseStatus));
     }
     return body["data"];
   };

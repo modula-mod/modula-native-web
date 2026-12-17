@@ -4494,3 +4494,39 @@ test("settings and array values JSON cannot carry reject locally, optional field
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("shell backend unreadable response is one stable failure, never a raw throw", async () => {
+  // The fetch itself is guarded and so is res.json(), but res.ok and
+  // res.status were read outside any guard: a null or undefined answer
+  // from untyped shell fetch code, or a throwing ok/status getter,
+  // escaped as a raw TypeError or shell error instead of the stable
+  // BackendFailure every other unusable reply gets. A truthy non-boolean
+  // ok could also present a 500 envelope as a success, and a string
+  // status was coerced by the 5xx comparison. A real response, an
+  // unparseable failure body and an opaque redirect are unchanged.
+  const operation = { method: "GET", path: "/v1/modules/digital.modula.diagnostic/records/note", body: null };
+  const backendFor = (response: unknown) =>
+    createShellBackend({
+      fetchFn: (async () => response) as FetchFn,
+      getAccessToken: () => "t",
+      apiOrigin: "https://api.example",
+    });
+  const fails = async (response: unknown, code: string) =>
+    assert.rejects(
+      () => backendFor(response)(operation),
+      (error: unknown) => error instanceof BackendFailure && error.code === code,
+    );
+  await fails(null, "BACKEND_REQUEST_FAILED");
+  await fails(undefined, "BACKEND_REQUEST_FAILED");
+  await fails({ get ok() { throw new Error("shell detail"); }, status: 200, json: async () => ({ ok: true, data: 1 }) }, "BACKEND_REQUEST_FAILED");
+  await fails({ ok: false, get status() { throw new Error("shell detail"); }, json: async () => null }, "BACKEND_REQUEST_FAILED");
+  await fails({ ok: "false", status: 500, json: async () => ({ ok: true, data: 1 }) }, "BACKEND_UNAVAILABLE");
+  await fails({ ok: false, status: "500", json: async () => null }, "BACKEND_REQUEST_FAILED");
+  await fails({ ok: true, status: 200.5, json: async () => ({ ok: true, data: 1 }) }, "BACKEND_REQUEST_FAILED");
+  assert.deepEqual(
+    await backendFor({ ok: true, status: 201, json: async () => ({ ok: true, data: { items: [] } }) })(operation),
+    { items: [] },
+  );
+  await fails({ ok: false, status: 404, json: async () => { throw new Error("not json"); } }, "BACKEND_NOT_FOUND");
+  await fails({ ok: false, status: 0, json: async () => { throw new Error("opaque"); } }, "BACKEND_REQUEST_FAILED");
+});
