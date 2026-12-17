@@ -245,7 +245,12 @@ export function isPropertyName(value: string): boolean {
   return value !== "constructor" && value !== "prototype" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(value);
 }
 
-export function replyWire(data: unknown = null): string {
+export function replyWire(...args: [data?: unknown]): string {
+  // Omission alone is the host null for an action with no answer data.
+  // A default parameter would also turn an explicit undefined -- a
+  // backend handler that resolved no answer at all -- into that null,
+  // before the dropped-field refusal below could see it.
+  const data = args.length === 0 ? null : args[0];
   const wire = JSON.stringify({ ok: true, data });
   // JSON.stringify throws for a BigInt or a cycle, but it silently
   // drops a function, a symbol, or a value whose toJSON returns one

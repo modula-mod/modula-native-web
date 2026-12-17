@@ -3177,3 +3177,38 @@ test("function.invoke version is exact semver, not dotted text", async () => {
   );
   assert.equal(calls, 0);
 });
+
+test("an explicit undefined backend reply is a failure, never an invented null", async () => {
+  // replyWire refuses a data field JSON silently drops, but its default
+  // parameter ran before that check: a backend handler resolving
+  // undefined was indistinguishable from the host calling replyWire()
+  // for an action whose answer really is null, so an answer that never
+  // arrived crossed as a successful null. The same held for a function
+  // completion whose present output was undefined. Omission alone keeps
+  // the host null; a present null is still an exact answer.
+  const { session } = makeSession({ handlers: { backend: async () => undefined } });
+  assert.equal(
+    await session.handle(wire("backend.records.list", { collection: "note" })),
+    errorWire("BACKEND_REQUEST_FAILED"),
+  );
+  const v1 = makeSession({
+    grantedCapabilities: [...GRANTS, "records.query", "function.invoke"],
+    handlers: { backend: async () => undefined },
+  }).session;
+  assert.equal(
+    await v1.handle(wire("records.query", { collection: "note" })),
+    errorWire("BACKEND_REQUEST_FAILED"),
+  );
+  const completed = makeSession({
+    grantedCapabilities: [...GRANTS, "function.invoke"],
+    handlers: { backend: async () => ({ status: "completed", output: undefined }) },
+  }).session;
+  assert.equal(
+    await completed.handle(wire("function.invoke", { functionId: "create-daily", functionVersion: "1.0.0", input: {} })),
+    errorWire("BACKEND_REQUEST_FAILED"),
+  );
+  assert.equal(replyWire(), '{"ok":true,"data":null}');
+  assert.equal(replyWire(null), '{"ok":true,"data":null}');
+  const honest = makeSession({ handlers: { backend: async () => null } }).session;
+  assert.equal(await honest.handle(wire("backend.records.list", { collection: "note" })), replyWire(null));
+});
