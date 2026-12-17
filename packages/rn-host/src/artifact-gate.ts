@@ -167,7 +167,15 @@ function stringArray(value: unknown, maxLength?: number): string[] | undefined {
   return value.every(isString) ? value : undefined;
 }
 function safePath(value: unknown): value is string {
-  return isString(value) && value.length >= 1 && value.length <= 240 && SAFE_PATH.test(value);
+  // The schema pattern alone admits a "." segment, and bundles/./ios.js
+  // names the same file as bundles/ios.js under a different string: one
+  // file could be inventoried twice with conflicting hashes, or serve
+  // two platforms while the distinct-bundle check saw two paths. Paths
+  // in this gate are canonical, so uniqueness means what it says.
+  return (
+    isString(value) && value.length >= 1 && value.length <= 240 &&
+    SAFE_PATH.test(value) && !value.split("/").includes(".")
+  );
 }
 function extension(path: string): string {
   const name = path.slice(path.lastIndexOf("/") + 1);

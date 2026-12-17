@@ -469,6 +469,27 @@ test("duplicate asset declarations refuse, like every other exact inventory", as
   assert.ok(codes(await validateRnwArtifact(retyped.manifest, retyped.webBytes)).includes("MPS-RN-017"));
 });
 
+test("a dot segment cannot declare one file twice or share a bundle", async () => {
+  // The schema path pattern admits a "." segment, but bundles/./ios.js
+  // and bundles/ios.js name one file. As different strings they passed
+  // the unique-inventory and distinct-bundle checks, so one file could
+  // carry conflicting hashes and serve two platforms at once.
+  const shared = base();
+  const webPath = `${ROOT}/bundles/./ios.js`;
+  const webFile = rn(shared.manifest).files.find(
+    (f: Manifest) => f.path === rn(shared.manifest).bundles.web.path,
+  );
+  webFile.path = webPath;
+  rn(shared.manifest).bundles.web.path = webPath;
+  rn(shared.manifest).files.sort((a: Manifest, b: Manifest) => (a.path < b.path ? -1 : 1));
+  assert.ok(codes(await validateRnwArtifact(shared.manifest, shared.webBytes)).includes("MPS-RN-011"));
+
+  const twice = base();
+  rn(twice.manifest).files.push(fileOf(`${ROOT}/src/./index.tsx`, "different source\n"));
+  rn(twice.manifest).files.sort((a: Manifest, b: Manifest) => (a.path < b.path ? -1 : 1));
+  assert.ok(codes(await validateRnwArtifact(twice.manifest, twice.webBytes)).includes("MPS-RN-011"));
+});
+
 test("the bytes in hand are recomputed: tampered, truncated and swapped refuse", async () => {
   const { manifest, webBytes } = base();
   const tampered = new Uint8Array(webBytes);
