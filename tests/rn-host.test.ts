@@ -6872,3 +6872,147 @@ test("inherited enumerable data fields reject locally instead of crossing lost",
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("boxed primitive fields reject locally instead of crossing lost", async () => {
+  // JSON.stringify unboxes a String, Number or Boolean from its
+  // internal data alone, so an own enumerable field hung on the box --
+  // a note, or a string key past the text itself -- would cross
+  // silently lost while the scalar crossed, with no error either
+  // side. Such a value gets the local ENCODING_FAILED the other
+  // dropped fields already get, keys alone are read so a refused
+  // getter is never run, and nothing is posted. A plain box of each
+  // kind, a field that is not enumerable, an object merely given a
+  // boxed prototype (no internal data, so it keeps its own fields),
+  // and a box whose toJSON honestly spells a scalar are unchanged.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    let getterReads = 0;
+    const guarded = new String("hi");
+    Object.defineProperty(guarded, "note", {
+      enumerable: true,
+      get: () => {
+        getterReads += 1;
+        return "lost";
+      },
+    });
+    const requests: [string, Record<string, unknown>][] = [
+      [
+        "settings.own",
+        { operation: "set", values: { title: Object.assign(new String("hi"), { note: "lost" }) } },
+      ],
+      [
+        "settings.own",
+        { operation: "set", values: { nested: [{ count: Object.assign(new Number(2), { note: "lost" }) }] } },
+      ],
+      [
+        "backend.records.create",
+        {
+          collection: "note",
+          data: { done: Object.assign(new Boolean(true), { note: "lost" }) },
+        },
+      ],
+      [
+        "settings.own",
+        { operation: "set", values: { title: Object.assign(new String("hi"), { "2": "!" }) } },
+      ],
+      ["settings.own", { operation: "set", values: { title: guarded } }],
+      [
+        "settings.own",
+        {
+          operation: "set",
+          values: { title: { toJSON: () => Object.assign(new String("hi"), { note: "lost" }) } },
+        },
+      ],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.equal(getterReads, 0);
+    assert.deepEqual(sent, []);
+
+    const hidden = new String("hi");
+    Object.defineProperty(hidden, "note", { value: "never enumerable" });
+    const impostor = Object.assign(Object.create(String.prototype), { title: "hi" });
+    const spelled = Object.assign(new String("hi"), {
+      note: "lost",
+      toJSON: () => "hi",
+    });
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: {
+          title: new String("hi"),
+          count: new Number(2),
+          done: new Boolean(true),
+          hidden,
+          impostor,
+          spelled,
+        },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      title: "hi",
+      count: 2,
+      done: true,
+      hidden: "hi",
+      impostor: { title: "hi" },
+      spelled: "hi",
+    });
+    assert.equal(getterReads, 0);
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

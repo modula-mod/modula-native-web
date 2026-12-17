@@ -473,6 +473,45 @@ function hasEnumerableSymbolField(value: object): boolean {
   return false;
 }
 
+/** An own enumerable field on a boxed String, Number or Boolean JSON
+ *  would drop -- stringify unboxes each from its internal data alone,
+ *  so a note hung on the box would cross silently lost while the
+ *  scalar crossed. The internal slots are probed directly through
+ *  the prototypes, whatever realm boxed the value, so an object
+ *  merely given one of those prototypes keeps its own data. The one
+ *  field a String box does carry is a canonical index inside the
+ *  text, which is the text itself; a field that is not enumerable
+ *  was never JSON's to carry, and keys alone read no getter, so a
+ *  refused field is never run. */
+function hasDroppedBoxedField(value: object): boolean {
+  let text: string | undefined;
+  try {
+    text = (String.prototype.valueOf as (this: unknown) => string).call(value);
+  } catch {
+    // No internal String data: a Number or Boolean box, or neither.
+  }
+  if (text === undefined) {
+    let boxed = false;
+    for (const valueOf of [Number.prototype.valueOf, Boolean.prototype.valueOf]) {
+      try {
+        (valueOf as (this: unknown) => unknown).call(value);
+        boxed = true;
+        break;
+      } catch {
+        // No internal data of this kind.
+      }
+    }
+    return boxed && Object.keys(value).length > 0;
+  }
+  for (const key of Object.keys(value)) {
+    const index = Number(key);
+    if (!Number.isInteger(index) || index < 0 || index >= text.length || String(index) !== key) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** An inherited enumerable data field JSON would drop -- stringify
  *  writes an object from its own enumerable string keys alone and an
  *  array from its indices alone, so a note a contribution can read
@@ -875,6 +914,22 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                   value !== null &&
                   !Array.isArray(value) &&
                   hasEnumerableSymbolField(value)
+                ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // A field on a boxed primitive refuses the same way, on
+                // any action, at any depth: the replacer sees each value
+                // after toJSON, so a box whose toJSON honestly spells a
+                // scalar has already become that scalar here, and one a
+                // toJSON produces is still seen. Without this a settings
+                // set or record field holding a note beside a boxed
+                // scalar would be stored without the note, with no error
+                // either side.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  !Array.isArray(value) &&
+                  hasDroppedBoxedField(value)
                 ) {
                   throw new Error("The host request could not be encoded");
                 }
