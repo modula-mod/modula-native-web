@@ -4056,3 +4056,44 @@ test("client replies refuse an overflowing number, never Infinity as data", asyn
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("shell backend GET carries no body, refused before the token", async () => {
+  // The method and the body were each checked alone, never together:
+  // every GET the bridge builds has a null body, and fetch itself
+  // refuses a body on a GET, so an operation pairing the two from
+  // untyped shell code threw inside the fetch try and answered
+  // NETWORK_UNAVAILABLE although no network was reached. The pairing
+  // is refused with the other invalid operations, before the token
+  // source is asked; an empty record is still a body.
+  const calls: { method?: string; body?: string }[] = [];
+  let tokenReads = 0;
+  const fetchFn = (async (_url: string, init?: { method?: string; body?: string }) => {
+    calls.push(init ?? {});
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  }) as FetchFn;
+  const backend = createShellBackend({
+    fetchFn,
+    getAccessToken: () => ((tokenReads += 1), "shell-bearer-token"),
+    apiOrigin: "https://api.example",
+  });
+  const path = "/v1/modules/digital.modula.diagnostic/records/note";
+  for (const body of [{}, { data: { title: "note" } }]) {
+    await assert.rejects(
+      backend({ method: "GET", path, body }),
+      (error: unknown) =>
+        error instanceof BackendFailure && error.code === "INVALID_BACKEND_REQUEST",
+    );
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(tokenReads, 0);
+
+  // The shell-built pairings are unchanged: a bodyless GET, and a
+  // record body on every method the bridge sends one with.
+  assert.deepEqual(await backend({ method: "GET", path, body: null }), { items: [] });
+  assert.equal(calls.at(-1)?.body, undefined);
+  for (const method of ["POST", "PATCH", "DELETE"]) {
+    assert.deepEqual(await backend({ method, path, body: {} }), { items: [] });
+    assert.equal(calls.at(-1)?.method, method);
+    assert.equal(calls.at(-1)?.body, "{}");
+  }
+});

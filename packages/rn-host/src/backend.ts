@@ -135,6 +135,16 @@ export function createShellBackend(options: ShellBackendOptions) {
     if (method !== "GET" && method !== "POST" && method !== "PATCH" && method !== "DELETE") {
       throw new BackendFailure("INVALID_BACKEND_REQUEST");
     }
+    // The pairing is checked too, not each field alone: every GET the
+    // bridge builds has a null body, and fetch itself refuses a body
+    // on a GET, so an operation pairing the two from untyped shell
+    // code threw inside the fetch try below and answered
+    // NETWORK_UNAVAILABLE although no network was reached. An empty
+    // record is still a body; the methods the bridge sends a record
+    // with are unchanged.
+    if (method === "GET" && requestBody !== null) {
+      throw new BackendFailure("INVALID_BACKEND_REQUEST");
+    }
     // The body is a record or null, and it is encoded here, before the
     // token: only truthiness was checked, so a falsy body from untyped
     // shell code was silently dropped, a string or array was sent as
