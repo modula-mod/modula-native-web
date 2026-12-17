@@ -352,6 +352,39 @@ function isBlob(value: object): boolean {
   }
 }
 
+/** An Intl formatter, by the internal locale and option data each
+ *  resolvedOptions probes directly whatever realm built it -- never
+ *  instanceof, which is realm-bound, and never a prototype alone, so
+ *  an object merely given one keeps its own data. A formatter kind an
+ *  older engine does not offer cannot be built there either.
+ *  JSON.stringify neither throws for nor carries one: its locale and
+ *  options are not own enumerable properties, so it would cross as an
+ *  empty object, or as only any stray own properties. An array can
+ *  hold no formatter data, so callers spare it the throwing probes. */
+const INTL_RESOLVED_OPTIONS = [
+  Intl.Collator?.prototype.resolvedOptions,
+  Intl.DateTimeFormat?.prototype.resolvedOptions,
+  Intl.DisplayNames?.prototype.resolvedOptions,
+  Intl.ListFormat?.prototype.resolvedOptions,
+  Intl.NumberFormat?.prototype.resolvedOptions,
+  Intl.PluralRules?.prototype.resolvedOptions,
+  Intl.RelativeTimeFormat?.prototype.resolvedOptions,
+  Intl.Segmenter?.prototype.resolvedOptions,
+] as (((this: unknown) => unknown) | undefined)[];
+
+function isIntlFormatter(value: object): boolean {
+  for (const resolvedOptions of INTL_RESOLVED_OPTIONS) {
+    if (!resolvedOptions) continue;
+    try {
+      resolvedOptions.call(value);
+      return true;
+    } catch {
+      // No internal formatter data of this kind.
+    }
+  }
+  return false;
+}
+
 /** A Promise, by the internal state the engine keeps it in --
  *  Promise.prototype.then checks that slot before anything else, so
  *  it probes whatever realm built the Promise, while a plain
@@ -840,6 +873,22 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                   value !== null &&
                   !Array.isArray(value) &&
                   isBlob(value)
+                ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // An Intl formatter refuses the same way, on any
+                // action, at any depth: the replacer sees each value
+                // after toJSON, so one whose toJSON honestly spells
+                // text has already become that text here, and one a
+                // toJSON produces is still seen. Without this a
+                // settings set or record field holding the formatter
+                // itself would be stored emptied, with no error
+                // either side.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  !Array.isArray(value) &&
+                  isIntlFormatter(value)
                 ) {
                   throw new Error("The host request could not be encoded");
                 }
