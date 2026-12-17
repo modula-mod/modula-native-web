@@ -3934,3 +3934,49 @@ test("settings get refuses a stored overflowing number, never a silent null", as
     spelling: "1e999",
   });
 });
+
+test("backend replies refuse an overflowing number, never a silent null", async () => {
+  // The wire and stored settings already refuse one, but a backend
+  // answer did not: res.json() reads 1e999 as Infinity, the governed
+  // media strip passes it through, and JSON.stringify crossed it to
+  // contribution JavaScript as a null nobody chose -- on the legacy
+  // records path, records.query and a completed function output alike.
+  // An answer the host cannot encode honestly is the stable backend
+  // failure an unencodable answer already gets.
+  let answer: unknown;
+  const { session } = makeSession({
+    grantedCapabilities: [...GRANTS, "records.query", "function.invoke"],
+    handlers: { backend: async () => answer },
+  });
+  answer = JSON.parse('{"items":[{"count":1e999}]}');
+  assert.equal(
+    await code(session.handle(wire("backend.records.list", { collection: "note" }))),
+    "BACKEND_REQUEST_FAILED",
+  );
+  answer = JSON.parse('{"items":[{"nested":{"counts":[1,-1e999]}}]}');
+  assert.equal(
+    await code(session.handle(wire("records.query", { collection: "note" }))),
+    "BACKEND_REQUEST_FAILED",
+  );
+  answer = JSON.parse('{"status":"completed","output":{"count":1e999}}');
+  assert.equal(
+    await code(
+      session.handle(
+        wire("function.invoke", {
+          functionId: "create-daily",
+          functionVersion: "1.0.0",
+          input: {},
+        }),
+      ),
+    ),
+    "BACKEND_REQUEST_FAILED",
+  );
+
+  // A large finite number, a real null and the same spelling as a
+  // string still cross whole.
+  answer = JSON.parse('{"big":1e308,"empty":null,"spelling":"1e999"}');
+  assert.deepEqual(
+    JSON.parse(await session.handle(wire("backend.records.list", { collection: "note" }))).data,
+    { big: 1e308, empty: null, spelling: "1e999" },
+  );
+});

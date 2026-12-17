@@ -422,6 +422,24 @@ function hasNonFiniteNumber(value: unknown): boolean {
   return false;
 }
 
+/** One backend answer on its way to contribution JavaScript: the
+ *  governed-media strip, then the same non-finite refusal the wire and
+ *  stored settings already get. res.json() reads an overflowing
+ *  number such as 1e999 as Infinity, and JSON.stringify would cross
+ *  it as a null nobody chose, so an answer the host cannot encode
+ *  honestly throws here and the caller answers the stable backend
+ *  failure an unencodable answer already gets. The check runs after
+ *  the strip, so a value on a governed field that never crosses
+ *  cannot fail the reply; a large finite number and a real null are
+ *  untouched. */
+function backendReplyWire(value: unknown): string {
+  const sanitized = sanitizedForJavaScript(value);
+  if (hasNonFiniteNumber(sanitized)) {
+    throw new Error("The host reply could not be encoded");
+  }
+  return replyWire(sanitized);
+}
+
 export class BridgeSession {
   readonly surfaceToken: string;
   private readonly config: BridgeSessionConfig;
@@ -620,7 +638,7 @@ export class BridgeSession {
         // not cross with its asset or binding ids or its URL through
         // the legacy actions either. Ungoverned fields are unchanged,
         // and an unencodable answer still hits the refusal below.
-        wire = replyWire(sanitizedForJavaScript(await handlers.backend(operation)));
+        wire = backendReplyWire(await handlers.backend(operation));
       } catch (error) {
         wire = errorWire(error instanceof BackendFailure ? error.code : "BACKEND_REQUEST_FAILED");
       }
@@ -688,10 +706,10 @@ export class BridgeSession {
             // answers parsed JSON, so ungoverned values are unchanged.
             const outcome = functionInvokeOutput(value);
             wire = outcome.completed
-              ? replyWire(sanitizedForJavaScript(outcome.output))
+              ? backendReplyWire(outcome.output)
               : errorWire("BACKEND_REQUEST_FAILED");
           } else {
-            wire = replyWire(sanitizedForJavaScript(value));
+            wire = backendReplyWire(value);
           }
         } catch (error) {
           wire = errorWire(error instanceof BackendFailure ? error.code : "BACKEND_REQUEST_FAILED");
