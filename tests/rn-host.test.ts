@@ -3779,3 +3779,89 @@ test("shell backend method is one the bridge builds, refused before the token", 
     assert.equal(calls.at(-1)?.method, method);
   }
 });
+
+test("an overflowing JSON number in the wire is refused, never a silent null", async () => {
+  // The client refuses a non-finite number before posting, but the iframe
+  // is the untrusted side and can post a raw wire string instead:
+  // JSON.parse reads 1e999 as Infinity, and JSON.stringify writes that
+  // back as null, so a settings value, a record field or a function
+  // input nobody chose as null would be stored or sent as one. The
+  // session refuses the request whole, with the code that action's
+  // other invalid params already get, before storage or the backend.
+  const storage = memoryStorage();
+  const operations: { path: string; body: unknown }[] = [];
+  const { session } = makeSession({
+    grantedCapabilities: [...GRANTS, "function.invoke"],
+    handlers: {
+      settingsStorage: storage,
+      backend: async (op) => (
+        operations.push(op),
+        op.path.includes("/functions/") ? { status: "completed", output: null } : { items: [] }
+      ),
+    },
+  });
+  const raw = (action: string, params: string) =>
+    '{"version":"0.1.0","moduleID":"digital.modula.diagnostic","surfaceToken":"' +
+    TOKEN +
+    '","action":"' +
+    action +
+    '","params":' +
+    params +
+    "}";
+  for (const values of ['{"count":1e999}', '{"nested":{"counts":[1,-1e999]}}']) {
+    assert.equal(
+      await code(session.handle(raw("settings.own", '{"operation":"set","values":' + values + "}"))),
+      "INVALID_PAYLOAD",
+      values,
+    );
+  }
+  assert.equal(storage.map.size, 0);
+  assert.equal(
+    await code(
+      session.handle(
+        raw("backend.records.create", '{"collection":"note","data":{"nested":{"counts":[1e999]}}}'),
+      ),
+    ),
+    "INVALID_BACKEND_REQUEST",
+  );
+  assert.equal(
+    await code(
+      session.handle(
+        raw(
+          "function.invoke",
+          '{"functionId":"create-daily","functionVersion":"1.0.0","input":{"count":-1e999}}',
+        ),
+      ),
+    ),
+    "INVALID_BACKEND_REQUEST",
+  );
+  assert.equal(operations.length, 0);
+  assert.equal(
+    await code(session.handle(raw("navigation.open", '{"route":"home","at":1e999}'))),
+    "INVALID_ROUTE",
+  );
+
+  // A large finite number and a real null are unchanged, in storage and
+  // on the way to the backend.
+  assert.deepEqual(
+    JSON.parse(
+      await session.handle(
+        raw("settings.own", '{"operation":"set","values":{"big":1e308,"empty":null}}'),
+      ),
+    ).data,
+    { big: 1e308, empty: null },
+  );
+  assert.deepEqual(JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data, {
+    big: 1e308,
+    empty: null,
+  });
+  assert.equal(
+    JSON.parse(
+      await session.handle(
+        raw("backend.records.create", '{"collection":"note","data":{"big":1e308,"empty":null}}'),
+      ),
+    ).ok,
+    true,
+  );
+  assert.deepEqual(operations.at(-1)?.body, { data: { big: 1e308, empty: null } });
+});

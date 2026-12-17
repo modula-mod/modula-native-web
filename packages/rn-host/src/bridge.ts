@@ -397,6 +397,26 @@ function snapshotBridgeSessionConfig(config: BridgeSessionConfig): BridgeSession
   };
 }
 
+/** JSON.parse reads an overflowing number such as 1e999 as Infinity,
+ *  and JSON.stringify writes that back as null. The client refuses a
+ *  non-finite number before posting, but the iframe can post a raw wire
+ *  string, so the params are checked here too, at any depth: otherwise
+ *  a settings value, a record field or a function input nobody chose
+ *  as null would be stored or sent as one. The params came from
+ *  JSON.parse, so they hold no cycle or getter; the walk is iterative
+ *  so a deeply nested wire cannot exhaust the stack either. A large
+ *  finite number and a real null are untouched. */
+function hasNonFiniteNumber(value: unknown): boolean {
+  const pending: unknown[] = [value];
+  while (pending.length > 0) {
+    const item = pending.pop();
+    if (typeof item === "number" && !Number.isFinite(item)) return true;
+    if (Array.isArray(item)) pending.push(...item);
+    else if (isPlainObject(item)) pending.push(...Object.values(item));
+  }
+  return false;
+}
+
 export class BridgeSession {
   readonly surfaceToken: string;
   private readonly config: BridgeSessionConfig;
@@ -574,6 +594,17 @@ export class BridgeSession {
 
   private async dispatch(action: string, params: Record<string, unknown>): Promise<string> {
     const { handlers } = this.config;
+    // Refused whole, before storage or the backend, with the code that
+    // action's other invalid params already get below.
+    if (hasNonFiniteNumber(params)) {
+      return errorWire(
+        action.startsWith("backend.records.") || BRIDGE_V1_BACKEND_ACTIONS.has(action)
+          ? "INVALID_BACKEND_REQUEST"
+          : action === "navigation.open"
+            ? "INVALID_ROUTE"
+            : "INVALID_PAYLOAD",
+      );
+    }
     if (action.startsWith("backend.records.")) {
       const operation = parseRecordsRequest(action, params, this.config.moduleID, this.config.collections);
       if (!operation || !handlers.backend) return errorWire("INVALID_BACKEND_REQUEST");
