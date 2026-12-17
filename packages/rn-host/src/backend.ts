@@ -142,9 +142,22 @@ export function createShellBackend(options: ShellBackendOptions) {
     // operation. The bridge never builds these raw -- ids are
     // validated, query values go through strictEncode, and only fixed
     // punctuation remains -- so they are refused here, still before
-    // the token. No broader grammar is invented: percent-encoded
-    // values, query strings and dots are unchanged.
-    if (/[#\\\u0000-\u0020\u007f]/.test(path)) {
+    // the token. Whole dot segments are the same hazard in the path
+    // itself: URL parsing collapses "." and ".." -- including the
+    // percent-encoded spellings it treats as dots, in either case --
+    // before the request leaves, so a path naming one module's
+    // records could be sent, bearer token attached, to a different,
+    // shallower path. validID already refuses those ids, so no
+    // shell-built path carries one. No broader grammar is invented:
+    // percent-encoded values, query strings and dots inside a segment
+    // are unchanged.
+    if (
+      /[#\\\u0000-\u0020\u007f]/.test(path) ||
+      path
+        .split("?")[0]
+        .split("/")
+        .some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment))
+    ) {
       throw new BackendFailure("INVALID_BACKEND_REQUEST");
     }
     // The method gets the same closed check: it was passed to the

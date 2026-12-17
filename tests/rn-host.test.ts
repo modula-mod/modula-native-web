@@ -4833,3 +4833,60 @@ test("client context pins only a trustworthy shell origin", async () => {
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("shell backend path refuses whole dot segments URL parsing would collapse", async () => {
+  // The raw-character refusal above left dot segments in place, but URL
+  // parsing does not send those as written either: a whole "." or ".."
+  // segment -- including the percent-encoded spellings the URL parser
+  // treats as dots, in either case -- is collapsed before the request
+  // leaves, so a path naming one module's records could be sent to a
+  // different, shallower path on the validated origin with the bearer
+  // token attached. The bridge never builds one (validID already
+  // refuses "." and ".." ids, and the module, function and version
+  // segments have their own validated shapes), so such a path from
+  // untyped shell code is refused before
+  // the token source is even asked. Only whole path segments refuse:
+  // dotted ids, a three-dot id validID allows, and dots inside the
+  // query string are unchanged.
+  const urls: string[] = [];
+  let tokenReads = 0;
+  const fetchFn: FetchFn = async (url) => {
+    urls.push(url);
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  };
+  const backend = createShellBackend({
+    fetchFn,
+    getAccessToken: () => ((tokenReads += 1), "shell-bearer-token"),
+    apiOrigin: "https://api.example",
+  });
+  for (const path of [
+    "/v1/modules/digital.modula.diagnostic/../finance/records/note",
+    "/v1/modules/./records/note",
+    "/v1/modules/%2e%2e/admin",
+    "/v1/modules/%2E./admin",
+    "/v1/modules/.%2e/admin",
+    "/v1/modules/%2e/records/note",
+    "/v1/modules/digital.modula.diagnostic/records/..",
+    "/v1/modules/digital.modula.diagnostic/records/..?limit=50",
+  ]) {
+    await assert.rejects(
+      backend({ method: "GET", path, body: null }),
+      (error: unknown) =>
+        error instanceof BackendFailure && error.code === "INVALID_BACKEND_REQUEST",
+      path,
+    );
+  }
+  assert.deepEqual(urls, []);
+  assert.equal(tokenReads, 0);
+
+  for (const path of [
+    "/v1/modules/digital.modula.diagnostic/records/note.1",
+    "/v1/modules/a.b/records/...",
+    "/v1/modules/a.b/records/a..b/..c/c..",
+    "/v1/modules/a.b/records/note?q=/../z&filter.title=%2e%2e",
+  ]) {
+    assert.deepEqual(await backend({ method: "GET", path, body: null }), { items: [] });
+    assert.equal(urls.at(-1), "https://api.example" + path);
+  }
+  assert.equal(tokenReads, 4);
+});
