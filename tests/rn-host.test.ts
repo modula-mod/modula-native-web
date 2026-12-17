@@ -4097,3 +4097,62 @@ test("shell backend GET carries no body, refused before the token", async () => 
     assert.equal(calls.at(-1)?.body, "{}");
   }
 });
+
+test("ready watchdog reports only a live surface that never said ready", async () => {
+  // The watchdog checked teardown and ready alone. A session the shell
+  // had already revoked, or whose account was no longer current, is a
+  // dead surface the load listener rightly hands no context, yet the
+  // timer still reported it through onWatchdog as one that never said
+  // ready -- the shell could show a failed-to-load state for a surface
+  // it had itself ended. Only a live unready surface is that failure.
+  const iframe = {
+    title: "",
+    referrerPolicy: "",
+    src: "",
+    style: { cssText: "" },
+    contentWindow: { postMessage: () => {} },
+    setAttribute: () => {},
+    addEventListener: () => {},
+    remove: () => {},
+  };
+  for (const [name, value] of [
+    ["location", { origin: "https://app.modula.digital" }],
+    ["document", { createElement: () => iframe }],
+    ["window", { addEventListener: () => {}, removeEventListener: () => {} }],
+  ] as const) {
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+  try {
+    const fired: string[] = [];
+    const mount = (label: string, session: BridgeSession) =>
+      mountContribution({ appendChild: () => {} } as unknown as HTMLElement, {
+        url: "https://modules.modula.digital/x",
+        session,
+        title: "Diagnostic",
+        readyWatchdogMs: 1,
+        onWatchdog: () => void fired.push(label),
+      });
+    const revoked = makeSession().session;
+    const mounts = [mount("revoked", revoked)];
+    revoked.revoke();
+    let current = true;
+    mounts.push(
+      mount("switched", makeSession({ handlers: { isAccountCurrent: () => current } }).session),
+    );
+    current = false;
+    // Mounted last on the same duration, so its timer firing proves the
+    // two dead surfaces' earlier timers have already run.
+    const live = makeSession().session;
+    mounts.push(mount("live", live));
+    for (let attempt = 0; attempt < 100 && !fired.includes("live"); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.deepEqual(fired, ["live"]);
+    assert.equal(live.isLive(), false);
+    for (const mounted of mounts) mounted.teardown();
+  } finally {
+    for (const name of ["location", "document", "window"]) {
+      Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});

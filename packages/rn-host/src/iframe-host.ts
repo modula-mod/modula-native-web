@@ -245,7 +245,10 @@ export function mountContribution(container: HTMLElement, options: MountOptions)
   });
 
   const watchdog = setTimeout(() => {
-    if (!torn && !session.ready) {
+    // Only a live surface can fail to say ready: one already revoked,
+    // account-switched or idle-expired is dead, and reporting it here
+    // would present a surface the shell itself ended as a load failure.
+    if (!torn && !session.ready && session.isLive()) {
       session.revoke();
       onWatchdog?.();
     }
