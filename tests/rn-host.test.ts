@@ -3865,3 +3865,38 @@ test("an overflowing JSON number in the wire is refused, never a silent null", a
   );
   assert.deepEqual(operations.at(-1)?.body, { data: { big: 1e308, empty: null } });
 });
+
+test("a wide array inside the request limit is walked without spreading it", async () => {
+  // The non-finite walk is iterative for depth, but spreading a wide
+  // array into pending.push(...) passes every element as a call
+  // argument: a records.create wire inside maxRequestBytes holding
+  // 140,000 finite values threw RangeError, which handle reported as
+  // BACKEND_REQUEST_FAILED before the backend was ever called. The
+  // same held for a wide object. Items are pushed in a loop instead,
+  // so a wide overflow gets its honest invalid code and a wide finite
+  // payload reaches the backend unchanged.
+  const operations: { path: string; body: unknown }[] = [];
+  const { session } = makeSession({
+    handlers: {
+      backend: async (op) => (operations.push(op), { items: [] }),
+    },
+  });
+  const raw = (params: string) =>
+    '{"version":"0.1.0","moduleID":"digital.modula.diagnostic","surfaceToken":"' +
+    TOKEN +
+    '","action":"backend.records.create","params":' +
+    params +
+    "}";
+  const overflow =
+    '{"collection":"note","data":{"values":[' + "1,".repeat(139_999) + "1e999]}}";
+  assert.ok(raw(overflow).length < LIMITS.maxRequestBytes);
+  assert.equal(await code(session.handle(raw(overflow))), "INVALID_BACKEND_REQUEST");
+  assert.equal(operations.length, 0);
+
+  const wide = Array.from({ length: 140_000 }, () => 1);
+  const finite = wire("backend.records.create", { collection: "note", data: { values: wide } });
+  assert.ok(finite.length < LIMITS.maxRequestBytes);
+  assert.equal(JSON.parse(await session.handle(finite)).ok, true);
+  assert.equal(operations.length, 1);
+  assert.deepEqual(operations[0]?.body, { data: { values: wide } });
+});

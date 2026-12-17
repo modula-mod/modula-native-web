@@ -404,15 +404,20 @@ function snapshotBridgeSessionConfig(config: BridgeSessionConfig): BridgeSession
  *  a settings value, a record field or a function input nobody chose
  *  as null would be stored or sent as one. The params came from
  *  JSON.parse, so they hold no cycle or getter; the walk is iterative
- *  so a deeply nested wire cannot exhaust the stack either. A large
- *  finite number and a real null are untouched. */
+ *  so a deeply nested wire cannot exhaust the stack either, and items
+ *  are pushed in a loop rather than spread, so a wide array or object
+ *  inside the request limit cannot exhaust it as call arguments. A
+ *  large finite number and a real null are untouched. */
 function hasNonFiniteNumber(value: unknown): boolean {
   const pending: unknown[] = [value];
   while (pending.length > 0) {
     const item = pending.pop();
     if (typeof item === "number" && !Number.isFinite(item)) return true;
-    if (Array.isArray(item)) pending.push(...item);
-    else if (isPlainObject(item)) pending.push(...Object.values(item));
+    if (Array.isArray(item)) {
+      for (const entry of item) pending.push(entry);
+    } else if (isPlainObject(item)) {
+      for (const entry of Object.values(item)) pending.push(entry);
+    }
   }
   return false;
 }
