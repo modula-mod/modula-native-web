@@ -278,6 +278,37 @@ function dateTime(value: object): number | undefined {
   }
 }
 
+/** A URL or its search parameters, by the internal slots the platform
+ *  keeps them in -- the href getter and the parameters stringifier probe
+ *  those slots directly, never instanceof, and never the prototype
+ *  alone, so an object merely given either prototype keeps its own
+ *  data. JSON.stringify neither throws for nor carries search
+ *  parameters: their entries are not own enumerable properties, so
+ *  they would cross as an empty object, or as only any stray own
+ *  properties. An array can hold neither slot, so callers spare it the
+ *  throwing probes. */
+const URL_HREF = Object.getOwnPropertyDescriptor(URL.prototype, "href")?.get;
+const SEARCH_PARAMS_TO_STRING = URLSearchParams.prototype.toString as (
+  this: unknown,
+) => string;
+
+function isUrlOrSearchParams(value: object): boolean {
+  if (URL_HREF) {
+    try {
+      URL_HREF.call(value);
+      return true;
+    } catch {
+      // No internal URL data.
+    }
+  }
+  try {
+    SEARCH_PARAMS_TO_STRING.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The origin a context may pin: the same trustworthy origin the shell
  *  side requires of itself for the contribution CSP -- https, or http
  *  only on loopback for development. A browser serialises an origin
@@ -511,6 +542,23 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
                   value !== null &&
                   !Array.isArray(value) &&
                   dateTime(value) !== undefined
+                ) {
+                  throw new Error("The host request could not be encoded");
+                }
+                // A URL or its search parameters refuse the same way,
+                // on any action, at any depth: the replacer sees each
+                // value after toJSON, so an ordinary URL has already
+                // become its address text here and parameters whose
+                // toJSON honestly spells text that text, while one a
+                // toJSON produces, a URL with no callable toJSON, and
+                // bare parameters are still seen. Without this a
+                // settings set or record field holding a query would
+                // be stored emptied, with no error either side.
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  !Array.isArray(value) &&
+                  isUrlOrSearchParams(value)
                 ) {
                   throw new Error("The host request could not be encoded");
                 }

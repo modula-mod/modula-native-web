@@ -5727,3 +5727,109 @@ test("invalid and unspelled Date request values reject locally instead of crossi
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("URL and URLSearchParams request values reject locally instead of crossing empty", async () => {
+  // JSON.stringify never carries URLSearchParams entries: they are not
+  // own enumerable properties, so a settings or record query would be
+  // stored as an empty object, or as only stray own properties, with
+  // no error either side. A URL object that reaches the replacer
+  // itself -- one a toJSON produced, or one with no callable toJSON
+  // -- is just as lossy, its address never spelled. Both get the
+  // local ENCODING_FAILED every other value JSON cannot carry already
+  // gets, and nothing is posted. An ordinary URL still crosses as its
+  // address text, objects merely given either prototype keep their
+  // own data, and search parameters whose toJSON honestly spells text
+  // cross as that text.
+  let listener: ((event: unknown) => void) | undefined;
+  const sent: unknown[] = [];
+  const ports: MessagePort[] = [];
+  const parent = {
+    postMessage: (wire: unknown, _origin: unknown, transferred: MessagePort[]) => {
+      sent.push(wire);
+      const port = transferred[0];
+      if (!port) throw new Error("request carried no reply port");
+      ports.push(port);
+      port.postMessage(replyWire());
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connecting = connectToHost();
+    if (!listener) throw new Error("client never listened for its context");
+    listener({
+      source: parent,
+      origin: "https://shell.example",
+      data: {
+        type: "modula.host.context",
+        context: {
+          surfaceToken: TOKEN,
+          moduleID: "digital.modula.diagnostic",
+          bridgeVersion: "0.1.0",
+          environment: {
+            colorScheme: "dark",
+            oled: false,
+            accent: "#2f6fed",
+            reduceMotion: false,
+            textScale: 1,
+          },
+          userID: null,
+          signedIn: true,
+          initialPath: null,
+        },
+      },
+    });
+    const host = await connecting;
+    const requests: [string, Record<string, unknown>][] = [
+      ["settings.own", { operation: "set", values: { query: new URLSearchParams("a=1") } }],
+      ["settings.own", { operation: "set", values: { nested: [{ query: new URLSearchParams("a=1") }] } }],
+      ["backend.records.create", { collection: "note", data: { query: new URLSearchParams("a=1") } }],
+      ["settings.own", { operation: "set", values: { query: Object.assign(new URLSearchParams("a=1"), { note: "stray" }) } }],
+      ["settings.own", { operation: "set", values: { query: new URLSearchParams() } }],
+      ["settings.own", { operation: "set", values: { query: { toJSON: () => new URLSearchParams("a=1") } } }],
+      ["settings.own", { operation: "set", values: { link: { toJSON: () => new URL("https://example.com/a") } } }],
+      ["settings.own", { operation: "set", values: { link: Object.defineProperty(new URL("https://example.com/a"), "toJSON", { value: undefined }) } }],
+    ];
+    for (const [action, params] of requests) {
+      await assert.rejects(
+        host.request(action as never, params),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.deepEqual(sent, []);
+
+    const impostors = {
+      link: Object.assign(
+        Object.defineProperty(Object.create(URL.prototype), "toJSON", { value: undefined }),
+        { note: "link" },
+      ),
+      query: Object.assign(Object.create(URLSearchParams.prototype), { note: "query" }),
+    };
+    const spelled = Object.assign(new URLSearchParams("a=1"), { toJSON: () => "a=1" });
+    assert.equal(
+      await host.request("settings.own", {
+        operation: "set",
+        values: { link: new URL("https://example.com/a"), impostors, spelled },
+      }),
+      null,
+    );
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0] as string).params.values, {
+      link: "https://example.com/a",
+      impostors: { link: { note: "link" }, query: { note: "query" } },
+      spelled: "a=1",
+    });
+  } finally {
+    for (const port of ports) port.close();
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
