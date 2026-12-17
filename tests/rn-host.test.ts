@@ -3004,3 +3004,54 @@ test("share.host refuses a lone surrogate instead of presenting replacement text
   );
   assert.deepEqual(presented, ["café 😀", "\ufffd"]);
 });
+
+test("BridgeSession refuses a lone-surrogate account scope when settings storage is supplied", async () => {
+  // accountScope is checked only as a string, but the session's own use
+  // of it is encodeURIComponent in the settings key, which throws a
+  // URIError for a lone surrogate. With settings storage supplied,
+  // such a scope therefore passed construction and then failed every
+  // settings operation as a generic backend failure, instead of
+  // failing closed here naming the field, as the rest of the config
+  // does. Without storage the key is never built (settings answers
+  // unsupported first), so that session still constructs and works.
+  // No format is invented beyond that:
+  // an empty scope, colons, percent text, a paired surrogate and a
+  // genuine U+FFFD all still work, and scopes that merely look alike
+  // once encoded keep separate settings.
+  for (const accountScope of ["\ud800", "\udc00", "a\ud800b", "a\udc00", "\udc00\ud800"]) {
+    assert.throws(
+      () => makeSession({ accountScope }),
+      { message: "Invalid BridgeSession config: accountScope" },
+      JSON.stringify(accountScope),
+    );
+  }
+
+  const storage = memoryStorage();
+  const scopes = ["", "a:b", "a%3Ab", "account-😀", "\ufffd"];
+  const sessions = scopes.map(
+    (accountScope) => makeSession({ accountScope, handlers: { settingsStorage: storage } }).session,
+  );
+  for (const [index, session] of sessions.entries()) {
+    assert.deepEqual(
+      JSON.parse(
+        await session.handle(wire("settings.own", { operation: "set", values: { scope: index } })),
+      ).data,
+      { scope: index },
+    );
+  }
+  for (const [index, session] of sessions.entries()) {
+    assert.deepEqual(
+      JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data,
+      { scope: index },
+      JSON.stringify(scopes[index]),
+    );
+  }
+  assert.equal(storage.map.size, scopes.length);
+
+  const noSettings = makeSession({ accountScope: "\ud800", handlers: {} }).session;
+  assert.equal(JSON.parse(await noSettings.handle(wire("diagnostics.ready"))).ok, true);
+  assert.equal(
+    await code(noSettings.handle(wire("settings.own", { operation: "get" }))),
+    "UNSUPPORTED_ACTION",
+  );
+});

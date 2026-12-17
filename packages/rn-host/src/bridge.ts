@@ -227,8 +227,14 @@ export function parseRoute(params: Record<string, unknown>): HostRoute | null {
  *  stricter v1 record-type rule is not imposed here because the legacy
  *  path accepts more. Capabilities are strings only — an unknown or
  *  unsupported grant must still answer UNSUPPORTED_ACTION, not stop a
- *  mount — and accountScope, userID and initialPath carry no format
- *  beyond their types. Limit overrides must name a real limit and be
+ *  mount — and userID and initialPath carry no format beyond their
+ *  types. accountScope carries none either, beyond one case: when
+ *  settings storage is supplied it must be a string this session's
+ *  own settings key can encode, because encodeURIComponent throws
+ *  for a lone surrogate, so that scope would pass here and then fail
+ *  every settings operation as a generic backend failure. Without
+ *  storage the key is never built, so nothing is newly refused.
+ *  Limit overrides must name a real limit and be
  *  finite, since NaN or infinity would silently disable a comparison;
  *  no bounds are invented for them. Extra config or handler properties
  *  are structural and never sent, so they are left alone; the
@@ -287,6 +293,9 @@ function validateBridgeSessionConfig(value: unknown): asserts value is BridgeSes
       ["read", "write", "remove"].some((field) => typeof storage[field] !== "function"))
   ) {
     invalid("handlers.settingsStorage");
+  }
+  if (storage !== undefined && hasLoneSurrogate(value["accountScope"] as string)) {
+    invalid("accountScope");
   }
   const surfaceToken = value["surfaceToken"];
   if (
