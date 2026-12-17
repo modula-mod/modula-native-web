@@ -275,16 +275,22 @@ export function replyWire(...args: [data?: unknown]): string {
   // backend handler that resolved no answer at all -- into that null,
   // before the dropped-field refusal below could see it.
   const data = args.length === 0 ? null : args[0];
-  const wire = JSON.stringify({ ok: true, data });
   // JSON.stringify throws for a BigInt or a cycle, but it silently
-  // drops a function, a symbol, or a value whose toJSON returns one
-  // of those, which would emit a success wire carrying no data at
-  // all -- not the exact {ok:true,data} this host speaks. A dropped
-  // data field is exactly this string and nothing else can produce
-  // it, so refuse it the same way an unencodable value already
-  // fails: the session answers one stable error wire.
-  if (wire === '{"ok":true}') throw new Error("The host reply could not be encoded");
-  return wire;
+  // drops an undefined, a function, a symbol, or a value whose toJSON
+  // returns one of those -- at the top level a success wire carrying
+  // no data at all, and inside a backend answer a record field the
+  // host was given -- and writes one in an array, a hole included, as
+  // a null nobody chose. The replacer sees every value, after toJSON,
+  // so it refuses them here, exactly as the shell backend body
+  // encoding already does; the session answers one stable error wire.
+  // Every reply the host builds itself carries only JSON values, and a
+  // real null is unchanged.
+  return JSON.stringify({ ok: true, data }, (_key, value: unknown) => {
+    if (value === undefined || typeof value === "function" || typeof value === "symbol") {
+      throw new Error("The host reply could not be encoded");
+    }
+    return value;
+  });
 }
 
 export function errorWire(code: HostErrorCode): string {

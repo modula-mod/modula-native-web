@@ -4890,3 +4890,65 @@ test("shell backend path refuses whole dot segments URL parsing would collapse",
   }
   assert.equal(tokenReads, 4);
 });
+
+test("backend replies refuse nested values JSON cannot carry, never dropped or nulled", async () => {
+  // replyWire refused only a dropped top-level data field. Inside a
+  // backend answer, JSON.stringify still silently dropped an undefined,
+  // function or symbol field -- a record field an untyped shell backend
+  // failed to produce included -- and wrote one in an array, a hole
+  // included, as a null nobody chose, so the contribution received a
+  // successful answer different from the one the host was given. The
+  // shell backend body and the client request already refuse these
+  // values; a reply gets the same stable backend failure an unencodable
+  // answer already gets. The check is in the encoding, after the
+  // governed-media strip, so a value on a stripped field cannot fail a
+  // reply it never crosses in, and a real null is unchanged.
+  let answer: unknown;
+  const { session } = makeSession({
+    grantedCapabilities: [...GRANTS, "records.query", "function.invoke"],
+    handlers: { backend: async () => answer },
+  });
+  for (const value of [
+    { items: [{ id: "r1", title: undefined }] },
+    { items: [{ id: "r1", title: () => "Chapter" }] },
+    { items: [{ id: "r1", title: Symbol("title") }] },
+    { items: [undefined] },
+    { items: new Array(1) },
+    { items: [{ id: "r1", title: { toJSON: () => undefined } }] },
+  ]) {
+    answer = value;
+    assert.equal(
+      await session.handle(wire("backend.records.list", { collection: "note" })),
+      errorWire("BACKEND_REQUEST_FAILED"),
+    );
+  }
+  answer = { items: [{ id: "r1", nested: { count: undefined } }] };
+  assert.equal(
+    await session.handle(wire("records.query", { collection: "note" })),
+    errorWire("BACKEND_REQUEST_FAILED"),
+  );
+  answer = { status: "completed", output: { count: undefined } };
+  assert.equal(
+    await session.handle(
+      wire("function.invoke", {
+        functionId: "create-daily",
+        functionVersion: "1.0.0",
+        input: {},
+      }),
+    ),
+    errorWire("BACKEND_REQUEST_FAILED"),
+  );
+
+  answer = {
+    items: [{
+      id: "r1",
+      empty: null,
+      media: [{ assetId: undefined, role: "cover", caption: null }],
+    }],
+  };
+  assert.deepEqual(
+    JSON.parse(await session.handle(wire("backend.records.list", { collection: "note" }))).data,
+    { items: [{ id: "r1", empty: null, media: [{ role: "cover", caption: null }] }] },
+  );
+  assert.equal(replyWire(), '{"ok":true,"data":null}');
+});
