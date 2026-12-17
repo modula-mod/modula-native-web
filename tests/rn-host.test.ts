@@ -4375,16 +4375,19 @@ test("shell backend body values JSON cannot carry are refused, never dropped or 
   assert.equal(calls.at(-1)?.body, JSON.stringify(honest));
 });
 
-test("client request values JSON cannot carry reject locally, never dropped or nulled", async () => {
+test("settings and array values JSON cannot carry reject locally, optional fields omit", async () => {
   // The params object itself and a non-finite number inside it are
-  // already refused, but the other values JSON cannot carry were not:
-  // stringify silently drops an undefined, function or symbol field --
-  // so a settings set whose one value the contribution failed to
+  // already refused, but the other values JSON cannot carry were not
+  // where losing one changes the request: stringify silently drops an
+  // undefined, function or symbol field inside a settings values
+  // object -- so a set whose one value the contribution failed to
   // produce crossed as an empty object and replaced the stored
   // settings with it -- and writes one in an array, a hole included,
   // as a null nobody chose. Each gets the local ENCODING_FAILED every
   // other unencodable request gets, and nothing is posted to the
-  // shell. A real null and every other JSON value are unchanged.
+  // shell. An undefined optional object field still encodes exactly
+  // as omission, and a real null and every other JSON value are
+  // unchanged.
   let listener: ((event: unknown) => void) | undefined;
   const sent: unknown[] = [];
   const ports: MessagePort[] = [];
@@ -4440,6 +4443,52 @@ test("client request values JSON cannot carry reject locally, never dropped or n
     assert.equal(await host.request("settings.own", { operation: "set", values: honest }), null);
     assert.equal(sent.length, 1);
     assert.deepEqual(JSON.parse(sent[0] as string).params.values, honest);
+
+    // The refusal is scoped to that danger, not every undefined object
+    // field: optional request fields built from optional state still
+    // encode exactly as omission, the wire the host already accepted.
+    assert.equal(
+      await host.request("records.query", {
+        collection: "notes",
+        recordState: undefined,
+        limit: undefined,
+        sort: undefined,
+        direction: undefined,
+        filters: undefined,
+        mediaRoles: undefined,
+        continueWatching: undefined,
+        query: undefined,
+        cursor: undefined,
+      }),
+      null,
+    );
+    assert.equal(await host.request("records.query", { collection: "notes" }), null);
+    assert.equal(sent[1], sent[2]);
+    assert.equal(
+      await host.request("backend.records.list", {
+        collection: "notes",
+        cursor: undefined,
+        query: undefined,
+        sort: undefined,
+        direction: undefined,
+      }),
+      null,
+    );
+    assert.equal(await host.request("backend.records.list", { collection: "notes" }), null);
+    assert.equal(sent[3], sent[4]);
+
+    // Array entries refuse on any action, not only in settings: one
+    // would otherwise cross as a null nobody chose.
+    for (const mediaRoles of [[undefined], [() => "cover"], [Symbol("cover")], sparse]) {
+      await assert.rejects(
+        host.request("records.query", { collection: "notes", mediaRoles }),
+        (error: unknown) =>
+          error instanceof HostError &&
+          error.code === "ENCODING_FAILED" &&
+          error.message === "The host request could not be encoded.",
+      );
+    }
+    assert.equal(sent.length, 5);
   } finally {
     for (const port of ports) port.close();
     Reflect.deleteProperty(globalThis, "window");

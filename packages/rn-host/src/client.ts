@@ -201,14 +201,23 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
           // posted to the shell, and the raw encoding error is dropped.
           let wire: string;
           try {
+            const envelope = {
+              version: BRIDGE_VERSION,
+              surfaceToken: context.surfaceToken,
+              moduleID: context.moduleID,
+              action,
+              params,
+            };
+            // What the wire itself carries, learned in the replacer
+            // below as stringify reaches it (action before params, in
+            // envelope order), plus every container inside a settings
+            // values object, so the refusal there can stay scoped to
+            // it at any depth.
+            let encodedAction: unknown;
+            let encodedParams: object | undefined;
+            const settingsContainers = new WeakSet<object>();
             wire = JSON.stringify(
-              {
-                version: BRIDGE_VERSION,
-                surfaceToken: context.surfaceToken,
-                moduleID: context.moduleID,
-                action,
-                params,
-              },
+              envelope,
               // JSON.stringify writes NaN and infinity as null, at any
               // depth, so a numeric settings or record value would cross
               // -- and could be stored -- as a null nobody chose. The
@@ -224,17 +233,66 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
               // object without the slot, even one given
               // Number.prototype, is no number and keeps its own data.
               // Finite numbers, boxed or not, and a real null are
-              // unchanged. The other values JSON cannot carry get
-              // the same refusal: stringify silently drops an
-              // undefined, function or symbol field -- a settings
-              // set whose one value was never produced would cross
-              // as an empty object and replace the stored settings
-              // with it -- and writes one in an array, a hole
-              // included, as a null nobody chose. The replacer sees
-              // every one, after toJSON, so it refuses them here.
-              (_key, value: unknown) => {
-                if (value === undefined || typeof value === "function" || typeof value === "symbol") {
+              // unchanged. The other values JSON cannot carry refuse
+              // only where losing one changes the request: stringify
+              // writes an undefined, function or symbol array entry,
+              // a hole included, as a null nobody chose, and silently
+              // drops one inside a settings values object -- a set
+              // whose one value was never produced would cross as an
+              // empty object and replace the stored settings with it.
+              // An undefined object field anywhere else still encodes
+              // exactly as omission, as it always has: optional
+              // records.query or backend.records.list fields built
+              // from optional state are the ordinary case, and the
+              // host accepts that wire. The replacer sees each value
+              // after toJSON, with its holder, so the settings scope
+              // is the values object the wire carries for a
+              // settings.own action -- only a set carries one, the
+              // host denies it on any other operation -- however
+              // toJSON produced either; a boxed action string is
+              // unboxed by its internal String data, as stringify
+              // itself would unbox it.
+              function (this: unknown, key, value: unknown) {
+                const holder = this;
+                if (holder === envelope && key === "action") {
+                  encodedAction = value;
+                  if (typeof value === "object" && value !== null) {
+                    try {
+                      encodedAction = (String.prototype.valueOf as (this: unknown) => string).call(
+                        value,
+                      );
+                    } catch {
+                      // No internal String data: not a boxed action.
+                    }
+                  }
+                }
+                if (
+                  holder === envelope &&
+                  key === "params" &&
+                  typeof value === "object" &&
+                  value !== null
+                ) {
+                  encodedParams = value;
+                }
+                const inSettings =
+                  typeof holder === "object" && holder !== null && settingsContainers.has(holder);
+                if (
+                  (value === undefined ||
+                    typeof value === "function" ||
+                    typeof value === "symbol") &&
+                  (Array.isArray(holder) || inSettings)
+                ) {
                   throw new Error("The host request could not be encoded");
+                }
+                if (
+                  typeof value === "object" &&
+                  value !== null &&
+                  (inSettings ||
+                    (encodedAction === "settings.own" &&
+                      holder === encodedParams &&
+                      key === "values"))
+                ) {
+                  settingsContainers.add(value);
                 }
                 let number = typeof value === "number" ? value : undefined;
                 if (number === undefined && typeof value === "object" && value !== null) {
