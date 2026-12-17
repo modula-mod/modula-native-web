@@ -104,10 +104,21 @@ export function createShellBackend(options: ShellBackendOptions) {
     // the session builds starts with "/", and a leading slash ends the
     // authority, so anything else, a non-string or an unreadable
     // operation from untyped shell code included, is refused before
-    // the token source is even asked. The path is read once, here.
+    // the token source is even asked. The path is read once, here,
+    // and the method and body with it: the body was read three times
+    // -- once to decide the Content-Type, once to decide whether a
+    // body exists, and once to encode it -- so a body getter that
+    // changed its answer could send a JSON body with no Content-Type,
+    // or a different body than the one checked, and an unreadable
+    // method or body answered NETWORK_UNAVAILABLE although no network
+    // was reached. One reading of each field is the operation.
     let path: unknown;
+    let method: BackendOperation["method"];
+    let requestBody: BackendOperation["body"];
     try {
       path = operation.path;
+      method = operation.method;
+      requestBody = operation.body;
     } catch {
       throw new BackendFailure("INVALID_BACKEND_REQUEST");
     }
@@ -132,13 +143,13 @@ export function createShellBackend(options: ShellBackendOptions) {
     let res: Awaited<ReturnType<FetchFn>>;
     try {
       res = await fetchFn(`${origin}${path}`, {
-        method: operation.method,
+        method,
         headers: {
           Accept: "application/json",
           Authorization: `Bearer ${token}`,
-          ...(operation.body ? { "Content-Type": "application/json" } : {}),
+          ...(requestBody ? { "Content-Type": "application/json" } : {}),
         },
-        ...(operation.body ? { body: JSON.stringify(operation.body) } : {}),
+        ...(requestBody ? { body: JSON.stringify(requestBody) } : {}),
       });
     } catch {
       throw new BackendFailure("NETWORK_UNAVAILABLE");

@@ -3576,3 +3576,100 @@ test("shell backend path cannot move the bearer off the validated origin", async
   assert.deepEqual(urls, ["https://api.example" + operation.path]);
   assert.equal(tokenReads, 1);
 });
+
+test("shell backend reads one operation body, never a different one than it checked", async () => {
+  // The path is read once, but the body was read three times: once to
+  // decide the Content-Type, once to decide whether a body exists, and
+  // once to encode it. An operation whose body getter changes its
+  // answer -- the same getter hazard BridgeSession config snapshotting
+  // already closes -- could therefore send a JSON body with no
+  // Content-Type, or send a different body than the one checked, and
+  // an unreadable method or body escaped as NETWORK_UNAVAILABLE after
+  // the token source had been asked, although no network was reached.
+  // One reading of each field, before the token, is the operation.
+  const calls: { method?: string; headers?: Record<string, string>; body?: string }[] = [];
+  let tokenReads = 0;
+  const fetchFn = (async (
+    _url: string,
+    init?: { method?: string; headers?: Record<string, string>; body?: string },
+  ) => {
+    calls.push(init ?? {});
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { items: [] } }) };
+  }) as FetchFn;
+  const backend = createShellBackend({
+    fetchFn,
+    getAccessToken: () => ((tokenReads += 1), "shell-bearer-token"),
+    apiOrigin: "https://api.example",
+  });
+  const path = "/v1/modules/digital.modula.diagnostic/records/note";
+
+  let nullFirstReads = 0;
+  assert.deepEqual(
+    await backend({
+      method: "POST",
+      path,
+      get body() {
+        nullFirstReads += 1;
+        return nullFirstReads === 1 ? null : { data: { title: "sent anyway" } };
+      },
+    }),
+    { items: [] },
+  );
+  assert.equal(nullFirstReads, 1);
+  assert.equal(calls.at(-1)?.body, undefined);
+  assert.equal(calls.at(-1)?.headers?.["Content-Type"], undefined);
+
+  let swappedReads = 0;
+  assert.deepEqual(
+    await backend({
+      method: "POST",
+      path,
+      get body() {
+        swappedReads += 1;
+        return { data: { title: swappedReads === 1 ? "first" : "swapped" } };
+      },
+    }),
+    { items: [] },
+  );
+  assert.equal(swappedReads, 1);
+  assert.equal(calls.at(-1)?.headers?.["Content-Type"], "application/json");
+  assert.equal(calls.at(-1)?.body, JSON.stringify({ data: { title: "first" } }));
+
+  const callsBefore = calls.length;
+  const tokensBefore = tokenReads;
+  for (const operation of [
+    {
+      method: "POST",
+      path,
+      get body(): Record<string, unknown> | null {
+        throw new Error("shell detail that must not cross");
+      },
+    },
+    {
+      get method(): string {
+        throw new Error("shell detail that must not cross");
+      },
+      path,
+      body: null,
+    },
+  ]) {
+    await assert.rejects(
+      backend(operation),
+      (error: unknown) =>
+        error instanceof BackendFailure && error.code === "INVALID_BACKEND_REQUEST",
+    );
+  }
+  assert.equal(calls.length, callsBefore);
+  assert.equal(tokenReads, tokensBefore);
+
+  // The shell-built shapes are unchanged, body and no body alike.
+  assert.deepEqual(await backend({ method: "POST", path, body: { data: { title: "note" } } }), {
+    items: [],
+  });
+  assert.equal(calls.at(-1)?.method, "POST");
+  assert.equal(calls.at(-1)?.headers?.["Content-Type"], "application/json");
+  assert.equal(calls.at(-1)?.body, JSON.stringify({ data: { title: "note" } }));
+  assert.deepEqual(await backend({ method: "GET", path, body: null }), { items: [] });
+  assert.equal(calls.at(-1)?.body, undefined);
+  assert.equal(calls.at(-1)?.headers?.["Content-Type"], undefined);
+});
