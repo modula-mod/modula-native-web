@@ -144,6 +144,27 @@ function parseReply(value: unknown): HostReply | null {
   return { ok: false, error: { code: code as HostErrorCode, message } };
 }
 
+/** The origin a context may pin: the same trustworthy origin the shell
+ *  side requires of itself for the contribution CSP -- https, or http
+ *  only on loopback for development. A browser serialises an origin
+ *  canonically, so anything whose parsed origin differs (a path, a
+ *  default port spelled out, an opaque or unparseable value) is not
+ *  one either. */
+function trustworthyShellOrigin(origin: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (url.origin !== origin) return false;
+  if (url.protocol === "https:") return true;
+  return (
+    url.protocol === "http:" &&
+    (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]")
+  );
+}
+
 /** Wait for the shell's context, pinning the shell origin from that first
  *  message. In production the document's frame-ancestors header is what
  *  guarantees only the real shell can embed — and therefore speak — first. */
@@ -185,7 +206,7 @@ export function connectToHost(options: { timeoutMs?: number } = {}): Promise<Hos
     }, timeoutMs);
 
     const onMessage = (event: MessageEvent) => {
-      if (event.source !== window.parent || event.origin === "null") return;
+      if (event.source !== window.parent || !trustworthyShellOrigin(event.origin)) return;
       const context = parseContext(event.data);
       if (!context) return;
       clearTimeout(timer);

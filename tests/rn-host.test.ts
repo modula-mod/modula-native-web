@@ -4779,3 +4779,57 @@ test("client requests keep the validated surface identity if the exposed context
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("client context pins only a trustworthy shell origin", async () => {
+  // The shell side already refuses a plain-http non-loopback origin when
+  // it builds the contribution CSP, but the client pinned any non-null
+  // parent origin that delivered a well-shaped context. A context from
+  // an origin this host could never legitimately run on therefore
+  // connected and received every later request. It now leaves the
+  // client waiting, exactly like a malformed context; https and http
+  // loopback development origins are unchanged.
+  let listener: ((event: unknown) => void) | undefined;
+  const parent = { postMessage: () => {} };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      parent,
+      addEventListener: (_type: string, fn: (event: unknown) => void) => void (listener = fn),
+      removeEventListener: () => void (listener = undefined),
+    },
+  });
+  try {
+    const connect = async (deliveries: [string, string][]) => {
+      const connecting = connectToHost();
+      if (!listener) throw new Error("client never listened for its context");
+      const onMessage = listener;
+      for (const [origin, moduleID] of deliveries) {
+        onMessage({
+          source: parent,
+          origin,
+          data: {
+            type: "modula.host.context",
+            context: makeSession({ moduleID }).session.context(),
+          },
+        });
+      }
+      return (await connecting).context.moduleID;
+    };
+
+    assert.equal(
+      await connect([
+        ["http://shell.example", "digital.modula.foreign"],
+        ["file://", "digital.modula.foreign"],
+        ["https://shell.example/path", "digital.modula.foreign"],
+        ["not an origin", "digital.modula.foreign"],
+        ["https://shell.example", "digital.modula.diagnostic"],
+      ]),
+      "digital.modula.diagnostic",
+    );
+    for (const origin of ["http://localhost:5173", "http://127.0.0.1:5173", "http://[::1]:5173"]) {
+      assert.equal(await connect([[origin, "digital.modula.diagnostic"]]), "digital.modula.diagnostic", origin);
+    }
+  } finally {
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
