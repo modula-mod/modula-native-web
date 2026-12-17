@@ -3304,3 +3304,53 @@ test("function.invoke output strips governed media ids and URLs too", async () =
   answer = { status: "completed", output: "done" };
   assert.equal(await invoke(), replyWire("done"));
 });
+
+test("settings get reads only a string from storage, never a coerced value", async () => {
+  // The get path checked only that storage did not answer null, and
+  // both TextEncoder.encode and JSON.parse coerce their argument, so a
+  // non-string answer from untyped shell storage -- an array holding
+  // the JSON, an object whose toString spells it, a String object --
+  // crossed to contribution JavaScript as settings no string storage
+  // ever held. The token source, isAccountCurrent, navigation and
+  // share.host already hold their handlers to the exact type they
+  // confirm; storage the host cannot vouch for reads as no settings,
+  // exactly like unparseable storage.
+  let answer: unknown;
+  let reads = 0;
+  const { session } = makeSession({
+    handlers: {
+      settingsStorage: {
+        read: () => ((reads += 1), answer as string | null),
+        write: () => {},
+        remove: () => {},
+      },
+    },
+  });
+  for (const bad of [
+    ['{"count":2}'],
+    { toString: () => '{"count":2}' },
+    new String('{"count":2}'),
+    undefined,
+    2,
+    true,
+  ]) {
+    answer = bad;
+    assert.deepEqual(
+      JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data,
+      {},
+      String(bad),
+    );
+  }
+  assert.equal(reads, 6);
+  // A real string still reads back whole, and null is still no settings.
+  answer = JSON.stringify({ count: 2, prefs: { dark: true } });
+  assert.deepEqual(
+    JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data,
+    { count: 2, prefs: { dark: true } },
+  );
+  answer = null;
+  assert.deepEqual(
+    JSON.parse(await session.handle(wire("settings.own", { operation: "get" }))).data,
+    {},
+  );
+});

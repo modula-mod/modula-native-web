@@ -715,10 +715,16 @@ export class BridgeSession {
       return keys.length <= this.limits.maxSettingsKeys && keys.every(isPropertyName);
     };
     if (request.operation === "get") {
-      const raw = storage.read(key);
+      // Only a string is stored settings: TextEncoder.encode and
+      // JSON.parse both coerce, so a non-string answer from untyped
+      // shell storage -- an array holding the JSON, an object whose
+      // toString spells it -- would cross as settings no string
+      // storage ever held. Anything else reads as no settings,
+      // exactly like unparseable storage.
+      const raw: unknown = storage.read(key);
       let values: unknown = null;
       try {
-        values = raw !== null && byteLength(raw) <= this.limits.maxSettingsBytes ? JSON.parse(raw) : null;
+        values = typeof raw === "string" && byteLength(raw) <= this.limits.maxSettingsBytes ? JSON.parse(raw) : null;
       } catch {
         values = null;
       }
