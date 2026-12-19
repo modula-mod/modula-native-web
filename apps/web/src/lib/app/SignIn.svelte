@@ -99,9 +99,13 @@
     <button type="button" class="text-link" onclick={() => goto("/forgot-password")}>
       Forgot your password?
     </button>
+    ·
+    <button type="button" class="text-link" onclick={() => goto("/verify")}>Already waiting to verify your email?</button>
   </p>
   <p class="auth-note">
-    Sessions on the web live in this tab's memory only, so reloading signs you out. Your
-    password and tokens are never stored in the browser.
+    <Icon name="shield" size={16} />
+    <span>This session lives in this tab's memory only, so reloading signs you out.
+    Your password and tokens are not kept in browser storage; layout preferences may be.</span>
   </p>
 </form>
+

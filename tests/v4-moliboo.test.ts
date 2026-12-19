@@ -1,0 +1,180 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  WEB_CARE_ACTIONS,
+  careDoneOn,
+  careLabel,
+  createMolibooApi,
+  inventoryStatusLabel,
+  normalizeReward,
+  questPercent,
+  rewardLabel,
+  utcToday,
+} from "../apps/web/src/lib/app/domains/moliboo/moliboo-api";
+import type { SessionLike } from "../apps/web/src/lib/app/api";
+
+// Fixtures are the deployed fd79f336 DTOs field for field:
+// domains/moliboo-bonding/service.ts (recordCare/getBonding/listCare) and
+// domains/moliboo-game/service.ts (quests/inventory/listSavedOutfits,
+// itemDto). Invented shapes are what let PR #17 render blank.
+
+function fake(responses: Record<string, unknown>) {
+  const calls: Array<{ path: string; method?: string; body?: string }> = [];
+  const answer = (key: string) => {
+    if (!(key in responses)) throw new Error(`unexpected ${key}`);
+    const v = responses[key];
+    if (v instanceof Error) throw v;
+    return v;
+  };
+  const session: SessionLike = {
+    async authedJson<T>(path: string): Promise<T> {
+      calls.push({ path });
+      return answer(path) as T;
+    },
+    async authedFetch(path, init) {
+      calls.push({ path, method: init?.method, body: init?.body });
+      return answer(`${init?.method} ${path}`);
+    },
+  };
+  return { session, calls };
+}
+
+const ID = "11111111-2222-3333-4444-555555555555";
+const bonding = {
+  instanceId: ID, currentStreak: 3, longestStreak: 9, totalCareDays: 12,
+  totalCareActions: 27, lastCareDate: "2026-12-15", bondLevel: 2,
+};
+const item = (id: string, name: string, access = "earnable") => ({
+  itemId: id, name, slot: "hat", rarity: "common", access, family: "meadow",
+  setId: null, iconKey: "hat.meadow", palette: ["#8B78E6", "#C8BBF6"],
+});
+
+test("bonding and care history read the Genesis instance, UTC dates verbatim", async () => {
+  const f = fake({
+    [`/v1/me/moliboos/${ID}/bonding`]: bonding,
+    [`/v1/me/moliboos/${ID}/care?limit=20`]: {
+      instanceId: ID,
+      actions: [
+        { action: "chat", performedAt: "2026-12-15", createdAt: "2026-12-15T09:00:00.000Z" },
+        { action: "feed", performedAt: "2026-12-15", createdAt: "2026-12-15T08:00:00.000Z" },
+        { action: "play", performedAt: "2026-12-14", createdAt: "2026-12-14T08:00:00.000Z" },
+      ],
+      nextCursor: "cursor-1", hasMore: true,
+    },
+    [`/v1/me/moliboos/${ID}/care?cursor=cursor-1&limit=20`]: {
+      instanceId: ID, actions: [], nextCursor: null, hasMore: false,
+    },
+  });
+  const api = createMolibooApi(f.session);
+  assert.deepEqual(await api.bonding(ID), {
+    currentStreak: 3, longestStreak: 9, totalCareDays: 12,
+    totalCareActions: 27, lastCareDate: "2026-12-15", bondLevel: 2,
+  });
+  const page = await api.careHistory(ID);
+  assert.equal(page.hasMore, true);
+  // An app-recorded chat row is shown verbatim in history...
+  assert.equal(careLabel(page.actions[0].action), "Chatted");
+  assert.deepEqual([...careDoneOn(page.actions, "2026-12-15")].sort(), ["chat", "feed"]);
+  assert.equal((await api.careHistory(ID, page.nextCursor)).hasMore, false);
+  // ...but the web never offers chat care.
+  assert.deepEqual(WEB_CARE_ACTIONS, ["feed", "play", "groom"]);
+  assert.equal(utcToday(new Date("2026-12-15T23:30:00.000Z")), "2026-12-15");
+});
+
+test("care POST sends only the action; created:false is an answer, not an error", async () => {
+  const f = fake({
+    [`POST /v1/me/moliboos/${ID}/care`]: {
+      instanceId: ID, action: "groom", performedAt: "2026-12-15", created: false,
+      bonding: { currentStreak: 3, longestStreak: 9, totalCareDays: 12, totalCareActions: 27, lastCareDate: "2026-12-15", bondLevel: 2 },
+    },
+  });
+  const result = await createMolibooApi(f.session).recordCare(ID, "groom");
+  assert.equal(result.created, false);
+  assert.equal(result.bonding.bondLevel, 2);
+  assert.deepEqual(JSON.parse(f.calls[0].body!), { action: "groom" });
+});
+
+test("a failed bonding read throws — never zeroed stats", async () => {
+  const f = fake({ [`/v1/me/moliboos/${ID}/bonding`]: new Error("CAPABILITY_DISABLED") });
+  await assert.rejects(createMolibooApi(f.session).bonding(ID));
+});
+
+test("quests: polymorphic rewards disclosed, unknown detail dropped, rules read", async () => {
+  const quest = (over: Record<string, unknown>) => ({
+    questId: "moliboo.quest.x", kind: "daily", title: "Care trio",
+    description: "Do any 3 care actions with any Moliboo.", eventType: "care",
+    familyFilter: null, target: 3, progress: 2, completed: false, claimed: false,
+    rewardGrant: null, periodKey: "2026-12-15", resetsAt: "2026-12-16T00:00:00.000Z",
+    reward: { type: "friendship_xp", amount: 30 }, ...over,
+  });
+  const f = fake({
+    "/v1/moliboo/quests": {
+      quests: [
+        quest({}),
+        quest({ questId: "q2", kind: "achievement", resetsAt: null, progress: 5, target: 5, completed: true,
+          reward: { type: "item", itemId: "i1", item: item("i1", "Meadow hat") } }),
+        quest({ questId: "q3", reward: { type: "item", itemId: "gone", item: null } }),
+        quest({ questId: "q4", reward: { type: "surprise_item", pool: ["i1"], requiresChoice: true, poolItems: [item("i1", "Meadow hat")] } }),
+        quest({ questId: "q5", reward: { type: "something_new", amount: 999 } }),
+      ],
+      rules: { streaksRequired: false, missedDaysPenalty: false, rewardsDisclosed: true, careCountWindowSeconds: 3600, activityDailyCountLimit: 5 },
+    },
+  });
+  const { quests, rules } = await createMolibooApi(f.session).quests();
+  assert.deepEqual(rules, { streaksRequired: false, missedDaysPenalty: false, rewardsDisclosed: true });
+  assert.equal(rewardLabel(quests[0].reward), "Reward: 30 friendship XP in the app");
+  assert.equal(rewardLabel(quests[1].reward), "Reward: Meadow hat");
+  assert.equal(rewardLabel(quests[2].reward), "Reward: a wardrobe piece");
+  assert.match(rewardLabel(quests[3].reward)!, /your choice of Meadow hat/);
+  assert.equal(quests[4].reward, null);
+  assert.equal(rewardLabel(quests[4].reward), null);
+  assert.equal(questPercent(quests[0]), 67);
+  assert.equal(questPercent({ ...quests[0], progress: 99 }), 100);
+  assert.equal(normalizeReward(null), null);
+});
+
+test("inventory keeps server counts and exact statuses; premium is never a price", async () => {
+  const f = fake({
+    "/v1/moliboo/inventory": {
+      counts: { owned: 1, free: 1, locked: 2 },
+      entries: [
+        { item: item("i1", "Meadow hat"), status: "owned", source: "quest", acquiredAt: "2026-12-01T00:00:00.000Z", unlockQuestId: null },
+        { item: item("i2", "Plain scarf", "free"), status: "free", source: "free_access", acquiredAt: null, unlockQuestId: null },
+        { item: item("i3", "Star cap"), status: "earnable_locked", source: null, acquiredAt: null, unlockQuestId: "q2" },
+        { item: { ...item("i4", "Gilded cap", "premium"), palette: ["#FFD700", "url(evil)", "red"] }, status: "premium_locked", source: null, acquiredAt: null, unlockQuestId: null },
+      ],
+    },
+    "/v1/moliboo/outfits": {
+      outfits: [{ outfitId: "o1", name: "Meadow day", characterId: "moliboo.x", itemIds: ["i1", "i2"], revision: 2, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-10T00:00:00.000Z" }],
+      limit: 12,
+    },
+  });
+  const api = createMolibooApi(f.session);
+  const inv = await api.inventory();
+  assert.deepEqual(inv.counts, { owned: 1, free: 1, locked: 2 });
+  assert.equal(inv.entries[2].unlockQuestId, "q2");
+  assert.deepEqual(inv.entries[3].item.palette, ["#FFD700"]); // only hex reaches a style
+  assert.equal(inventoryStatusLabel("premium_locked"), "Premium piece — not sold on the web");
+  assert.doesNotMatch(inventoryStatusLabel("premium_locked"), /[£$€]|buy/i);
+  const outfits = await api.savedOutfits();
+  assert.equal(outfits.outfits[0].name, "Meadow day");
+  assert.deepEqual(outfits.outfits[0].itemIds, ["i1", "i2"]);
+});
+
+test("B12 hard lines: no chat/claim/equip/price/Nebbi/artwork in the domain", () => {
+  const files = [
+    "apps/web/src/lib/app/domains/moliboo/moliboo-api.ts",
+    "apps/web/src/lib/app/domains/moliboo/MolibooCare.svelte",
+    "apps/web/src/lib/app/domains/moliboo/MolibooShelf.svelte",
+    "apps/web/src/lib/app/Moliboo.svelte",
+  ];
+  for (const file of files) {
+    const src = readFileSync(file, "utf8");
+    assert.doesNotMatch(src, /Nebbi|claimQuest|quests\/[^"']*claim|\/equip|activities\/complete|skills\/|characters\//, file);
+    assert.doesNotMatch(src, /\{@html|innerHTML|localStorage|sessionStorage|Idempotency-Key|X-Acting-Actor/, file);
+    assert.doesNotMatch(src, /[£$€]\d|\bBuy\b|checkout button/i, file);
+  }
+  const api = readFileSync(files[0], "utf8");
+  assert.doesNotMatch(api, /"chat"\s*\||chat.*POST|companion.*message/i);
+});
