@@ -8,12 +8,15 @@
 // request id is ever added to the envelope.
 //
 // Vocabulary: the 0.1.0 actions this host implements are diagnostics.*,
-// the closed navigation.open, and backend.records.*. finance.* and
-// haptics.* answer UNSUPPORTED_ACTION here (Finance is scoped to
-// digital.modula.finance on iOS; the web shell has no haptic engine to
-// pretend with). settings.own and surface.close are the rn-host-v1
-// section 4 additions, carried in the same envelope and gated by grant;
-// a host that has not implemented them answers UNSUPPORTED_ACTION.
+// the closed navigation.open, and backend.records.*, plus every rn-host-v1
+// section 4 action iOS #806 speaks (records.query, function.invoke,
+// settings.own, surface.close, surface.resizeRequest, share.host,
+// diagnostics.log — bridge-v1.ts), carried in the same envelope and gated
+// by grant. finance.* and haptics.* answer UNSUPPORTED_ACTION here:
+// Finance is scoped to digital.modula.finance on iOS, and the web shell
+// has no haptic engine to pretend with — navigator.vibrate is a motor
+// buzz where it exists at all, not a selection haptic, so it is not
+// dressed up as one.
 //
 // ONE contribution contract (2026-12-15, iOS modula-native #806): each
 // native platform gets its own full Metro plain-JavaScript bundle,
@@ -62,6 +65,11 @@ export const LIMITS = {
   readyWatchdogMs: 20_000,
   maxSettingsBytes: 65_536,
   maxSettingsKeys: 64,
+  // iOS ModuleBridgeQuotaTracker: host UI and the log get their own caps
+  // inside the window — 240 requests is a fine data budget and a terrible
+  // share-sheet or log budget.
+  maxSharePerWindow: 3,
+  maxLogPerWindow: 30,
 } as const;
 
 export type HostAction =
@@ -74,8 +82,13 @@ export type HostAction =
   | "backend.records.create"
   | "backend.records.update"
   | "backend.records.delete"
+  | "records.query"
+  | "function.invoke"
   | "settings.own"
-  | "surface.close";
+  | "surface.close"
+  | "surface.resizeRequest"
+  | "share.host"
+  | "diagnostics.log";
 
 export const SUPPORTED_ACTIONS: ReadonlySet<string> = new Set<HostAction>([
   "diagnostics.ready",
@@ -87,8 +100,25 @@ export const SUPPORTED_ACTIONS: ReadonlySet<string> = new Set<HostAction>([
   "backend.records.create",
   "backend.records.update",
   "backend.records.delete",
+  "records.query",
+  "function.invoke",
   "settings.own",
   "surface.close",
+  "surface.resizeRequest",
+  "share.host",
+  "diagnostics.log",
+]);
+
+/** The rn-host-v1 section 4 actions, exactly RNBridgeV1.actions on iOS
+ *  and the shared test vectors' action list. */
+export const BRIDGE_V1_ACTIONS: ReadonlySet<string> = new Set([
+  "records.query",
+  "function.invoke",
+  "settings.own",
+  "surface.close",
+  "surface.resizeRequest",
+  "share.host",
+  "diagnostics.log",
 ]);
 
 export type HostErrorCode =
@@ -182,6 +212,30 @@ export function exactKeys(value: Record<string, unknown>, keys: readonly string[
   return actual.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 }
 
+/** JSON.parse reads an overflowing number such as 1e999 as Infinity,
+ *  and JSON.stringify writes that back as null, so a non-finite number
+ *  at any depth is a value no JSON wire honestly carried: the session
+ *  refuses one in request params, stored settings and backend answers,
+ *  and the client refuses one in a reply. The values checked came from
+ *  JSON.parse or the governed strip of one, so they hold no cycle or
+ *  getter; the walk is iterative so a deeply nested value cannot
+ *  exhaust the stack either, and items are pushed in a loop rather than
+ *  spread, so a wide array or object cannot exhaust it as call
+ *  arguments. A large finite number and a real null are untouched. */
+export function hasNonFiniteNumber(value: unknown): boolean {
+  const pending: unknown[] = [value];
+  while (pending.length > 0) {
+    const item = pending.pop();
+    if (typeof item === "number" && !Number.isFinite(item)) return true;
+    if (Array.isArray(item)) {
+      for (const entry of item) pending.push(entry);
+    } else if (isPlainObject(item)) {
+      for (const entry of Object.values(item)) pending.push(entry);
+    }
+  }
+  return false;
+}
+
 /** ModulaBridge.validID, plus one web refusal: a lone "." or ".." is a
  *  URL dot segment, and fetch URL normalisation can collapse it, so a
  *  record, user or post ID of exactly that shape would no longer address
@@ -198,18 +252,79 @@ export function validID(value: unknown): value is string {
   );
 }
 
+/** iOS GreenfieldClient.modulePath's module-id rule, exact: a lowercase
+ *  letter, then 1-127 lowercase letters, digits, dots or hyphens (2-128
+ *  characters in all). This is only for shell-built RN host paths, where
+ *  the id is the shell-resolved session module — BridgeSession refuses an
+ *  envelope naming any other module before dispatch, so iframe JavaScript
+ *  cannot choose or widen it. Record, collection, user and post ids keep
+ *  validID above. */
+export function validModuleID(value: unknown): value is string {
+  return typeof value === "string" && /^[a-z][a-z0-9.-]{1,127}$/.test(value);
+}
+
 /** iOS ProductUIFunctionInvokeContract.isPropertyName, unchanged: one
  *  top-level property, never a prototype-polluting name. */
 export function isPropertyName(value: string): boolean {
   return value !== "constructor" && value !== "prototype" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(value);
 }
 
-export function replyWire(data: unknown = null): string {
-  return JSON.stringify({ ok: true, data });
+export function replyWire(...args: [data?: unknown]): string {
+  // Omission alone is the host null for an action with no answer data.
+  // A default parameter would also turn an explicit undefined -- a
+  // backend handler that resolved no answer at all -- into that null,
+  // before the dropped-field refusal below could see it.
+  const data = args.length === 0 ? null : args[0];
+  // JSON.stringify throws for a BigInt or a cycle, but it silently
+  // drops an undefined, a function, a symbol, or a value whose toJSON
+  // returns one of those -- at the top level a success wire carrying
+  // no data at all, and inside a backend answer a record field the
+  // host was given -- and writes one in an array, a hole included, as
+  // a null nobody chose. The replacer sees every value, after toJSON,
+  // so it refuses them here, exactly as the shell backend body
+  // encoding already does; the session answers one stable error wire.
+  // A non-finite number gets the same refusal in the encoding: the
+  // check before it sees a toJSON only as a function, so one returning
+  // NaN or an infinity would otherwise cross as a null nobody chose,
+  // and a boxed number is unboxed by its internal data through
+  // Number.prototype -- whatever realm boxed it, never any valueOf the
+  // box carries -- because stringify would only unbox it after this
+  // replacer ran. Every reply the host builds itself carries only JSON
+  // values, and a finite number and a real null are unchanged.
+  return JSON.stringify({ ok: true, data }, (_key, value: unknown) => {
+    if (value === undefined || typeof value === "function" || typeof value === "symbol") {
+      throw new Error("The host reply could not be encoded");
+    }
+    let number = typeof value === "number" ? value : undefined;
+    if (number === undefined && typeof value === "object" && value !== null) {
+      try {
+        number = (Number.prototype.valueOf as (this: unknown) => number).call(value);
+      } catch {
+        // No internal Number data: an ordinary object.
+      }
+    }
+    if (number !== undefined) {
+      if (!Number.isFinite(number)) {
+        throw new Error("The host reply could not be encoded");
+      }
+      return number;
+    }
+    return value;
+  });
 }
 
 export function errorWire(code: HostErrorCode): string {
-  return JSON.stringify({ ok: false, error: { code, message: ERROR_MESSAGES[code] } });
+  // The one place an error crosses, so the code is checked here rather
+  // than trusted from its type: a BackendFailure built (or mutated) by
+  // untyped shell code could otherwise put arbitrary shell text in the
+  // code field, or name __proto__ / constructor and read an inherited
+  // value as the message. Own keys only; anything else is the generic
+  // backend failure, with its fixed host text.
+  const known =
+    typeof code === "string" && Object.hasOwn(ERROR_MESSAGES, code)
+      ? code
+      : "BACKEND_REQUEST_FAILED";
+  return JSON.stringify({ ok: false, error: { code: known, message: ERROR_MESSAGES[known] } });
 }
 
 /** 256-bit surface token, 64 lowercase hex chars (host-request schema). */
@@ -217,4 +332,36 @@ export function newSurfaceToken(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** JSON keeps a lone surrogate, but UTF-8 cannot encode one:
+ *  TextEncoder silently substitutes U+FFFD. Text the shell encodes
+ *  into a path or query is checked with this first, so a search is
+ *  refused rather than run against replacement text nobody asked
+ *  for. A paired surrogate and a genuine U+FFFD pass. */
+export function hasLoneSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const unit = value.charCodeAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      index += 1;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Unreserved only: "+", "&", "=", "#", "!", "," and non-ASCII in a value
+ *  the iframe named never alter the path or query the shell builds
+ *  (ModuleBackendRequest.queryValueAllowed). Stricter than the Swift
+ *  governed path builder's query set; the server decodes the same value. */
+export function strictEncode(value: string): string {
+  return [...new TextEncoder().encode(value)]
+    .map((b) => {
+      const c = String.fromCharCode(b);
+      return /[A-Za-z0-9\-._~]/.test(c) ? c : `%${b.toString(16).toUpperCase().padStart(2, "0")}`;
+    })
+    .join("");
 }
