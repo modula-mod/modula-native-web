@@ -6,10 +6,12 @@
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { HostError, type Host } from "../../../packages/rn-host/src/client";
+import { V1_ACTIONS, runV1Action, type V1Action } from "./v1-actions";
 
 export default function Diagnostic({ host }: { host: Host }) {
   const [count, setCount] = useState<number | null>(null);
   const [note, setNote] = useState("Asking the host for my settings…");
+  const [v1Results, setV1Results] = useState<Partial<Record<V1Action["id"], string>>>({});
   const dark = host.context.environment.colorScheme === "dark";
 
   const describe = (error: unknown) =>
@@ -54,6 +56,17 @@ export default function Diagnostic({ host }: { host: Host }) {
     void run().catch((error: unknown) => setNote(describe(error)));
   };
 
+  // One button per rn-host-v1 action: the outcome words come back from
+  // runV1Action exactly as the host answered — a refusal, an
+  // unsupported answer or a placement that decided nothing is shown as
+  // that, under the button that asked, never folded into success.
+  const exerciseV1 = (action: V1Action) => () => {
+    setV1Results((current) => ({ ...current, [action.id]: "Asking the host…" }));
+    void runV1Action(host, action).then((words) =>
+      setV1Results((current) => ({ ...current, [action.id]: words })),
+    );
+  };
+
   return (
     <View style={[styles.root, dark ? styles.dark : styles.light]}>
       <Text style={[styles.title, dark && styles.darkText]}>Host diagnostic</Text>
@@ -80,6 +93,17 @@ export default function Diagnostic({ host }: { host: Host }) {
       <Pressable style={styles.button} onPress={act(() => host.request("surface.close"))}>
         <Text style={styles.buttonText}>Close this surface</Text>
       </Pressable>
+      <Text style={[styles.section, dark && styles.darkText]}>Bridge v1 actions</Text>
+      {V1_ACTIONS.map((action) => (
+        <View key={action.id} style={styles.v1Block}>
+          <Pressable style={styles.button} onPress={exerciseV1(action)}>
+            <Text style={styles.buttonText}>{action.label}</Text>
+          </Pressable>
+          <Text style={[styles.note, dark && styles.darkText]}>
+            {v1Results[action.id] ?? "Not asked yet."}
+          </Text>
+        </View>
+      ))}
     </View>
   );
 }
@@ -92,6 +116,8 @@ const styles = StyleSheet.create({
   title: { fontSize: 22, fontWeight: "600" },
   body: { fontSize: 15 },
   note: { fontSize: 13, opacity: 0.75 },
+  section: { fontSize: 17, fontWeight: "600", marginTop: 8 },
+  v1Block: { gap: 6 },
   button: { paddingVertical: 10, paddingHorizontal: 14, borderRadius: 10, backgroundColor: "#2f6fed" },
   buttonText: { color: "#ffffff", fontSize: 15, fontWeight: "600" },
 });
