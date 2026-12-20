@@ -1,8 +1,8 @@
 // The MPS 1.1 React Native Web artifact gate: the shell-side check a
 // downloaded RNW bundle must pass before any host may mount it.
 //
-// Unmounted, and deliberately so. No route imports this file, nothing
-// here fetches, installs or renders a contribution, and a pass is not a
+// The signing site reuses this validator on local package bytes. No
+// route fetches, installs or renders a contribution, and a pass is not a
 // claim that anything is downloadable or installable today: installation,
 // registry resolution, revocation and the effective grant are separate
 // gates this slice does not provide (docs/rnw-contribution-host.md).

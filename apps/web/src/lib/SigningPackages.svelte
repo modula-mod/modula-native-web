@@ -3,11 +3,15 @@
   import { session } from "./session.svelte";
   import { guide, link } from "./studio.svelte";
   import { inspectPair, verifiedDownload, type Installation } from "./signing-packages";
+  import { inspectReactNativePackage } from "./rn-package";
   import SigningInstallPlan from "./SigningInstallPlan.svelte";
   import Icon from "./StudioIcon.svelte";
 
   let packs = $state<FileList>();
   let proofs = $state<FileList>();
+  let rnBuild = $state<Awaited<ReturnType<typeof inspectReactNativePackage>> | null>(null);
+  let rnError = $state("");
+  let rnFile: HTMLInputElement;
   let pair = $state<Awaited<ReturnType<typeof inspectPair>> | null>(null);
   let installed = $state<Installation[] | null>(null);
   let message = $state("");
@@ -17,6 +21,16 @@
   onDestroy(() => { closed = true; });
 
   function reset() { pair = null; message = ""; error = ""; }
+
+  async function checkNative(file?: File) {
+    if (active) return;
+    rnBuild = null; rnError = "";
+    if (!file) return;
+    active = "native";
+    try { rnBuild = await inspectReactNativePackage(file); }
+    catch (e) { rnError = e instanceof Error ? e.message : "The package could not be checked."; }
+    finally { active = ""; }
+  }
 
   async function run(label: string, operation: () => Promise<void>) {
     if (active) return;
@@ -65,6 +79,47 @@
     });
   }
 </script>
+
+<section class="card package-check" aria-label="React Native package check">
+  <div class="row-between"><h2>Check a React Native package</h2><span class="pill pill-muted">MPS 1.1</span></div>
+  <p>Choose a .modula or .tgz file. Your browser checks it on this device without running or uploading code.</p>
+  <div class="row-wrap">
+    <button type="button" class="button-primary button-inline" onclick={() => rnFile.click()} disabled={!!active}>
+      <Icon name="box"/>{rnBuild ? "Check another package" : "Choose package"}
+    </button>
+    {#if rnBuild}
+      <button type="button" class="button-secondary" disabled={!!active} onclick={() => { rnBuild = null; }}>Clear package result</button>
+    {:else}
+      <span class="small muted">Up to 50 MiB</span>
+    {/if}
+    <input id="rn-package" type="file" hidden bind:this={rnFile} aria-label="Package from the module generator" accept=".modula,.tgz" disabled={!!active}
+      onchange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        void checkNative(file);
+      }} />
+  </div>
+  {#if active === "native"}<p role="status">Comparing the files with the manifest…</p>{/if}
+  {#if rnError}<p class="banner banner-error" role="alert">{rnError}</p>{/if}
+  {#if rnBuild}
+    <p class="banner banner-success" role="status">All three bundles match the manifest. Checked {rnBuild.fileCount} files.</p>
+    <div class="package-summary">
+      <div class="row-between"><h3 class="card-title">{rnBuild.name} · {rnBuild.version}</h3><span class="pill pill-muted">{rnBuild.surface} · SDK {rnBuild.sdk}</span></div>
+      <p class="small muted">{rnBuild.id} · {rnBuild.repository}</p>
+    </div>
+    <dl class="platforms" aria-label="Bundle sizes in bytes">
+      {#each [["iOS",rnBuild.bytes.ios],["Android",rnBuild.bytes.android],["Web",rnBuild.bytes.web]] as [label,size]}
+        <div><dt>{label}</dt><dd>{size.toLocaleString("en")} <span class="small muted">bytes</span></dd></div>
+      {/each}
+    </dl>
+    <dl class="digests">
+      <dt>Package SHA-256</dt><dd><code>{rnBuild.packageSha256}</code></dd>
+      <dt>Bundle set SHA-256</dt><dd><code>{rnBuild.frontendSha256}</code></dd>
+    </dl>
+    <p>Keep this build private. This comparison checks file consistency only. The publisher, signature and installation remain unverified.</p>
+    <a href={guide}>See private testing steps <Icon name="arrow" size={16}/></a>
+  {/if}
+</section>
 
 <section class="card stack" aria-label="Local package check">
   <div class="row-between"><h2>Check two release files</h2><span class="pill pill-muted">On this device</span></div>
@@ -118,6 +173,21 @@
   <a href={guide}>See the instructions for panels, modules and games <Icon name="arrow" size={16}/></a>
 </section>
 <style>
+  .package-check { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+  .package-check > p, .package-check h2 { margin: 0; }
+  .package-summary { display: grid; gap: 6px; overflow-wrap: anywhere; }
+  .platforms { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+  .platforms div { border: 1px solid var(--border); border-radius: 12px; padding: 10px; }
+  .platforms dd { margin: 4px 0 0; font-variant-numeric: tabular-nums; }
+  .digests { margin: 0; }
+  .digests dd { margin: 4px 0 0; user-select: all; }
+  .digests dt + dd + dt { margin-top: 12px; }
+  .digests code { font-size: 0.875rem; }
+  @media(max-width: 500px) {
+    .platforms { grid-template-columns: 1fr; }
+    .platforms div { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .platforms dd { margin: 0; }
+  }
   .files { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
   .field, input { min-width: 0; max-width: 100%; }
   .list-row, dd, .banner { overflow-wrap: anywhere; }
