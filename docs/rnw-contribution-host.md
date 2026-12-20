@@ -36,6 +36,11 @@ surface, speaking the native bridge 0.1.0 wire. This replaces the divergent
   and the caller that consumes it (`apps/web/src/lib/contribution-mount.ts`,
   with placement handlers in `contribution-placement.svelte.ts`). See
   "Mount contract" below.
+- The signing site's local `rn-package.ts` checker reuses
+  `validateRnwArtifact` on archive bytes chosen by the user. It also checks
+  the two native bundles and the file inventory in memory. The app-only
+  build excludes this tool. No controller, iframe or installation is
+  created by the check.
 - `apps/rnw-diagnostic` — a diagnostic contribution written as React
   Native source, built with React Native Web (`react-native` aliased).
   A real module's source was not copied across repos: existing modules

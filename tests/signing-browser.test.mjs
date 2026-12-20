@@ -562,3 +562,58 @@ test("a package change during review invalidates consent and sends no signature 
   assert.deepEqual(writes, []);
   assert.deepEqual(errors, []);
 });
+
+for (const width of [390, 1440]) {
+  test("runtime hints keep development builds private at " + width + "px", async t => {
+    const { page, open, button, errors, writes } = await openSite(t, width, false);
+    await open("My publishing");
+    const declared = platform => ({
+      path: "frontend/react-native/bundles/" + platform + ".js",
+      sha256: "a".repeat(64), sizeBytes: 12345,
+      mediaType: "application/vnd.modula.react-native" + (platform === "web" ? "-web" : "") + "+javascript",
+    });
+    const data = {
+      schema: "modula.product.1.1", productStandard: "1.1", publisher: { id: "example" },
+      identity: { id: "test.clock", version: "3.1.0", kind: "module", displayName: "Clock", visibility: "PUBLIC" },
+      source: { provider: "github", repository: "example/clock" },
+      frontend: { mode: "react-native", reactNative: {
+        contractVersion: "1.0.0", kind: "module", network: "none", nativeCode: "none",
+        entry: { rootComponent: "ModulaContributionRoot" },
+        versions: { bridge: "0.1.0", react: "19.2.3", reactNative: "0.87.1", reactNativeWeb: "0.22.0", moduleSdk: "0.2.0" },
+        bundles: { ios: declared("ios"), android: declared("android"), web: declared("web") },
+      } },
+    };
+    const load = manifest => page.setInputFiles("#import-product", {
+      name: "modula.product.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(manifest)),
+    });
+    await load(data);
+    await page.getByText("React Native · MPS 1.1").waitFor();
+    await page.getByText("module · SDK 0.2.0").waitFor();
+    assert.equal(await page.inputValue("#new-product-visibility"), "PRIVATE");
+    assert.equal(await page.isDisabled("#new-product-visibility"), true);
+    assert.equal(await page.locator("#release-jobs").count(), 0);
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth));
+    data.identity.kind = data.frontend.reactNative.kind = "tab";
+    await load(data);
+    await page.getByText(/standalone tab/).waitFor();
+    assert.equal(await button("Create draft product").count(), 0);
+    await load({ ...data, identity: { ...data.identity, kind: "game" }, schema: "modula.product.1.0",
+      productStandard: "1.0", frontend: {mode: "declarative"} });
+    await page.getByText(/Declarative · MPS 1.0/).waitFor();
+    assert.equal(await page.isDisabled("#new-product-visibility"), true);
+    await load({ ...data, identity: { ...data.identity, kind: "engine" }, schema: "modula.product.1.0",
+      productStandard: "1.0", frontend: {mode: "none"} });
+    await page.getByText(/Engine · MPS 1.0/).waitFor();
+    assert.equal(await page.isDisabled("#new-product-visibility"), true);
+    await button("Clear import").click();
+    assert.equal(await page.isDisabled("#new-product-visibility"), false);
+    assert.equal(await page.inputValue("#new-product-id"), "");
+    await open("Packages");
+    await page.setInputFiles("#rn-package", {name: "clock.modula", mimeType: "application/gzip", buffer: Buffer.from("invalid")});
+    await page.getByText(/Unreadable gzip archive/).waitFor();
+    assert.equal(await page.getByText(/All three bundles match/).count(), 0);
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth));
+    assert.deepEqual(errors, []);
+    assert.deepEqual(writes, []);
+  });
+}

@@ -13,6 +13,14 @@ Start at [sign.modula.digital](https://sign.modula.digital/). The [interactive g
 | An install code | [Install codes](https://sign.modula.digital/?tab=codes) | Redeem access with the product ID. |
 | A verified installation | [Packages](https://sign.modula.digital/?tab=packages) → **Load installations** | Save the exact installed archive as a .tgz file. |
 
+## Check a private React Native build
+
+1. In **My publishing**, select the generator's `modula.product.json`. Check the publisher and product ID. A React Native import must show MPS 1.1, the SDK version, surface and declared sizes. A declarative edition uses a different runtime. Rebuild from RN source under a new version instead of relabelling it.
+2. In **Packages → Check a React Native package**, choose one original `.modula` or `.tgz` file. No account data, keys or sidecar are needed for this local comparison. The checker reads the generator's regular-file ustar format in memory, up to 50 MiB compressed and 64 MiB expanded.
+3. Check all three sizes and compare the package SHA-256 with an independently obtained build digest. A successful comparison alone cannot establish publisher identity, a trusted signature or eligibility for installation.
+4. For a trusted iOS test build, unzip its separate Debug import pair in Files. Open **Settings → Developer → Diagnostics → Local RN import** in a signed-in Debug app. Choose **Import bundle and descriptor**, select `ios.js` and `local-import.json` together, then choose **Open**. Change a setting, reopen and check persistence. Choose **Uninstall** after testing.
+5. Stop here for private RN builds. Public installation requires registry storage and a production host that accepts verified RN releases. A local import creates no Product Hub installation. Standalone tabs can be checked locally while the developer API lacks a tab product kind.
+
 ## 1. Prepare the account
 
 1. Open **Security** and set up your authenticator. Save account recovery codes privately. A confirmation code goes only into the authenticator field.
