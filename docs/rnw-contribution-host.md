@@ -31,8 +31,11 @@ surface, speaking the native bridge 0.1.0 wire. This replaces the divergent
 - `client.ts` — contribution side. One transferred `MessagePort` per
   request, so the envelope stays exactly the native one (no request id).
 - `apps/web/src/lib/ContributionHost.svelte` — shell chrome. No route
-  renders it yet: installation, integrity and registry resolution are not
-  in this slice, and nothing here claims a contribution is installable.
+  renders it yet, and nothing here claims a contribution is installable.
+- `packages/rn-host/src/mount-gate.ts` — the shell-side mount gate chain
+  and the caller that consumes it (`apps/web/src/lib/contribution-mount.ts`,
+  with placement handlers in `contribution-placement.svelte.ts`). See
+  "Mount contract" below.
 - `apps/rnw-diagnostic` — a diagnostic contribution written as React
   Native source, built with React Native Web (`react-native` aliased).
   A real module's source was not copied across repos: existing modules
@@ -103,6 +106,55 @@ resolves the manifest and grant supplies; absent handlers answer false
 or null, never an echo. Nothing here makes a contribution downloadable
 or installable.
 
+## Mount contract
+
+The shell-side gates before mount now exist as a chain and a caller,
+with their external sources supplied as injected ports — the ports are
+not wired to any real registry, installation record, revocation source
+or MPS verdict source yet, so nothing is installable through them today.
+
+- **Order and short-circuit.** `mount-gate.ts` runs compatibility →
+  installation → registry resolution → revocation → the artifact gate →
+  the MPS verdict → the effective grant, in the iOS order, sequentially:
+  a step runs only if every earlier step passed, and a refusal ends the
+  chain with exactly that step's refusals. Revocation is checked twice —
+  the installed release before the artifact gate, the resolved release
+  after it — and an installed release that is not the resolved release
+  is refused (`RNW-MOUNT-005`): the shell never silently upgrades an
+  installation.
+- **The artifact gate is consumed, not duplicated.** The chain calls
+  `validateRnwArtifact` with expectations always supplied and carries
+  its refusals through verbatim; no MPS-RN rule is re-checked here.
+- **A gate pass is not a review.** The MPS verdict is a separate step
+  accepted only from the named `getMpsVerdict` port, bound to the exact
+  descriptor sha256 and frontend sha256 of this resolution — a verdict
+  about any other bytes, including an earlier release of the same
+  product, refuses. No verdict port is wired, so every real mount
+  attempt refuses at that step (`RNW-MOUNT-006`) rather than treating
+  the artifact gate as a review.
+- **Effective grant.** Manifest ∩ host-supported ∩ installation grant,
+  translated from `name@major` to bare session action names only through
+  the `HOST_SUPPORTED_CAPABILITIES` table in `mount-gate.ts`. A required
+  capability with no table entry refuses the mount (`RNW-MOUNT-007`);
+  `records.own@1` is explicitly unmapped today — it appears in the
+  artifact gate's fixture, but no merged source maps it to
+  `backend.records.*` grants. Optional capabilities that fall out of
+  the intersection are simply not granted.
+- **Placement handlers are real.** Close closes through the placement
+  host exactly once; resize returns the height the placement actually
+  applied, never the request echoed back; share is `webShareHandler`,
+  the shell's own sheet or false. Navigation answers false in this
+  slice: no route wiring exists for it to answer true about.
+- **Settings persistence, honestly.** Settings live in the browser's
+  local storage for the shell origin (`localSettingsStorage`), keyed by
+  the session per account scope and module. They are not synced, and
+  clearing browser storage clears them.
+- **Still open, not provided by this slice:** gap 1 (the first route
+  mounting `ContributionHost`), gap 6 (`versions.host` satisfaction
+  against a web host version — a separate decision-gated change inside
+  the artifact gate), and gap 7 (production per-contribution origins
+  and CSP-as-header provisioning).
+
 ## Origin isolation — development vs production
 
 The boundary is the origin. `allow-scripts allow-same-origin` is only safe
@@ -120,10 +172,12 @@ modals, permissions) stays denied.
   per contribution (ideally per release), served cookieless, with
   `contributionContentSecurityPolicy()` as a response header
   (`frame-ancestors` works only as a header, and it is what guarantees
-  only the real shell can embed and speak first), immutable release
-  assets, and the shell-side gates before mount — compatibility,
-  installation, descriptor integrity/revocation, effective grant — in the
-  iOS order. `connect-src 'none'` means the bridge is the only way out;
+  only the real shell can embed and speak first), and immutable release
+  assets. (The shell-side gates before mount — compatibility,
+  installation, descriptor integrity/revocation, effective grant, in the
+  iOS order — now exist as the mount gate chain above; what production
+  still needs is wiring their ports to real sources, not the chain.)
+  `connect-src 'none'` means the bridge is the only way out;
   media therefore needs the host-component actions from rn-host-v1 §4,
   not URLs.
 
