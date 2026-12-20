@@ -8,6 +8,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { inspectReactNativePackage } from "../apps/web/src/lib/rn-package";
+import { readProductManifest } from "../apps/web/src/lib/package-intake";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -43,7 +46,7 @@ function fileOf(path: string, content: string | Uint8Array) {
   return { path, sha256: sha(bytes), sizeBytes: bytes.length };
 }
 
-function base(): { manifest: Manifest; webBytes: Uint8Array } {
+function base() {
   const webBytes = new TextEncoder().encode(WEB_JS);
   const contents: Record<string, string | Uint8Array> = {
     [`${ROOT}/assets/icon.png`]: new Uint8Array([137, 80, 78, 71]),
@@ -109,7 +112,7 @@ function base(): { manifest: Manifest; webBytes: Uint8Array } {
     },
   };
   rebind(manifest);
-  return { manifest, webBytes };
+  return { manifest, webBytes, contents };
 }
 
 const rn = (m: Manifest) => m.frontend.reactNative;
@@ -638,12 +641,113 @@ test("contract.ts still holds the MPS 1.1 pins this gate consumes", () => {
   assert.equal(LIMITS.maxSettingsKeys, 64);
 });
 
-test("unmounted: no app route or shell file imports the gate", () => {
+test("the gate stays unmounted and only the signing site's local checker reads package bytes", () => {
   const walk = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
       e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)],
     );
-  for (const path of walk("apps/web/src")) {
-    assert.ok(!readFileSync(path, "utf8").includes("artifact-gate"), path);
+  const importers = walk("apps/web/src").filter(path => readFileSync(path, "utf8").includes("artifact-gate"));
+  assert.deepEqual(importers.sort(), ["apps/web/src/lib/package-intake.ts", "apps/web/src/lib/rn-package.ts"]);
+  const hints = readFileSync(importers[0]!, "utf8");
+  assert.doesNotMatch(hints, /validateRnwArtifact/);
+  for (const path of importers) {
+    assert.doesNotMatch(readFileSync(path, "utf8"),
+      /mountContribution|BridgeSession|iframe-host|\bfetch\(|\.authed|\bimport\(|\beval\(|createObjectURL|createElement/);
+  }
+});
+
+// Exercise the signing site's local checker with the same RN host fixture.
+// No external module source, registry metadata or real signatures are used.
+function testArchive(change = "") {
+  const { manifest, contents } = base();
+  manifest.source = { provider: "github", repository: "example/notes" };
+  const path = rn(manifest).bundles.ios.path;
+  if (change === "development") {
+    const dev = String(contents[path]).replace("__DEV__=false", "__DEV__=true");
+    contents[path] = dev;
+    Object.assign(rn(manifest).bundles.ios, fileOf(path, dev));
+    rebind(manifest);
+  }
+  contents["modula.product.json"] = JSON.stringify(manifest);
+  if (change === "extra") contents[ROOT + "/src/unlisted.ts"] = "export {};";
+  if (change === "inventory") contents[path] = "changed";
+  contents["hashes.json"] = JSON.stringify({
+    algorithm: "sha256", files: Object.fromEntries(Object.entries(contents).map(([k, v]) => [k, sha(v)])),
+  });
+  if (change === "tamper") contents[path] = "changed";
+  const blocks: Buffer[] = [];
+  for (const [file, value] of Object.entries(contents)) {
+    const bytes = Buffer.from(value as Uint8Array);
+    const h = Buffer.alloc(512);
+    h.write(file === path && change === "traversal" ? "../x" : file === path && change === "duplicate" ? "hashes.json" : file);
+    h.write(bytes.length.toString(8).padStart(11, "0"), 124);
+    h.fill(32, 148, 156);
+    h.write(change === "link" ? "2" : "0", 156);
+    h.write("ustar\0"+"00", 257);
+    h.write(h.reduce((a, b) => a + b, 0).toString(8).padStart(6, "0") + "\0 ", 148);
+    if (change === "header") h[90] = 50;
+    blocks.push(h, bytes, Buffer.alloc((512 - (bytes.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  if (change === "trailing") blocks.push(Buffer.alloc(512, 1));
+  return new File([new Uint8Array(gzipSync(Buffer.concat(blocks)))], "example.modula");
+}
+
+test("package check compares all three bundles and each archived digest", async () => {
+  const archive = testArchive();
+  const result = await inspectReactNativePackage(archive);
+  assert.equal(result.packageSha256, sha(new Uint8Array(await archive.arrayBuffer())));
+  assert.equal(result.id, "com.example.notes");
+  assert.equal(result.surface, "module");
+  assert.equal(result.fileCount, 8);
+  assert.equal(result.bytes.web, Buffer.byteLength(WEB_JS));
+  await assert.rejects(inspectReactNativePackage(testArchive("tamper")), /hashes.json/);
+  await assert.rejects(inspectReactNativePackage(testArchive("inventory")), /inventory differs/);
+  await assert.rejects(inspectReactNativePackage(testArchive("extra")), /undeclared/);
+  await assert.rejects(inspectReactNativePackage(testArchive("development")), /production Metro/);
+});
+
+test("local archive check rejects corrupt headers, links, duplicate names, traversal and trailing data", async () => {
+  for (const what of ["header", "link", "duplicate", "traversal", "trailing"]) {
+    await assert.rejects(inspectReactNativePackage(testArchive(what)), /regular-file archive/, what);
+  }
+  await assert.rejects(inspectReactNativePackage(new File(["x"], "example.tgz")), /gzip/);
+});
+
+test("RN intake requires matched 1.1 metadata, placement, platform declarations and toolchain", () => {
+  const product = (surface = "module") => {
+    const { manifest } = base();
+    manifest.source = { provider: "github", repository: "example/notes" };
+    manifest.identity.kind = rn(manifest).kind = surface;
+    return manifest;
+  };
+  const read = (m: Manifest) => readProductManifest(JSON.stringify(m));
+  for (const surface of ["module", "tab", "panel"]) {
+    const manifest = product(surface);
+    manifest.identity.visibility = "PUBLIC";
+    manifest.signingKey = "ignored";
+    const hint = read(manifest);
+    assert.equal(hint.runtime?.mode, "react-native");
+    assert.equal(hint.kind, surface);
+    assert.equal("visibility" in hint || "signingKey" in hint, false);
+  }
+  const embedded = product("panel");
+  embedded.identity.kind = "addon";
+  assert.throws(() => read(embedded));
+  embedded.contributions = [{ placement: "panel" }];
+  assert.equal(read(embedded).kind, "addon");
+  for (const corrupt of [
+    (m: Manifest) => { m.schema = "modula.product.1.0"; m.productStandard = "1.0"; },
+    (m: Manifest) => { m.productStandard = "1.0"; },
+    (m: Manifest) => { m.identity.kind = "game"; },
+    (m: Manifest) => { rn(m).versions.reactNative = "latest"; },
+    (m: Manifest) => { rn(m).versions.bridge = "2.0.0"; },
+    (m: Manifest) => { delete rn(m).bundles.ios; },
+    (m: Manifest) => { rn(m).bundles.web.mediaType = NATIVE_RN_MEDIA_TYPE; },
+    (m: Manifest) => { rn(m).bundles.android.path = rn(m).bundles.ios.path; },
+  ]) {
+    const m = product();
+    corrupt(m);
+    assert.throws(() => read(m));
   }
 });

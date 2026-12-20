@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { kinds, readProductList, type readProductManifest, repositoryName, type SourceRelease } from "./package-intake";
   import { session } from "./session.svelte";
-  import { link } from "./studio.svelte";
+  import { guide, link } from "./studio.svelte";
 
   type Product = { description: string; productId: string; publisherId: string; displayName: string; state: string; visibility: string; ownerAccountId: string | null };
   type Board = { products: Product[]; profile: {status: string} | null; programme: {state: string} | null };
@@ -41,6 +41,8 @@
   let description = $state("");
   let queue = $state<Hint[]>([]);
   let imported = $state<Hint | null>(null);
+  const runtime = $derived(imported?.runtime);
+  const standaloneTab = $derived(imported?.kind === "tab");
   const queuedProducts = $derived(queue.map(hint => ({
     ...hint, status: board?.products.find(product => product.productId === hint.id)?.state ?? "Not saved",
   })));
@@ -71,6 +73,12 @@
       return ["Join the Builder Programme", "Create your profile, enrol and check membership activation.", link("programme"), "Check membership"];
     if (!ownPublishers.length)
       return ["Link your publisher", "Register a publisher or ask its owner to confirm your access.", link("programme"), "View publishers"];
+    if (runtime?.mode === "react-native")
+      return ["Check the three bundles", "Open Packages and choose the matching .modula file. Your browser can compare the build with its manifest before you test privately.", link("packages"), "Check a React Native package"];
+    if (runtime?.mode === "declarative")
+      return ["Keep this build private", "This MPS 1.0 edition uses the declarative renderer. For React Native, build a new version with the SDK and Metro.", guide, "Read the build guide"];
+    if (runtime?.mode === "engine")
+      return ["Check the runtime dependency", "This engine has no standalone interface. Test it with a compatible game and host.", guide, "Read the build guide"];
     if (!detail)
       return ["Review the draft", "Choose Public for a public listing. Saving a draft does not publish it.", "#new-product", "Review draft"];
     const target = imported?.id === detail.product.productId ? imported.repository.toLowerCase() : "";
@@ -173,10 +181,11 @@
     newProductVisibility = "PRIVATE";
     newPublisherId = hint.publisher;
     newProductId = existing ? "" : hint.id;
-    newProductKind = hint.kind;
+    newProductKind = hint.kind === "tab" ? "" : hint.kind;
     newProductName = existing ? "" : hint.displayName;
     productId = existing ? hint.id : "";
     await loadProduct();
+    if (hint.runtime) return;
     notice = queue.length > 1 ? "" : existing ? "Existing product selected. Check the source below." : "Review the proposed private draft. Nothing has been saved.";
   }
 
@@ -196,6 +205,12 @@
     if (hint) void operation(() => chooseHint(hint));
   }
 
+  function clearImport() {
+    if (busy) return;
+    imported = null; queue = []; notice = ""; error = "";
+    newProductName = ""; newProductId = ""; newProductVisibility = "PRIVATE"; newProductKind = "module";
+  }
+
   async function loadReleases() {
     if (!productId) return;
     await operation(async () => {
@@ -213,6 +228,7 @@
   async function createProduct(event: SubmitEvent) {
     event.preventDefault();
     await operation(async () => {
+      if (standaloneTab || (runtime && newProductVisibility !== "PRIVATE")) throw new Error("This import is for private testing only.");
       await session.authedFetch("/v1/developer/products", { method: "POST", body: JSON.stringify({ productId: newProductId.trim(), publisherId: newPublisherId, kind: newProductKind, displayName: newProductName.trim(), visibility: newProductVisibility }) });
       productId = newProductId.trim().toLowerCase(); newProductId = ""; newProductName = "";
       newProductVisibility = "PRIVATE";
@@ -365,7 +381,7 @@
 </script>
 
 <div class="row-between">
-  <div class="row-wrap"><a href={link("programme")}>Developer profile and enrolment</a><a href="#release-jobs">Jump to release jobs</a></div>
+  <div class="row-wrap"><a href={link("programme")}>Developer profile and enrolment</a>{#if !runtime}<a href="#release-jobs">Jump to release jobs</a>{/if}</div>
   <button type="button" class="button-secondary" onclick={refresh} disabled={busy}>Refresh workspace</button>
 </div>
 {#if error}<p class="banner banner-error" role="alert">{error}</p>{/if}
@@ -410,16 +426,35 @@
         void importDetails(file);
       }} />
     <p>Read one manifest or a list of up to 20 in this tab. Choose and save each product separately. Reloading clears the list.</p>
-    {#if imported}<p role="status">Last import · {imported.id} · {imported.version} · {imported.repository}</p>{/if}
+    {#if imported}
+      <div class="row-between">
+        <p role="status">Last import · {imported.id} · {imported.version} · {imported.repository}</p>
+        <button type="button" class="button-secondary" disabled={busy} onclick={clearImport}>Clear import</button>
+      </div>
+    {/if}
+    {#if runtime?.mode === "react-native"}
+      <div class="workbench-detail stack" aria-label="React Native details" role="group">
+        <div class="row-wrap"><span class="pill">React Native · MPS 1.1</span><strong>{runtime.surface} · SDK {runtime.sdk}</strong></div>
+        <p>Declared sizes in bytes · iOS {runtime.bytes.ios.toLocaleString("en")} · Android {runtime.bytes.android.toLocaleString("en")} · Web {runtime.bytes.web.toLocaleString("en")}</p>
+        <p>Only the manifest has been read. Check the actual package in Packages. Public installation requires registry and host support.</p>
+        {#if standaloneTab}<p>A standalone tab can be inspected here. Product registration does not yet accept this kind.</p>{/if}
+      </div>
+    {:else if runtime?.mode === "declarative"}
+      <p class="banner">Declarative · MPS 1.0. This edition has no React Native bundles.</p>
+    {:else if runtime?.mode === "engine"}
+      <p class="banner">Engine · MPS 1.0. No frontend is declared.</p>
+    {/if}
   </div>
+  {#if !standaloneTab}
   <form id="new-product" class="workbench-form-grid" onsubmit={createProduct}>
     <div class="field"><label for="new-publisher-id">Publisher</label><select id="new-publisher-id" bind:value={newPublisherId} required>{#each ownPublishers as publisher (publisher.publisherId)}<option value={publisher.publisherId}>{publisher.displayName} · {publisher.publisherId}</option>{/each}</select></div>
     <div class="field"><label for="new-product-id">Product ID</label><input id="new-product-id" bind:value={newProductId} placeholder="digital.modula.example" required /></div>
     <div class="field"><label for="new-product-name">Display name</label><input id="new-product-name" bind:value={newProductName} required /></div>
     <div class="field"><label for="new-product-kind">Kind</label><select id="new-product-kind" bind:value={newProductKind}>{#each Object.entries(kinds) as [kind, label]}<option value={kind}>{label}</option>{/each}</select></div>
-    <div class="field"><label for="new-product-visibility">Visibility</label><select id="new-product-visibility" bind:value={newProductVisibility}><option value="PRIVATE">Private</option><option value="INTERNAL">Internal</option><option value="UNLISTED">Unlisted</option><option value="BETA">Beta</option><option value="PUBLIC">Public</option></select></div>
+    <div class="field"><label for="new-product-visibility">Visibility</label><select id="new-product-visibility" disabled={!!runtime} bind:value={newProductVisibility}><option value="PRIVATE">Private</option><option value="INTERNAL">Internal</option><option value="UNLISTED">Unlisted</option><option value="BETA">Beta</option><option value="PUBLIC">Public</option></select></div>
     <button type="submit" class="button-secondary" disabled={busy || !newPublisherId || !newProductId.trim() || !newProductName.trim()}>Create draft product</button>
   </form>
+  {/if}
   {#if ownPublishers.length === 0}<p class="small muted">No publisher is linked yet. <a href={link("programme")}>Register a publisher</a> or ask an operator to check ownership.</p>{/if}
   {#if board?.products.length}
     <div class="row-wrap"><div class="field field-compact"><label for="product-select">Selected product</label><select id="product-select" value={productId} disabled={busy} onchange={event => selectProduct(event.currentTarget.value)}><option value="" disabled>Select an existing product</option>{#each board.products as product (product.productId)}<option value={product.productId}>{product.displayName} · {product.state}</option>{/each}</select></div><button type="button" class="button-secondary" onclick={() => selectProduct()} disabled={busy}>Reload product</button></div>
@@ -447,6 +482,7 @@
   <form class="row-wrap" onsubmit={acceptTransfer}><div class="field field-compact"><label for="transfer-id">Transfer request ID to accept</label><input id="transfer-id" bind:value={transferRequestId} required /></div><button type="submit" class="button-secondary" disabled={busy || !transferRequestId.trim()}>Accept transfer</button></form>
 </section>
 
+{#if !runtime}
 <section class="card stack" id="release-jobs" aria-label="Release jobs">
   <h2>Release jobs</h2>
   {#if board}
@@ -522,3 +558,4 @@
     </div>
   {/if}
 </section>
+{/if}

@@ -55,6 +55,8 @@ const forbiddenMarkers = [
   "SigningOverview",
   "SigningWelcome",
   "SigningArt",
+  "Check a React Native package",
+  "The React Native inventory differs from the packed files.",
   "StudioShell",
   // Route ids/paths as the SvelteKit manifest and hrefs emit them.
   '"/signing"',

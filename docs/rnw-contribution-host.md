@@ -33,6 +33,11 @@ surface, speaking the native bridge 0.1.0 wire. This replaces the divergent
 - `apps/web/src/lib/ContributionHost.svelte` — shell chrome. No route
   renders it yet: installation, integrity and registry resolution are not
   in this slice, and nothing here claims a contribution is installable.
+- The signing site's local `rn-package.ts` checker reuses
+  `validateRnwArtifact` on archive bytes chosen by the user. It also checks
+  the two native bundles and the file inventory in memory. The app-only
+  build excludes this tool. No controller, iframe or installation is
+  created by the check.
 - `apps/rnw-diagnostic` — a diagnostic contribution written as React
   Native source, built with React Native Web (`react-native` aliased).
   A real module's source was not copied across repos: existing modules
