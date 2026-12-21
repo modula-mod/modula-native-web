@@ -124,7 +124,7 @@ export async function inspectReactNativePackage(file: File) {
       throw new Error("Rebuild the " + platform + " bundle with production Metro and the standard root.");
   }
   return {
-    id: hint.id, version: hint.version, name: hint.displayName, repository: hint.repository,
+    id: hint.id, publisher: hint.publisher, version: hint.version, name: hint.displayName, repository: hint.repository,
     ...hint.runtime, fileCount: files.size - 1, frontendSha256: result.artifact.frontendSha256,
     packageSha256: await digest(new Uint8Array(await file.arrayBuffer())),
   };

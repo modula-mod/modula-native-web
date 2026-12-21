@@ -171,6 +171,9 @@ async function openSite(t, width, operator = true, { programmeEntry = false, noH
         {source_connection_id:"src1", product_id:product.productId, state:"ACTIVE", repository:"example/sample",
           signing_challenge:"fixture-challenge", signing_verified_at:null, default_branch:"main"},
       ] : [] });
+      case "/v1/publisher/studio/prepare":
+        writes.push(request.postDataJSON());
+        return ok({ archive: "AA==", sha256: "a".repeat(64) });
       case "/v1/publisher/modules/test.sample/github-releases":
         return ok([
           { releaseTag: "draft-v1", repository: "example/sample", draft: true, valid: false, invalidReason: "Draft releases cannot be ingested" },
@@ -617,3 +620,23 @@ for (const width of [390, 1440]) {
     assert.deepEqual(writes, []);
   });
 }
+
+for (const width of [390, 1440]) test("Studio prepares a private panel and blocks a damaged download at " + width, async t => {
+  const {page, open, button, writes, errors} = await openSite(t, width);
+  await open("My publishing");
+  await page.getByText("Create a module or panel", {exact: true}).click();
+  await page.selectOption("#studio-kind", "panel");
+  await page.fill("#studio-title", "My list");
+  await page.fill("#studio-id", "test.sample");
+  await page.fill("#studio-repo", "example/sample");
+  await page.fill("#studio-rows", "One\nTwo");
+  await button("Build private package").click();
+  await page.locator(".creator [role=alert]").waitFor();
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0], {recipe: {kind: "panel", productId: "test.sample", publisherId: "example",
+    title: "My list", version: "0.1.0-beta.1", repository: "example/sample", items: ["One", "Two"], contact: "", notes: ""}, beta: false});
+  assert.equal(await button("Submit for review").count(), 0);
+  assert.equal(await button("Download .modula").count(), 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.deepEqual(errors, []);
+});
