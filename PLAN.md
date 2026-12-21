@@ -1,7 +1,9 @@
 # Modula Native Web — Plan
 
-Status: scaffold (M0) landed 2026-12-04. This plan is the map, not the
-build. Everything marked **decided** is already true; everything marked
+Status: M0 scaffold, M1 shell + auth and M2 signed-in home landed
+2026-12-04, followed by the 2026-12-15 web overhaul merged to main
+(not deployed). This plan is the map, not the build. Everything marked
+**decided** is already true; everything marked
 **proposed** is a recommendation awaiting Andrei's call.
 
 ## 1. What the web client is
@@ -38,7 +40,7 @@ shell host:
   not a fork of the native app.
 - `modula-native-android` — the Android client (Jetpack Compose track),
   started in parallel with this repo.
-- The three clients share one backend, one module standard (MPS 1.0),
+- The three clients share one backend, one module standard (MPS 1.1),
   one registry, and one doctrine. They do not share UI code: the web
   client is Svelte (see §2), the iOS client is React Native, the
   Android client is Jetpack Compose. TypeScript is the shared language.
@@ -51,7 +53,7 @@ shell host:
   token, single-use with rotation. The web client must implement refresh
   exactly like the native app; where the tokens live in the browser is an
   open decision (D-W3) — there is no keychain in a browser.
-- **Modules** — the MPS 1.0 registry: signed releases, manifests,
+- **Modules** — the MPS 1.1 registry: signed releases, manifests,
   install plans. The web shell fetches manifests and install plans from
   the API and hosts the module frontends.
 - **Feeds** — the feed/product surface the native home renders.

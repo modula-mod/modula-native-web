@@ -24,19 +24,21 @@ in the browser tab instead of on the phone — the ownership rules do not change
   overhaul was built only against the deployed production surface inspected
   that day (`f6b3c33e`, migration 187) — nothing from undeployed server
   `main`, and no endpoint invented.
-- `modula-product-standard` — MPS 1.0, the canonical product contract for
+- `modula-product-standard` — MPS 1.1, the canonical product contract for
   everything installable in Modula, including the modules this shell hosts.
 
 ## Status
 
-Web overhaul in this branch (2026-12-15), **not deployed**: the app-only
+Web overhaul (2026-12-15), merged to main and **not deployed**: the app-only
 shell in `apps/web/src/routes-app/` + `apps/web/src/lib/app/`, built alone
 with `MODULA_APP_ONLY=1` (`npm run build:app`, then
 `scripts/assert-app-build.mjs` proves the expected app pages exist and no
 other site's routes or markers are in the artifact). `npm run check:app`
 type-checks exactly that tree — routes-app, lib/app and the shared
 session/auth files (`apps/web/tsconfig.app.json`); `npm run check:web`
-re-syncs and checks the default tree. 76 tests (`npm test`); the app API
+re-syncs and checks the default tree. Tests run with `npm test` (the
+suite count is not pinned here, so this line cannot rot as suites are
+added); the app API
 tests pin the deployed request/response shapes, including the awkward ones
 (snake_case comments, index-shaped search, object location/website, the
 app-preferences wrapper that rejects any extra key).
