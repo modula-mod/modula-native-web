@@ -1,15 +1,35 @@
 # Modula Web — the browser shell app
 
-SvelteKit 2 app (M1: shell + auth; M2: signed-in home). Static build via
+SvelteKit 2 app. The default tree in `src/routes/` is the site build
+described below; the repo's main build story is the app-only build from
+`src/routes-app/` + `src/lib/app/`, built alone with `MODULA_APP_ONLY=1`
+(`npm run build:app` from the repo root, then
+`scripts/assert-app-build.mjs` proves the expected app pages exist and
+no other site's routes are in the artifact). Static build via
 `@sveltejs/adapter-static` — the Greenfield API is the backend, so the
 client needs no server. Served from `app.modula.digital` (D-W2 hostname
 decided; hosting platform still open). See the repo `PLAN.md`.
 
 ## Routes
 
+Default tree (`src/routes/`):
+
 - `/` — home: welcome + sign-in, or the signed-in home (account, Moliboo,
   installed modules read-only, public catalogue).
 - `/sign-in` — email + password sign-in against the Greenfield API.
+- `/forgot-password` — reset-link request.
+- `/accounts` — the signing accounts page (re-exported from
+  `src/routes/signing/accounts/`).
+- `/guide` — the signing guide page (re-exported from
+  `src/routes/signing/guide/`).
+- `/signing` — the signing workbench.
+- `/signing/accounts` — signing accounts.
+- `/signing/guide` — the signing guide.
+
+App-only tree (`src/routes-app/`, the `build:app` artifact):
+
+- `/` — the app shell.
+- `/sign-in` — sign-in.
 - `/forgot-password` — reset-link request.
 
 ## Session
