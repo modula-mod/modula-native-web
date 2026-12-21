@@ -18,6 +18,7 @@ type Manifest = {
   start_url?: unknown;
   scope?: unknown;
   display?: unknown;
+  description?: unknown;
   theme_color?: unknown;
   icons?: unknown;
   screenshots?: unknown;
@@ -85,6 +86,14 @@ test("manifest theme colour matches the app.html theme-color meta", () => {
   const meta = /<meta name="theme-color" content="([^"]+)" \/>/.exec(html);
   assert.ok(meta, "app.html has no theme-color meta");
   assert.equal(manifest.theme_color, meta[1]);
+});
+
+test("manifest description matches the app.html description meta", () => {
+  const manifest = loadManifest();
+  const html = readFileSync(appHtmlUrl, "utf8");
+  const meta = /<meta name="description" content="([^"]+)" \/>/.exec(html);
+  assert.ok(meta, "app.html has no description meta");
+  assert.equal(manifest.description, meta[1]);
 });
 
 test("app.html links the manifest and both sized icons", () => {
