@@ -1,0 +1,10 @@
+# modula — robots.txt for the default site.
+# This is a crawler instruction only, not access control: it asks search
+# engines not to index the sign-in and operator surfaces below. The server
+# remains the authority for who can actually reach them.
+User-agent: *
+Disallow: /sign-in
+Disallow: /forgot-password
+Disallow: /accounts
+Disallow: /signing/
+Disallow: /guide
