@@ -29,13 +29,18 @@
     api,
     myHandle,
     onIdentity,
+    onOpen,
     onRemoved,
+    hideReplies = false,
   }: {
     post: Post;
     api: AppApi;
     myHandle: string;
     onIdentity: (handle: string) => void;
+    onOpen?: (id: string) => void;
     onRemoved?: (id: string) => void;
+    /** Post detail owns the full thread; the row keeps engagement only. */
+    hideReplies?: boolean;
   } = $props();
 
   let current = $state<Post>(untrack(() => post));
@@ -239,6 +244,9 @@
       {#if current.audience && current.audience !== "public"}
         <span class="byline-note">{current.audience === "followers" ? "Followers" : "Private"}</span>
       {/if}
+      {#if onOpen && current.id}
+        <button class="text-link" type="button" onclick={() => onOpen(current.id)}>Open</button>
+      {/if}
     </header>
 
     {#if current.author.affiliations.length || current.author.badges.length}
@@ -366,7 +374,7 @@
     {/if}
 
     <div class="post-actions">
-      <button
+      {#if !hideReplies}<button
         type="button"
         class="post-action"
         aria-expanded={threadOpen}
@@ -374,7 +382,7 @@
         onclick={toggleThread}
       >
         <Icon name="comment" size={19} /><span>{countLabel(current.replyCount)}</span>
-      </button>
+      </button>{/if}
       <button
         type="button"
         class="post-action"

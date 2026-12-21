@@ -3,6 +3,7 @@
 // settings index. Plain TypeScript so node:test covers every rule; no
 // surface here invents a route, a count, or an item.
 import type { ActivityItem, AppPreferences, Post } from "./api";
+import { DESTINATIONS, type ViewId } from "./registry";
 
 /** The brand is always lowercase in our own system copy. People's names,
  *  handles and post text are never passed through this. */
@@ -10,30 +11,18 @@ export function brandCase(value: string): string {
   return value.replace(/\bmodula\b/gi, "modula");
 }
 
-export type CommandId =
-  | "home" | "discover" | "activity" | "modules" | "moliboo" | "identity"
-  | "settings" | "channels" | "communities" | "reels" | "saved" | "drafts" | "feeds" | "topics" | "creator" | "post" | "shortcuts" | "sidebar"
-  | "settings-appearance" | "settings-notifications" | "settings-data";
+export type CommandId = ViewId | "settings-appearance" | "settings-notifications"
+  | "settings-data" | "shortcuts" | "sidebar";
 
 export interface Command { id: CommandId; label: string; hint: string; keywords: string }
 
+// "post" stays the write-a-post command; the post detail destination has
+// command: null in the registry, so the id is never claimed twice.
 export const COMMANDS: Command[] = [
   { id: "post", label: "Write a post", hint: "Home composer", keywords: "new compose create" },
-  { id: "home", label: "Go to Home", hint: "Your feed", keywords: "feed timeline" },
-  { id: "discover", label: "Go to Discover", hint: "People and topics", keywords: "explore trending people" },
-  { id: "activity", label: "Go to Activity", hint: "Follows, likes, replies", keywords: "notifications unread mentions" },
-  { id: "modules", label: "Open Modules", hint: "Product Hub", keywords: "hub games catalogue gubic" },
-  { id: "moliboo", label: "Visit your Moliboo", hint: "Genesis and certificate", keywords: "companion certificate traits" },
-  { id: "identity", label: "Your identity", hint: "How you appear", keywords: "account handle focus" },
-  { id: "channels", label: "Go to Channels", hint: "Creator announcements", keywords: "broadcast follow polls" },
-  { id: "communities", label: "Go to Communities", hint: "People together", keywords: "groups members" },
-  { id: "reels", label: "Go to Reels", hint: "Video posts", keywords: "video" },
-  { id: "saved", label: "Go to Saved", hint: "Saved and collections", keywords: "bookmarks collections" },
-  { id: "drafts", label: "Go to Drafts", hint: "Unfinished posts", keywords: "unfinished write" },
-  { id: "feeds", label: "My Feeds", hint: "Pinned and custom", keywords: "custom pinned timeline" },
-  { id: "topics", label: "Topics", hint: "Curated feeds", keywords: "hashtags trending" },
-  { id: "creator", label: "Creator Studio", hint: "Insights", keywords: "analytics insights" },
-  { id: "settings", label: "Settings", hint: "Search every setting", keywords: "preferences options" },
+  ...DESTINATIONS.flatMap((d) => d.command
+    ? [{ id: d.id, label: d.command.label, hint: d.command.hint, keywords: d.keywords }]
+    : []),
   { id: "settings-appearance", label: "Appearance and themes", hint: "Settings", keywords: "dark light oled density direction rtl" },
   { id: "settings-notifications", label: "Notification choices", hint: "Settings", keywords: "alerts email digest" },
   { id: "settings-data", label: "Your data", hint: "Settings", keywords: "export delete account privacy" },
@@ -191,9 +180,16 @@ export const SETTINGS_SECTIONS = [
   { id: "home", label: "Home", keywords: "feed default following for you modules" },
   { id: "notifications", label: "Notifications", keywords: "likes mentions email digest alerts" },
   { id: "shortcuts", label: "Keyboard shortcuts", keywords: "keys command search palette" },
-  { id: "sessions", label: "Sessions", keywords: "signed in devices security" },
+  { id: "sessions", label: "Account and security", keywords: "signed in devices security password authenticator sessions" },
   { id: "data", label: "Your data", keywords: "export delete account privacy download" },
-  { id: "not-yet", label: "Not on the web yet", keywords: "chats installing payments moliboo chat" },
+  { id: "feed-digests", label: "Feed, digests and units", keywords: "media only module posts replies digest morning weekly announcements time zone units distance temperature" },
+  { id: "privacy", label: "Privacy", keywords: "public likes read receipts typing indicators presence message previews" },
+  { id: "focus", label: "Focus", keywords: "invisible idle online focus presence" },
+  { id: "delivery", label: "Notification delivery", keywords: "frequency grouping quiet hours do not disturb delivery" },
+  { id: "accessibility", label: "Accessibility", keywords: "reduce motion transparency increase contrast" },
+  { id: "data-state", label: "Export and deletion", keywords: "export deletion grace period state" },
+  { id: "help", label: "Help, legal and status", keywords: "legal policies status support cases help" },
+  { id: "not-yet", label: "Not on the web yet", keywords: "encrypted chats calls installing payments moliboo chat" },
 ] as const;
 
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"];

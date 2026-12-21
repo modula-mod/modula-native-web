@@ -99,6 +99,8 @@
     <button type="button" class="text-link" onclick={() => goto("/forgot-password")}>
       Forgot your password?
     </button>
+    ·
+    <button type="button" class="text-link" onclick={() => goto("/verify")}>Verify your email</button>
   </p>
   <p class="auth-note">
     Sessions on the web live in this tab's memory only, so reloading signs you out. Your

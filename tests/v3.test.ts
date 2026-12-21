@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   channelCanEngage,
+  communityCanPost,
+  communityCanTakePart,
   createV3Api,
   feedPageNotice,
   isNotFound,
@@ -398,7 +400,9 @@ test("identity tabs have their own generation and load more; pending community i
 test("liquid picker and theme-matched blur are present", () => {
   const shell = src("Shell.svelte");
   const css = src("shell.css");
-  assert.match(shell, /liquid-picker/);
+  // B1 mount: the picker moved into CentreHead; Shell must mount it.
+  assert.match(shell, /<CentreHead/);
+  assert.match(src("CentreHead.svelte"), /liquid-picker/);
   assert.match(css, /var\(--chrome\)/);
   assert.match(css, /overscroll-behavior:contain/);
 });
@@ -568,8 +572,8 @@ test("create opens only after act clears busy; Hub detail and handle check are g
       assert.ok(!/openChannel|openCommunity/.test(line), `opener inside act: ${line}`);
     }
   }
-  assert.match(surfaces, /if\(created\)await openChannel\(created\)/);
-  assert.match(surfaces, /if\(created\)await openCommunity\(created\)/);
+  // B13: opening names the object in the hash, still after act() cleared busy.
+  assert.equal(surfaces.match(/if\(created\)openHash\(created\.id\)/g)?.length, 2);
   assert.match(surfaces, /onsubmit=\{createChannelAndOpen\}/);
   assert.match(surfaces, /onsubmit=\{createCommunityAndOpen\}/);
   assert.equal(surfaces.match(/disabled=\{!!busy\}>Create<\/button>/g)?.length, 2);
@@ -581,4 +585,134 @@ test("create opens only after act clears busy; Hub detail and handle check are g
   assert.match(hub, /\{#if detailBusy && !detail\}/);
   assert.match(hub, /async function checkHandle[\s\S]*?if \(busy\) return;/);
   assert.ok(!/catch\(e\)\{detailError/.test(hub), "catalogue paging keeps its own error");
+});
+
+// --- B13 social depth, contract-shaped from fd79f336 handlers --------------
+// register-communities-routes.ts + communities/service.ts, channels/
+// service.ts, register-native-endpoint-routes.ts (reel detail),
+// stories/service.ts StoryGroupDto, audio-rooms roomDto/{room},
+// feeds/service.ts like/follow states, topic-feeds.ts, starter-packs DTO.
+
+test("community members, events and polls read the deployed DTOs; hidden stays hidden", async () => {
+  const event = { id: "e1", communityId: "k1", creatorActorId: "a1", title: "Walk", description: "",
+    startsAt: "2026-12-20T10:00:00.000Z", endsAt: "2026-12-20T12:00:00.000Z", timezone: "Europe/London",
+    location: { type: "inPerson", name: null, onlineUrl: null }, coverAttachmentId: null, coverUrl: null,
+    capacity: null, status: "scheduled", goingCount: 2, interestedCount: 5, viewerResponse: null,
+    version: 1, createdAt: "2026-12-15T00:00:00Z", updatedAt: "2026-12-15T00:00:00Z" };
+  const poll = { id: "p1", communityId: "k1", creatorActorId: "a1", question: "When?",
+    options: [{ id: "o1", position: 0, text: "Sat", voteCount: null }, { id: "o2", position: 1, text: "Sun", voteCount: null }],
+    closesAt: "2026-12-18T00:00:00Z", allowVoteChanges: false, resultsVisibility: "afterVote",
+    status: "open", closed: false, viewerOptionId: null, totalVotes: null, version: 1,
+    createdAt: "2026-12-15T00:00:00Z", updatedAt: "2026-12-15T00:00:00Z" };
+  const f = fake({
+    "/v1/communities/k1/members?limit=20": { items: [{ communityId: "k1", actorId: "a1", role: "owner", status: "active", joinedAt: "2026-12-01T00:00:00Z", profile: { id: "pr1", actorId: "a1", handle: "ada", displayName: "Ada", kind: "person" } }], nextCursor: "c2", hasMore: true },
+    "/v1/communities/k1/events?limit=20": { items: [event], nextCursor: null, hasMore: false },
+    "PUT /v1/communities/k1/events/e1/response": { event: { ...event, viewerResponse: "going", goingCount: 3 } },
+    "/v1/communities/k1/polls?limit=20": { items: [poll], nextCursor: null, hasMore: false },
+    "PUT /v1/communities/k1/polls/p1/vote": { poll: { ...poll, viewerOptionId: "o1", totalVotes: 4, options: poll.options.map((o, i) => ({ ...o, voteCount: i ? 1 : 3 })) } },
+    "POST /v1/communities/k1/posts": { item: { communityId: "k1", moderationState: "visible", featuredAt: null, post: post("x1", "Hello") } },
+  });
+  const api = createV3Api(f.session);
+  const members = await api.communityMembers("k1");
+  assert.equal(members.items[0].identity.handle, "ada");
+  assert.equal(members.items[0].role, "owner");
+  assert.equal(members.nextCursor, "c2");
+  const events = await api.communityEvents("k1");
+  assert.equal(events.items[0].locationName, null, "non-member location stays withheld");
+  assert.equal(events.items[0].timezone, "Europe/London");
+  assert.equal((await api.respondCommunityEvent("k1", "e1", "going")).viewerResponse, "going");
+  assert.deepEqual(JSON.parse(f.calls.at(-1)!.body!), { response: "going" });
+  const polls = await api.communityPolls("k1");
+  assert.equal(polls.items[0].totalVotes, null, "hidden counts are never zero");
+  const voted = await api.voteCommunityPoll("k1", "p1", "o1");
+  assert.equal(voted!.viewerOptionId, "o1");
+  assert.equal((await api.postCommunity("k1", " Hello ", "key-1")).id, "x1");
+  assert.deepEqual(JSON.parse(f.calls.at(-1)!.body!), { text: "Hello", idempotencyKey: "key-1" });
+});
+
+test("community taking part mirrors requireActiveMembership and postingPolicy", () => {
+  const base = { id: "k", name: "K", description: "", category: "", visibility: "public",
+    memberCount: 1, membership: "active", viewerRole: "member", version: 1,
+    membershipPolicy: "open", postingPolicy: "members" };
+  assert.equal(communityCanTakePart(base), true);
+  assert.equal(communityCanTakePart({ ...base, viewerRole: "restricted" }), false);
+  assert.equal(communityCanTakePart({ ...base, membership: "pending", viewerRole: null }), false);
+  assert.equal(communityCanPost({ ...base, postingPolicy: "moderators" }), false);
+  assert.equal(communityCanPost({ ...base, postingPolicy: "moderators", viewerRole: "moderator" }), true);
+});
+
+test("community create sends the chosen policies, private is not discoverable", async () => {
+  const f = fake({ "POST /v1/communities": { community: { id: "k9", slug: "k", name: "K", description: "", category: "General", visibility: "private", discoverable: false, featured: false, memberCount: 1, membership: "active", viewerRole: "owner", recentActivityAt: "2026-12-15T00:00:00Z", artwork: {}, version: 1, membershipPolicy: "approval", postingPolicy: "moderators" } } });
+  const c = await createV3Api(f.session).createCommunity("K", "General", "", { visibility: "private", membershipPolicy: "approval", postingPolicy: "moderators" });
+  assert.equal(c.postingPolicy, "moderators");
+  const body = JSON.parse(f.calls.at(-1)!.body!);
+  assert.equal(body.discoverable, false);
+  assert.equal(body.visibility, "private");
+});
+
+test("channel edit carries expectedVersion; message delete is the deployed route", async () => {
+  const chan = { id: "c1", title: "New", description: "D", icon: null, ownerHandle: "ada", followerCount: 1, messageCount: 1, followed: false, owned: true, version: 3, createdAt: "2026-12-15T00:00:00Z" };
+  const f = fake({
+    "PATCH /v1/channels/c1": chan,
+    "DELETE /v1/channels/c1/messages/m1": { messageId: "m1", deleted: true },
+  });
+  const api = createV3Api(f.session);
+  assert.equal((await api.updateChannel({ ...chan, version: 2 }, " New ", "D")).version, 3);
+  assert.deepEqual(JSON.parse(f.calls.at(-1)!.body!), { title: "New", description: "D", expectedVersion: 2 });
+  await api.deleteChannelMessage("c1", "m1");
+});
+
+test("reel scope and detail, story group, room detail read deployed shapes", async () => {
+  const reel = { id: "r1", caption: "Clip", author: { id: "pr1", actorId: "a1", handle: "ada", displayName: "Ada", kind: "person" }, post: post("x2", "Clip"), likeCount: 4, replyCount: 1 };
+  const roomDto = { id: "rm1", title: "Tea", description: "", status: "live",
+    host: { id: "a1", handle: "ada", displayName: "Ada", avatarUrl: null, role: "host", state: "joined" },
+    coHosts: [], speakers: [{ id: "a2", handle: "bo", displayName: "Bo", avatarUrl: null, role: "speaker", state: "joined", handRaised: false, mutedByHost: false, joinedAt: null, leftAt: null }],
+    speakerCount: 2, listenerCount: 7, scheduledAt: null, startedAt: "2026-12-15T20:00:00Z", endedAt: null,
+    recordingEnabled: false, viewerRole: null, version: 1, createdAt: "2026-12-15T00:00:00Z", updatedAt: "2026-12-15T00:00:00Z" };
+  const f = fake({
+    "/v1/reels?scope=following": [reel],
+    "/v1/reels/r1": reel,
+    "/v1/stories/g1": { groupId: "g1", ownerActorId: "a1", ownerProfileId: "pr1", displayName: "Ada", handle: "ada", avatarUrl: null, visibility: "public", expiresAt: "2026-12-16T00:00:00Z", isOwner: false,
+      items: [{ itemId: "i1", groupId: "g1", mediaKind: "image", mediaUrl: "https://api.modula.digital/v1/media/stories/x.jpg", caption: "Hi", effectId: null, status: "ready", durationMs: null, viewed: false, createdAt: "2026-12-15T20:00:00Z", stickers: [], music: null, editedAt: null, viewerReaction: null }] },
+    "POST /v1/stories/items/i1/viewed": { ok: true },
+    "/v1/audio-rooms/rm1": { room: roomDto },
+  });
+  const api = createV3Api(f.session);
+  assert.equal((await api.reels("following"))[0].id, "r1");
+  assert.equal((await api.reel("r1")).post!.id, "x2");
+  const g = await api.storyGroup("g1");
+  assert.equal(g.items[0].status, "ready");
+  assert.equal(g.items[0].viewed, false);
+  await api.markStoryViewed("i1");
+  const room = await api.audioRoom("rm1");
+  assert.deepEqual(room.speakers.map((x) => x.handle), ["bo"]);
+  assert.equal(room.viewerRole, null);
+});
+
+test("feed like/follow states, topic tags and pack feeds are real", async () => {
+  const feed = { id: "f1", title: "Custom", description: "", icon: null, kind: "custom", author: "ada", likeCount: 3, liked: true, installCount: null, followerCount: 9, followed: false, pinned: false, installed: true };
+  const f = fake({
+    "/v1/feeds/f1": { ...feed, ranking: "chrono", definition: {}, ownerAccountId: "x", ownerHandle: "ada", createdAt: "2026-12-15T00:00:00Z", updatedAt: "2026-12-15T00:00:00Z" },
+    "DELETE /v1/feeds/f1/like": { feedId: "f1", liked: false, likeCount: 2 },
+    "POST /v1/feeds/f1/follow": { feedId: "f1", followed: true, followerCount: 10 },
+    "/v1/topics/stem": { slug: "stem", title: "STEM", description: "", icon: null, kind: "hashtag", tags: ["science"], requiresLocation: false, sortOrder: 1 },
+    "/v1/starter-packs/pk1": { id: "pk1", title: "Pack", description: "", icon: null, ownerAccountId: "x", ownerHandle: "ada", members: [], feeds: [feed], memberCount: 0, feedCount: 1, followerCount: 0, followed: false, shareUrl: "https://api.modula.digital/v1/starter-packs/pk1", createdAt: "2026-12-15T00:00:00Z", updatedAt: "2026-12-15T00:00:00Z" },
+  });
+  const api = createV3Api(f.session);
+  const detail = await api.feed("f1");
+  assert.equal(detail.followerCount, 9);
+  assert.deepEqual(await api.likeFeed("f1", false), { liked: false, likeCount: 2 });
+  assert.deepEqual(await api.followFeed("f1", true), { followed: true, followerCount: 10 });
+  assert.deepEqual((await api.topic("stem")).tags, ["science"]);
+  assert.equal((await api.starterPack("pk1")).feeds[0].id, "f1");
+});
+
+test("Surfaces honour hash ids, open posts, and invent no join or view", () => {
+  const s = src("Surfaces.svelte");
+  assert.match(s, /params\.id/);
+  assert.match(s, /hashFor\(view,\{id\}\)/);
+  assert.ok((s.match(/onOpen=\{onPost\}/g)?.length ?? 0) >= 3);
+  assert.ok(!/recordView|watchMs|audio-rooms\/.*join|Join room/.test(s));
+  assert.match(s, /markStoryViewed/, "viewed only from the shown-media callback");
+  assert.ok(!/\{@html\}|innerHTML|localStorage|sessionStorage/.test(s));
 });
