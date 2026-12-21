@@ -7,7 +7,8 @@
 // src/routes-app instead, and this script is the gate that says the result
 // is true rather than assumed:
 //
-//   - the expected app entry pages exist (home, sign-in, forgot-password);
+//   - the expected app entry pages exist (home, sign-in, forgot-password,
+//     register, verify, reset-password — the reset mail link landing);
 //   - no other-site page or directory exists in the output;
 //   - no built JS/HTML contains a route/marker string that only that site
 //     produces (a leaked chunk or a route-manifest entry fails here even
@@ -36,6 +37,9 @@ const expectedPages = [
   ["index.html"],
   ["sign-in.html", "sign-in/index.html"],
   ["forgot-password.html", "forgot-password/index.html"],
+  ["register.html", "register/index.html"],
+  ["verify.html", "verify/index.html"],
+  ["reset-password.html", "reset-password/index.html"],
 ];
 
 const forbiddenPaths = [
@@ -115,6 +119,6 @@ if (failures.length > 0) {
 }
 
 console.log(
-  `assert-app-build: ok — home/sign-in/forgot-password present, ` +
+  `assert-app-build: ok — home/sign-in/forgot-password/register/verify/reset-password present, ` +
     `no forbidden routes or markers in ${scanned.length} JS/HTML files (${buildDir})`,
 );
