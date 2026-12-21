@@ -9,13 +9,35 @@ and `README.md` for the repo relationships.
 
 ## State
 
-M1 done (2026-12-04, branch `web/m1-svelte-app-auth`): SvelteKit app shell
-with sign-in against the Greenfield API (session refresh, account view,
-forgot password), typed auth client, 32 tests, CI green. M2 done
-(2026-12-04, branch `web/m2-signed-in-home`, base `web/m1-svelte-app-auth`):
-the signed-in home — account view, Moliboo card, installed modules
-(read-only) and the public catalogue, all live from the API, 44 tests.
-No module runtime yet — that is M3.
+The tree at the current main contains more than the first shell and
+signed-in home slices; this section describes only what the tree itself
+proves, and nothing here is a claim that anything is deployed, live or
+downloadable.
+
+- `apps/web` is the SvelteKit app. Its default site (`src/routes`) is the
+  platform and studio shell: sign-in, forgot password, accounts, guide
+  and the studio/signing site under `src/routes/signing`, with the studio
+  components in `src/lib` (for example `StudioShell.svelte` and the
+  `Signing*.svelte` surfaces).
+- The signed-in app lives in `src/routes-app` with its library in
+  `src/lib/app`. The app-only build is `npm run build:app` at the repo
+  root: it sets `MODULA_APP_ONLY=1`, so SvelteKit builds from
+  `src/routes-app` alone, and `scripts/assert-app-build.mjs` verifies
+  the resulting artifact afterwards. `npm run check:app` runs
+  svelte-check for the app build against the app tsconfig.
+- Contributions are hosted by the React Native Web host in
+  `packages/rn-host/` (`@modula/rn-host`): a sandboxed per-contribution
+  host speaking bridge 0.1.0, with its contract, bridge, backend,
+  iframe host, artifact gate and mount gate in `packages/rn-host/src`
+  and shared vectors in `packages/rn-host/test-vectors`. The web app
+  mounts contributions through `apps/web/src/lib/contribution-mount.ts`.
+- `packages/api-client` carries the typed Greenfield API client
+  (`src/client.ts`) and the shared shell doctrine (`src/shell.ts`).
+- Root test suites live under `tests/` and run with
+  `tsx --test tests/*.test.ts` (`npm test`); the signing browser suite
+  is separate (`npm run test:signing`). No test count is pinned here on
+  purpose: the suites change as slices land, and a pinned count in this
+  file goes stale silently. Run the suites to get the current count.
 
 ## Conventions
 
