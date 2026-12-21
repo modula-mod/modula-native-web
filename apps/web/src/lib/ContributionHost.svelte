@@ -77,7 +77,7 @@
 {#if failed}
   <div class="contribution-failed" role="alert">
     <p>{title} couldn’t start.</p>
-    <p class="hint">Close this and try again.</p>
+    <p class="hint">It did not load, and this surface offers no way to close or retry it.</p>
   </div>
 {:else}
   <div
