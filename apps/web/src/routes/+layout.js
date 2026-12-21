@@ -1,3 +1,3 @@
-// All M1 pages are static shell pages: they render without server data and
-// hydrate client-side, where the session store takes over.
+// All pages in this default site are static shell pages: they render
+// without server data and hydrate client-side.
 export const prerender = true;
