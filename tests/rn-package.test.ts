@@ -213,6 +213,15 @@ const replaceEntry = (entries: Entry[], path: string, content: string) =>
 // Archive-level refusals (before any manifest is read)
 // ---------------------------------------------------------------------------
 
+test("checks installation tarballs without changing the release digest or mixing roots", async () => {
+  const members = validEntries().map(e => ({...e, path: "package/" + e.path}));
+  const pack = archive(members, "release.tgz");
+  assert.equal((await inspectReactNativePackage(pack)).packageSha256, sha(new Uint8Array(await pack.arrayBuffer())));
+  await assert.rejects(inspectReactNativePackage(archive([...members, entry("modula.product.json", "{}")], "mixed.tgz")));
+  const corrupted = members.map(e => e.path.endsWith("/src/index.tsx") ? entry(e.path, "changed") : e);
+  await assert.rejects(inspectReactNativePackage(archive(corrupted, "corrupt.tgz")));
+});
+
 test("refuses a wrong extension, an empty file and an archive over 50 MiB", async () => {
   const good = validEntries();
   await assert.rejects(inspectReactNativePackage(archive(good, "example.zip")), /Choose one \.modula or \.tgz/);

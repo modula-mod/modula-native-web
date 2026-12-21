@@ -121,17 +121,26 @@
       {#if error}<p class="banner banner-error" role="alert">{error}</p>{/if}
       {#if review}
         <div class="workbench-detail stack" role="group" id="studio-review" aria-label="Checked package" tabindex="-1">
-          <strong>{review.input.title} · {review.input.version}</strong>
-          <p>Checked iOS, Android and web bundles. Unsigned .modula file</p>
-          <code>{review.result.sha256}</code>
+          <div class="row-between">
+            <h3>{review.input.title}</h3>
+            <span class="pill">{review.input.kind === "panel" ? "Panel" : "Module"} · {review.input.version}</span>
+          </div>
+          <p>Checked iOS, Android and web bundles. This download is unsigned.</p>
+          <div class="build-facts">
+            <span class="overline">.modula SHA-256</span><code>{review.result.sha256}</code>
+          </div>
           <div class="row-wrap">
             <button type="button" class="button-secondary" disabled={busy} onclick={download}>Download .modula</button>
             {#if !review.beta}<button class="button-primary" type="button" disabled={busy} onclick={() => review && setup(review.input)}>Set up this product</button>{/if}
           </div>
           {#if review.beta}
-            <p>{review.input.repository} · {review.result.releaseTag}</p>
-            <p>Repository revision</p><code>{review.result.commit}</code>
-            <p>Release archive SHA-256</p><code>{review.result.packageSha256}</code>
+            <div class="build-facts">
+              <span class="overline">Private GitHub prerelease</span>
+              <strong>{review.input.repository}</strong>
+              <code>{review.result.releaseTag}</code>
+              <span class="overline">Repository revision</span><code>{review.result.commit}</code>
+              <span class="overline">Release archive SHA-256</span><code>{review.result.packageSha256}</code>
+            </div>
             <ConfirmIdentity />
             <label class="check-row"><input type="checkbox" disabled={busy} bind:checked={acknowledged} /> I reviewed this version. Create a private GitHub prerelease and submit it for validation.</label>
             <button class="button-primary" type="button" disabled={!acknowledged || busy} onclick={send}>Submit for review</button>
@@ -150,5 +159,9 @@
   .creator > summary { font-size: 1.15rem; }
   .creator > div { margin-block-start: 1rem; }
   fieldset { border: 0; min-width: 0; margin: 0; padding: 0; }
-  code { overflow-wrap: anywhere; }
+  #studio-review { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+  #studio-review > * { margin-block: 0; }
+  .build-facts { display: grid; gap: 6px; padding: 14px; background: var(--notice-bg); border-radius: var(--radius-sm); }
+  .build-facts .overline:not(:first-child) { margin-top: 8px; }
+  code { overflow-wrap: anywhere; font-size: .8125rem; line-height: 1.5; user-select: all; }
 </style>
