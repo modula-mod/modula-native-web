@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   INVALID_CREDENTIALS_MESSAGE,
+  OFFLINE_MESSAGE,
   isPlainValidationMessage,
   isRateLimited,
   looksLikeEmail,
@@ -94,4 +95,39 @@ test("raw server messages are brand-normalised before they reach sign-in", () =>
     verificationErrorMessage(new ApiError(500, "INTERNAL", "Modula is having a moment")),
     "modula is having a moment",
   );
+});
+
+test("verification errors map every branch to the verify-code copy", () => {
+  const didntWork = "That code didn't work. Check the latest email from modula and try again.";
+  for (const code of ["CHALLENGE_INVALID", "INVALID_CODE", "VERIFICATION_FAILED", "CHALLENGE_NOT_FOUND"]) {
+    assert.equal(verificationErrorMessage(new ApiError(400, code, "nope")), didntWork, code);
+  }
+  assert.equal(
+    verificationErrorMessage(new ApiError(400, "CHALLENGE_EXPIRED", "expired")),
+    "That code has expired. Tap Resend code to get a new one.",
+  );
+  assert.equal(
+    verificationErrorMessage(new ApiError(400, "CHALLENGE_REPLAYED", "replayed")),
+    "That code was already used. If your email is verified, sign in.",
+  );
+  assert.equal(
+    verificationErrorMessage(new ApiError(429, "RATE_LIMITED", "Too many attempts")),
+    "Too many codes requested. Try again in about 10 minutes.",
+  );
+  assert.equal(
+    verificationErrorMessage(new ApiError(429, "SOME_OTHER_CODE", "slow down")),
+    "Too many codes requested. Try again in about 10 minutes.",
+  );
+  assert.equal(verificationErrorMessage(new ApiError(0, "NETWORK_ERROR", "offline")), OFFLINE_MESSAGE);
+  assert.equal(
+    verificationErrorMessage(new ApiError(500, "INTERNAL", "Modula is having a moment")),
+    "modula is having a moment",
+  );
+  assert.equal(
+    verificationErrorMessage(new ApiError(500, "INTERNAL", "")),
+    "Something went wrong. Try again.",
+  );
+  assert.equal(verificationErrorMessage(new Error("boom")), "Something went wrong. Try again.");
+  assert.equal(verificationErrorMessage("boom"), "Something went wrong. Try again.");
+  assert.equal(verificationErrorMessage(undefined), "Something went wrong. Try again.");
 });
