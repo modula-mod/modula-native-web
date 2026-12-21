@@ -53,6 +53,12 @@ button {
   font: inherit;
 }
 
+a:focus-visible,
+button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
 .shell {
   min-height: 100dvh;
   display: flex;
