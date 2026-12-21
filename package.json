@@ -17,7 +17,8 @@
   "name": "modula-native-web",
   "private": true,
   "scripts": {
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --test tests/*.test.ts && npm run test:diagnostic",
+    "test:diagnostic": "npm run test --workspace=@modula/rnw-diagnostic",
     "test:signing": "node --test tests/signing-browser.test.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "npm run build --workspace=@modula/web",
