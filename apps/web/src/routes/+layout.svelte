@@ -26,9 +26,9 @@
 <div class="shell">
   <header class="shell-header">
     <div class="shell-header-inner">
-      <a class="brand" href="/" aria-label="Modula home">
+      <a class="brand" href="/" aria-label="modula home">
         <span class="brand-mark" aria-hidden="true"></span>
-        <span class="brand-name">Modula</span>
+        <span class="brand-name">modula</span>
       </a>
       <nav class="shell-nav" aria-label="Shell">
         <a href="/">Home</a>
@@ -48,7 +48,7 @@
   </main>
 
   <footer class="shell-footer">
-    Modula on the web · API api.modula.digital
+    modula on the web · API api.modula.digital
   </footer>
 </div>
 {/if}
