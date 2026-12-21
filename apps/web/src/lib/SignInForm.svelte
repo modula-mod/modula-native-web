@@ -83,7 +83,7 @@
   <form class="card" onsubmit={submit} novalidate>
     {#if signingSite}
       <h2>Sign in</h2>
-      <p class="subtitle">Use your Modula account to continue.</p>
+      <p class="subtitle">Use your modula account to continue.</p>
     {:else}
       <h1>Welcome back</h1>
       <p class="subtitle">Sign in to your digital world, your way.</p>
@@ -131,7 +131,7 @@
       {#if signingSite}<Icon name="arrow" />{/if}
     </button>
   </form>
-  {#if !signingSite}<p class="muted small center">New to Modula? Account creation arrives with a later milestone.</p>{/if}
+  {#if !signingSite}<p class="muted small center">New to modula? Account creation arrives with a later milestone.</p>{/if}
 </div>
 
 <style>
