@@ -1,0 +1,297 @@
+// B12 Moliboo reads and bonding care, copied from the deployed
+// fd79f336d97bf38c0810b962714933fd6f23fd2d handlers (migration 187):
+//   domains/moliboo-bonding/service.ts  (care, bonding, history)
+//   domains/moliboo-game/service.ts     (quests, inventory, saved outfits)
+//   app/register-moliboo-bonding-routes.ts / register-moliboo-game-routes.ts
+//
+// Two different systems, never merged. Bonding care is the Genesis
+// Personal, keyed by instanceId, one action per UTC day. Quests and the
+// wardrobe shelf are the account game system: this file only READS them.
+// No claim, equip, skill, activity or game-care call exists here, because
+// those are character-scoped and Genesis characterId may be null — and
+// bonding care does not record quest events server-side, so nothing here
+// may imply web care advances a quest. No chat call of any kind: the
+// server accepts a "chat" care action, but no conversation exists on the
+// web, so the UI offers feed, play and groom only (history may still show
+// an app-recorded chat row, verbatim).
+import type { SessionLike } from "../../api";
+import { bool, enc, num, qs, row, rows, str, strings } from "../contract";
+
+// --- Bonding care (domains/moliboo-bonding/service.ts) ----------------------
+
+export type WebCareAction = "feed" | "play" | "groom";
+export const WEB_CARE_ACTIONS: WebCareAction[] = ["feed", "play", "groom"];
+
+export interface Bonding {
+  currentStreak: number;
+  longestStreak: number;
+  totalCareDays: number;
+  totalCareActions: number;
+  /** UTC calendar date (YYYY-MM-DD), or null when no care was ever recorded. */
+  lastCareDate: string | null;
+  bondLevel: number;
+}
+
+export interface CareEntry {
+  /** Verbatim server action, including app-recorded "chat" rows. */
+  action: string;
+  /** UTC calendar date, not a timestamp. */
+  performedAt: string;
+  createdAt: string;
+}
+
+export interface CarePage {
+  actions: CareEntry[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
+export interface CareResult {
+  action: string;
+  performedAt: string;
+  /** false = already recorded today (UTC). That is an answer, not an error. */
+  created: boolean;
+  bonding: Bonding;
+}
+
+export function normalizeBonding(v: unknown): Bonding {
+  const r = row(v);
+  return {
+    currentStreak: num(r.currentStreak),
+    longestStreak: num(r.longestStreak),
+    totalCareDays: num(r.totalCareDays),
+    totalCareActions: num(r.totalCareActions),
+    lastCareDate: str(r.lastCareDate) ?? null,
+    bondLevel: num(r.bondLevel),
+  };
+}
+
+/** The server's day is the UTC calendar day; the client guess at "today"
+ *  is only used to mark buttons done, and the POST answer always wins. */
+export const utcToday = (now = new Date()): string => now.toISOString().slice(0, 10);
+
+/** Which web care actions the loaded history already shows for a UTC date. */
+export function careDoneOn(actions: CareEntry[], date: string): Set<string> {
+  return new Set(actions.filter((a) => a.performedAt === date).map((a) => a.action));
+}
+
+export const careLabel = (action: string): string =>
+  ({ feed: "Fed", play: "Played", groom: "Groomed", chat: "Chatted" })[action] ??
+  action;
+
+// --- Wardrobe items (domains/moliboo-game/service.ts itemDto) ----------------
+// Items carry iconKey and palette, never an artwork URL. The palette is the
+// item's own colours and may be shown as colour; no artwork is invented.
+
+export interface WardrobeItem {
+  itemId: string;
+  name: string;
+  slot: string;
+  access: string;
+  family: string | null;
+  setId: string | null;
+  palette: string[];
+}
+
+export function normalizeItem(v: unknown): WardrobeItem {
+  const r = row(v);
+  return {
+    itemId: str(r.itemId) ?? "",
+    name: str(r.name) ?? "",
+    slot: str(r.slot) ?? "",
+    access: str(r.access) ?? "",
+    family: str(r.family) ?? null,
+    setId: str(r.setId) ?? null,
+    // Only plain hex colours reach a style attribute.
+    palette: strings(r.palette).filter((c) => /^#[0-9a-fA-F]{3,8}$/.test(c.trim())),
+  };
+}
+
+export type InventoryStatus = "owned" | "free" | "earnable_locked" | "premium_locked";
+
+export interface InventoryEntry {
+  item: WardrobeItem;
+  status: string;
+  source: string | null;
+  acquiredAt: string | null;
+  unlockQuestId: string | null;
+}
+
+export interface Inventory {
+  /** Server counts, shown as sent — never recomputed from a filtered view. */
+  counts: { owned: number; free: number; locked: number };
+  entries: InventoryEntry[];
+}
+
+/** Exact status words. A premium piece never becomes a price or a purchase door:
+ *  there is no web checkout, and the server sends no price. */
+export const inventoryStatusLabel = (status: string): string =>
+  ({
+    owned: "Yours",
+    free: "Free for everyone",
+    earnable_locked: "Earnable",
+    premium_locked: "Premium piece — not sold on the web",
+  })[status] ?? "On the shelf";
+
+export interface SavedOutfit {
+  outfitId: string;
+  name: string;
+  itemIds: string[];
+  revision: number;
+  updatedAt: string;
+}
+
+// --- Quests (domains/moliboo-game/service.ts quests()) -----------------------
+// Reward is polymorphic: item (with item or null), surprise_item (a choice
+// from poolItems) or friendship_xp (amount). Unknown reward detail is
+// dropped rather than invented.
+
+export type QuestReward =
+  | { type: "item"; item: WardrobeItem | null }
+  | { type: "surprise_item"; poolItems: WardrobeItem[] }
+  | { type: "friendship_xp"; amount: number }
+  | null;
+
+export interface Quest {
+  questId: string;
+  kind: string;
+  title: string;
+  description: string;
+  familyFilter: string | null;
+  target: number;
+  progress: number;
+  completed: boolean;
+  claimed: boolean;
+  resetsAt: string | null;
+  reward: QuestReward;
+}
+
+export interface Quests {
+  quests: Quest[];
+  rules: { streaksRequired: boolean; missedDaysPenalty: boolean; rewardsDisclosed: boolean };
+}
+
+export function normalizeReward(v: unknown): QuestReward {
+  const r = row(v);
+  if (r.type === "item")
+    return { type: "item", item: r.item ? normalizeItem(r.item) : null };
+  if (r.type === "surprise_item")
+    return { type: "surprise_item", poolItems: rows(r.poolItems).map(normalizeItem).filter((i) => i.itemId) };
+  if (r.type === "friendship_xp") return { type: "friendship_xp", amount: num(r.amount) };
+  return null;
+}
+
+export function normalizeQuest(v: unknown): Quest {
+  const r = row(v);
+  return {
+    questId: str(r.questId) ?? "",
+    kind: str(r.kind) ?? "",
+    title: str(r.title) ?? "",
+    description: str(r.description) ?? "",
+    familyFilter: str(r.familyFilter) ?? null,
+    target: num(r.target),
+    progress: num(r.progress),
+    completed: bool(r.completed),
+    claimed: bool(r.claimed),
+    resetsAt: str(r.resetsAt) ?? null,
+    reward: normalizeReward(r.reward),
+  };
+}
+
+/** Disclosed reward, in words. Null when the server sent nothing we know. */
+export function rewardLabel(reward: QuestReward): string | null {
+  if (!reward) return null;
+  if (reward.type === "item")
+    return reward.item?.name ? `Reward: ${reward.item.name}` : "Reward: a wardrobe piece";
+  if (reward.type === "surprise_item")
+    return reward.poolItems.length
+      ? `Reward: your choice of ${reward.poolItems.map((i) => i.name).filter(Boolean).join(", ")}`
+      : "Reward: your choice of wardrobe piece";
+  return reward.amount > 0 ? `Reward: ${reward.amount} friendship XP in the app` : null;
+}
+
+/** Progress as the server sent it, clamped only for the bar width. */
+export const questPercent = (q: Quest): number =>
+  q.target > 0 ? Math.max(0, Math.min(100, Math.round((q.progress / q.target) * 100))) : 0;
+
+export function createMolibooApi(session: SessionLike) {
+  const get = <T>(path: string): Promise<T> => session.authedJson<T>(path);
+  return {
+    async bonding(instanceId: string): Promise<Bonding> {
+      return normalizeBonding(await get(`/v1/me/moliboos/${enc(instanceId)}/bonding`));
+    },
+    async careHistory(instanceId: string, cursor?: string | null): Promise<CarePage> {
+      const r = row(
+        await get(`/v1/me/moliboos/${enc(instanceId)}/care${qs({ cursor, limit: 20 })}`),
+      );
+      return {
+        actions: rows(r.actions).map((a) => ({
+          action: str(a.action) ?? "",
+          performedAt: str(a.performedAt) ?? "",
+          createdAt: str(a.createdAt) ?? "",
+        })),
+        nextCursor: str(r.nextCursor) ?? null,
+        hasMore: bool(r.hasMore),
+      };
+    },
+    async recordCare(instanceId: string, action: WebCareAction): Promise<CareResult> {
+      const r = row(
+        await session.authedFetch(`/v1/me/moliboos/${enc(instanceId)}/care`, {
+          method: "POST",
+          body: JSON.stringify({ action }),
+        }),
+      );
+      return {
+        action: str(r.action) ?? action,
+        performedAt: str(r.performedAt) ?? "",
+        created: bool(r.created),
+        bonding: normalizeBonding(r.bonding),
+      };
+    },
+    async quests(): Promise<Quests> {
+      const r = row(await get("/v1/moliboo/quests"));
+      const rules = row(r.rules);
+      return {
+        quests: rows(r.quests).map(normalizeQuest).filter((q) => q.questId),
+        rules: {
+          streaksRequired: bool(rules.streaksRequired),
+          missedDaysPenalty: bool(rules.missedDaysPenalty),
+          rewardsDisclosed: bool(rules.rewardsDisclosed),
+        },
+      };
+    },
+    async inventory(): Promise<Inventory> {
+      const r = row(await get("/v1/moliboo/inventory"));
+      const counts = row(r.counts);
+      return {
+        counts: { owned: num(counts.owned), free: num(counts.free), locked: num(counts.locked) },
+        entries: rows(r.entries)
+          .map((e) => ({
+            item: normalizeItem(e.item),
+            status: str(e.status) ?? "",
+            source: str(e.source) ?? null,
+            acquiredAt: str(e.acquiredAt) ?? null,
+            unlockQuestId: str(e.unlockQuestId) ?? null,
+          }))
+          .filter((e) => e.item.itemId),
+      };
+    },
+    async savedOutfits(): Promise<{ outfits: SavedOutfit[]; limit: number }> {
+      const r = row(await get("/v1/moliboo/outfits"));
+      return {
+        outfits: rows(r.outfits)
+          .map((o) => ({
+            outfitId: str(o.outfitId) ?? "",
+            name: str(o.name) ?? "",
+            itemIds: strings(o.itemIds),
+            revision: num(o.revision),
+            updatedAt: str(o.updatedAt) ?? "",
+          }))
+          .filter((o) => o.outfitId),
+        limit: num(r.limit),
+      };
+    },
+  };
+}
+
+export type MolibooApi = ReturnType<typeof createMolibooApi>;

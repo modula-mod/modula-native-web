@@ -6,22 +6,37 @@
   // as yours, never a default name, and no pretend chat.
   import Icon from "./Icon.svelte";
   import SectionState from "./SectionState.svelte";
-  import { appErrorMessage, longDate, type AppApi, type GenesisCompanion } from "./api";
+  import {
+    appErrorMessage,
+    longDate,
+    type AppApi,
+    type GenesisCompanion,
+    type SessionLike,
+  } from "./api";
+  import { session as webSession } from "../session.svelte";
+  import MolibooCare from "./domains/moliboo/MolibooCare.svelte";
+  import MolibooShelf from "./domains/moliboo/MolibooShelf.svelte";
+  import { createMolibooApi } from "./domains/moliboo/moliboo-api";
 
   let {
     api,
+    session,
     companion,
     loadState,
     error,
     reload,
   }: {
     api: AppApi;
+    /** Shell does not pass this yet (B12 owns no Shell edit); the web
+     *  session singleton Shell itself uses is the same SessionLike. */
+    session?: SessionLike;
     companion: GenesisCompanion | null;
     loadState: "loading" | "ready" | "error";
     error: string;
     reload: () => void;
   } = $props();
 
+  const molibooApi = $derived(createMolibooApi(session ?? webSession));
   let name = $state("");
   let naming = $state(false);
   let nameError = $state("");
@@ -178,6 +193,11 @@
           </div>
         </section>
       {/if}
+
+      {#if companion.instanceId}
+        <MolibooCare api={molibooApi} instanceId={companion.instanceId} />
+      {/if}
+      <MolibooShelf api={molibooApi} />
 
       <section class="moliboo-workspace" aria-label="Moliboo workspace">
         <h3>Their workspace</h3>

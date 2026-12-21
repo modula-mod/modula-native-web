@@ -7,12 +7,20 @@
 // src/routes-app instead, and this script is the gate that says the result
 // is true rather than assumed:
 //
-//   - the expected app entry pages exist (home, sign-in, forgot-password);
+//   - the expected app entry pages exist (home, sign-in, forgot-password,
+//     verify, reset-password — the reset mail link landing — and the public
+//     draft legal page);
+//   - registration does not: modula on the web is sign-in-only for accounts
+//     that already exist (2026-12-16 safety cut), so the register route,
+//     its quoted route strings and its API path are forbidden here, as are
+//     the separate verify console's markers;
 //   - no other-site page or directory exists in the output;
 //   - no built JS/HTML contains a route/marker string that only that site
 //     produces (a leaked chunk or a route-manifest entry fails here even
 //     when no page file was prerendered).
 //
+// This proves artifact contents only, never HTTP status: whether the host
+// answers a real 404 for a forbidden path is a deploy-time request check.
 // Markers are deliberately route/marker specific. The bare word "signing"
 // is NOT one: honest app copy may mention it, and the API path
 // /v1/accounts/me must not trip the /accounts check — hence the quoted
@@ -36,6 +44,9 @@ const expectedPages = [
   ["index.html"],
   ["sign-in.html", "sign-in/index.html"],
   ["forgot-password.html", "forgot-password/index.html"],
+  ["verify.html", "verify/index.html"],
+  ["reset-password.html", "reset-password/index.html"],
+  ["legal.html", "legal/index.html"],
 ];
 
 const forbiddenPaths = [
@@ -45,6 +56,9 @@ const forbiddenPaths = [
   "accounts",
   "guide.html",
   "guide",
+  // Sign-in-only: no registration page in the shipped app.
+  "register.html",
+  "register",
 ];
 
 const forbiddenMarkers = [
@@ -68,6 +82,25 @@ const forbiddenMarkers = [
   "routes/signing",
   "signing/accounts",
   "signing/guide",
+  // Registration, cut 2026-12-16: a stray door, manifest entry or API call
+  // fails the build. Quoted route strings, as the manifest and hrefs emit
+  // them, plus the registration API path itself.
+  '"/register"',
+  '"/register/',
+  "'/register'",
+  "'/register/",
+  "/v1/accounts/register",
+  // The door's own words and the register-only wire fields too: plain
+  // account-creation copy or a rebuilt form in any chunk, not just the
+  // auth surfaces the unit test reads, fails the build.
+  "Create account",
+  "acceptedTerms",
+  "inviteCode",
+  // The separate verify console is a different app on a different host; the
+  // app's own /verify is email-code entry and shares only the word.
+  "verification:review",
+  "apps/verify",
+  "verify.modula.digital",
 ];
 
 if (!existsSync(buildDir) || !statSync(buildDir).isDirectory()) {
@@ -115,6 +148,6 @@ if (failures.length > 0) {
 }
 
 console.log(
-  `assert-app-build: ok — home/sign-in/forgot-password present, ` +
+  `assert-app-build: ok — home/sign-in/forgot-password/verify/reset-password/legal present, ` +
     `no forbidden routes or markers in ${scanned.length} JS/HTML files (${buildDir})`,
 );

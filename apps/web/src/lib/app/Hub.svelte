@@ -18,6 +18,13 @@
   } from "./api";
   import { createRequestSequencer, runLatest } from "./requests";
   import { rarityLabel, type Gubic, type HandleCheck, type ProductDetail, type V3Api } from "./v3";
+  import { session } from "../session.svelte";
+  import HubReviews from "./domains/library/HubReviews.svelte";
+  import HubUpdates from "./domains/library/HubUpdates.svelte";
+  import { createLibraryApi, HUB_KINDS } from "./domains/library/library";
+  // Same session singleton PostRow already uses; Shell passes api+v3 only,
+  // so B14 needs no Shell wiring hunk.
+  const lib = createLibraryApi(session);
 
   let { api, v3 }: { api: AppApi; v3: V3Api } = $props();
 
@@ -48,6 +55,43 @@
   const detailRequests = createRequestSequencer();
   let detailBusy = $state(false);
   let moreError = $state("");
+  // Whole-catalogue server search (q + productKind). The old filter only
+  // searched loaded pages and silently missed the rest of the catalogue.
+  let searchKind = $state("all");
+  let searched = $state<{ q: string; kind: string } | null>(null);
+  let searchItems = $state<Product[]>([]);
+  let searchCursor = $state<string | null>(null);
+  let searchState = $state<"idle" | "loading" | "ready" | "error">("idle");
+  let searchError = $state("");
+  const searchRequests = createRequestSequencer();
+  async function runSearch(event: SubmitEvent) {
+    event.preventDefault();
+    const q = query.trim();
+    if (!q && searchKind === "all") { searched = null; searchState = "idle"; return; }
+    const current = searchRequests.begin();
+    searched = { q, kind: searchKind }; searchState = "loading"; searchError = ""; detail = null;
+    try {
+      const p = await lib.hubSearch(q, searchKind);
+      if (!current()) return;
+      searchItems = p.items; searchCursor = p.nextCursor; searchState = "ready";
+    } catch (e) { if (current()) { searchError = appErrorMessage(e); searchState = "error"; } }
+  }
+  async function moreSearch() {
+    if (!searched || !searchCursor || busy) return;
+    const current = searchRequests.capture(); busy = true; searchError = "";
+    try {
+      const p = await lib.hubSearch(searched.q, searched.kind, searchCursor);
+      if (!current()) return;
+      const seen = new Set(searchItems.map((x) => x.moduleId));
+      searchItems = [...searchItems, ...p.items.filter((x) => !seen.has(x.moduleId))];
+      searchCursor = p.nextCursor;
+    } catch (e) { if (current()) searchError = appErrorMessage(e); }
+    finally { busy = false; }
+  }
+  function clearSearch() {
+    searchRequests.begin(); searched = null; searchState = "idle";
+    query = ""; searchKind = "all"; searchItems = []; searchCursor = null;
+  }
   async function openDetail(product: Product) {
     detail = null; detailError = ""; detailBusy = true;
     let stale = false;
@@ -95,10 +139,7 @@
         : selected === "yours"
           ? yours
           : (districts.find((d) => d.kind === selected)?.items ?? []);
-    const q = query.trim().toLowerCase();
-    return q
-      ? base.filter((p) => `${p.name} ${p.description} ${p.publisherName}`.toLowerCase().includes(q))
-      : base;
+    return base;
   });
 
   async function load() {
@@ -135,11 +176,19 @@
         see what is already yours.
       </p>
     </div>
-    <div class="search-field hub-search">
-      <Icon name="search" size={18} />
-      <label class="visually-hidden" for="hub-query">Search the Product Hub</label>
-      <input id="hub-query" type="search" placeholder="Search the Hub" bind:value={query} />
-    </div>
+    <form class="hub-search-form" onsubmit={runSearch}>
+      <div class="search-field hub-search">
+        <Icon name="search" size={18} />
+        <label class="visually-hidden" for="hub-query">Search the whole Product Hub</label>
+        <input id="hub-query" type="search" placeholder="Search the whole Hub" bind:value={query} />
+      </div>
+      <label class="visually-hidden" for="hub-kind">Kind</label>
+      <select id="hub-kind" bind:value={searchKind}>
+        <option value="all">All kinds</option>
+        {#each HUB_KINDS as kind}<option value={kind}>{kind}</option>{/each}
+      </select>
+      <button class="button secondary small">Search</button>
+    </form>
   </header>
 
   {#if loadState === "loading"}
@@ -177,15 +226,44 @@
         {#if detail.versionsError}<p class="inline-error" role="alert">Versions did not load: {appErrorMessage(detail.versionsError)}</p>
         {:else if detail.versions.length}{#each detail.versions as v (v.releaseId || v.version)}<article class="v3-row"><div><strong>Version {v.version}</strong><small>{v.releaseChannel} · {v.releaseState}{v.publishedAt ? ` · ${new Date(v.publishedAt).toLocaleDateString("en-GB")}` : ""}</small></div></article>{/each}
         {:else}<p>No public versions were returned.</p>{/if}
-        <h4>Reviews</h4>
-        {#if detail.reviewsUnavailable}<p>Reviews open once a version is published.</p>
-        {:else if detail.reviewsError}<p class="inline-error" role="alert">Reviews did not load: {appErrorMessage(detail.reviewsError)}</p>
-        {:else if detail.reviews.length}
-          {#if detail.reviewAggregates}<p class="product-meta">{detail.reviewAggregates.count} review{detail.reviewAggregates.count === 1 ? "" : "s"}{detail.reviewAggregates.average !== null ? ` · average ${detail.reviewAggregates.average} / 5` : ""}</p>{/if}
-          {#each detail.reviews as r (r.reviewId)}<article class="v3-row"><div><strong>{r.authorHandle ? `@${r.authorHandle}` : "Review"}</strong> <small>{r.rating} / 5 · version {r.version}{r.isOwnReview ? " · yours" : ""}</small>{#if r.reviewText}<p>{r.reviewText}</p>{/if}</div></article>{/each}
-          {#if detail.reviewsNextCursor}<p class="hub-note">Showing the first {detail.reviews.length} reviews.</p>{/if}
-        {:else}<p>No reviews yet — no invented ratings.</p>{/if}
+        {#key detail.product.moduleId}
+          <HubReviews {lib} {detail} mine={installedById.get(detail.product.moduleId)} />
+        {/key}
       </section>
+    {:else if searched}
+      <section aria-label="Hub search results">
+        <button class="text-link" type="button" onclick={clearSearch}>← Product Hub</button>
+        <h3>{searched.q ? `Results for “${searched.q}”` : "Filtered catalogue"}{searched.kind !== "all" ? ` · ${searched.kind}` : ""}</h3>
+        <p class="hub-note">Searched by the server across the whole listed catalogue, not only the pages loaded here.</p>
+        {#if searchState === "loading"}<SectionState kind="loading" rows={3} />
+        {:else if searchState === "error"}<SectionState kind="error" title="Search did not load" message={searchError} />
+        {:else if !searchItems.length}
+          <SectionState kind="empty" title="Nothing matches that" message="The Hub only shows what is really listed. Try different words or all kinds." />
+        {:else}
+          {#if searchError}<p class="inline-error" role="alert">{searchError}</p>{/if}
+          <div class="product-grid">
+            {#each searchItems as product (product.moduleId)}
+              {@const mine = installedById.get(product.moduleId)}
+              <article class="product-card">
+                <span class="product-mark" class:gubic={product.productKind === "game"} aria-hidden="true"><Icon name={product.productKind === "game" ? "spark" : "modules"} size={24} /></span>
+                <h3>{product.name}</h3>
+                {#if product.description}<p>{product.description}</p>{/if}
+                <p class="product-meta">{trustLabel(product.trustLevel)}{#if product.publisherName} · {product.publisherName}{/if} · {product.productKind}</p>
+                <div class="product-foot">
+                  <span class="chip" class:quiet={!product.installable && !mine} class:yours={Boolean(mine)}>{productStateLabel(product, mine)}</span>
+                  <button class="text-link" type="button" onclick={() => openDetail(product)}>Details</button>
+                </div>
+              </article>
+            {/each}
+          </div>
+          {#if searchCursor}<p class="load-more"><button class="button secondary" disabled={busy} onclick={moreSearch}>Load more results</button></p>{/if}
+        {/if}
+      </section>
+    {:else if selected === "updates"}
+      <section><p class="eyebrow">Product Hub</p><h3>What changed</h3>
+      <p>Newer versions of modules already yours. Updating happens in the app — nothing installs or runs in this browser yet.</p>
+      <HubUpdates {lib} installedCount={installed.length} />
+      <button class="text-link" onclick={() => (selected = "all")}>← All districts</button></section>
     {:else if selected === "gubic" && gubicDistrict && gubic}
       <section class="product-detail"><p class="eyebrow">Gubic</p><h3>Games inside modula</h3>
       <p>Real Gubic catalogue results only. Games do not install or run in this browser yet.</p>
@@ -222,6 +300,7 @@
         {/each}
         {#if gubicDistrict && gubic}<button type="button" class:on={selected === "gubic"} onclick={() => (selected = "gubic")}><span>Gubic</span><span class="district-count">{gubic.games.length}</span></button>{/if}
         <button type="button" class:on={selected === "handles"} onclick={() => (selected = "handles")}><span>Handles</span><span class="district-count">{watchlist.length}</span></button>
+        <button type="button" class:on={selected === "updates"} onclick={() => (selected = "updates")}><span>What changed</span></button>
         {#if installed.length}
           <button type="button" class:on={selected === "yours"} onclick={() => (selected = "yours")}>
             <span>Yours</span><span class="district-count">{installed.length}</span>
@@ -233,10 +312,8 @@
         {#if visible.length === 0}
           <SectionState
             kind="empty"
-            title={query ? "Nothing matches that" : "Nothing here yet"}
-            message={query
-              ? "Try a different search — the Hub only shows what is really listed."
-              : "This district has nothing listed today."}
+            title="Nothing here yet"
+            message="This district has nothing listed today."
           />
         {:else}
           <div class="product-grid">
@@ -282,6 +359,11 @@
         {/if}
       </div>
     </div>
+    <section class="forge-door" aria-label="Make something for modula">
+      <h3>Make something for modula</h3>
+      <p>Forge and the Builder are not on the web yet. There is no half-builder here and no link pretending otherwise.</p>
+    </section>
     {/if}
   {/if}
 </div>
+
