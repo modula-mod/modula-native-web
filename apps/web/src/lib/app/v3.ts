@@ -7,7 +7,10 @@
 // normaliser below reads the DTO those handlers actually return;
 // tests/v3.test.ts pins each shape. Only registered
 // routes appear here. No chat/E2EE, payments, contribution running,
-// Moliboo chat or signing call exists in this file.
+// Moliboo chat or signing call exists in this file. The In-Mail
+// namespace below is read-only (GET only) against the live
+// /v1/in-mail routes verified 2026-12-22 — no compose, reply, move,
+// read-state or draft-send call exists here either.
 import {
   normalizeIdentity,
   normalizePost,
@@ -587,6 +590,125 @@ export function normalizeStarterPackFollow(v: unknown): StarterPackFollow {
   };
 }
 
+
+// --- In-Mail (messaging/service.ts InMailThreadDto / MessageDto, -----------
+// inmail-folders.ts, drafts/inmail-drafts.ts) --------------------------------
+// GET /v1/in-mail answers {items, hasMore, nextCursor}; participants are
+// ParticipantDto {id, handle, displayName, avatarUrl} and externalSender is
+// {address, displayName} or null. Folder-family params (folder/category/
+// important/unread) and GET /v1/in-mail/folders are gated by the
+// messaging-features inMailFolders switch: when it is off the server
+// answers CAPABILITY_DISABLED, which callers must surface as an honest
+// unavailable state — never invented folder counts. The plain list and
+// ?q= search are not gated. Opening a thread marks it read on the server.
+export interface InMailParticipant { id: string | null; handle: string; displayName: string }
+export interface InMailThread {
+  id: string; subject: string; preview: string;
+  participants: InMailParticipant[];
+  externalSender: { address: string; displayName: string | null } | null;
+  folder: string; category: string | null; important: boolean;
+  unread: boolean; markedUnread: boolean; hasAttachments: boolean;
+  hasFullBody: boolean; broadcast: boolean; trashedAt: string | null;
+  updatedAt: string;
+}
+export function normalizeInMailThread(v: unknown): InMailThread {
+  const r = row(v), ext = row(r.externalSender);
+  return {
+    id: str(r.id) ?? "", subject: str(r.subject) ?? "(No subject)",
+    preview: typeof r.preview === "string" ? r.preview : "",
+    participants: rows(r.participants).map((p) => ({
+      id: str(p.id) ?? null, handle: str(p.handle) ?? "",
+      displayName: str(p.displayName) ?? str(p.handle) ?? "Someone",
+    })),
+    externalSender: str(ext.address)
+      ? { address: str(ext.address)!, displayName: str(ext.displayName) ?? null } : null,
+    folder: str(r.folder) ?? "inbox", category: str(r.category) ?? null,
+    important: bool(r.important), unread: bool(r.unread),
+    markedUnread: bool(r.markedUnread), hasAttachments: bool(r.hasAttachments),
+    hasFullBody: bool(r.hasFullBody), broadcast: bool(r.broadcast),
+    trashedAt: str(r.trashedAt) ?? null, updatedAt: str(r.updatedAt) ?? "",
+  };
+}
+/** Who a thread is shown as being with: the external address when the
+ *  thread is with someone outside modula, else the other participants. */
+export function inMailThreadParty(t: InMailThread): string {
+  if (t.externalSender)
+    return t.externalSender.displayName
+      ? `${t.externalSender.displayName} <${t.externalSender.address}>`
+      : t.externalSender.address;
+  return t.participants.map((p) => p.displayName).filter(Boolean).join(", ") || "modula mail";
+}
+export interface InMailMessage {
+  id: string; senderName: string; body: string; hasFullBody: boolean;
+  sentAt: string; isOwn: boolean;
+  attachments: Array<{ filename: string; kind: string }>;
+}
+export function normalizeInMailMessage(v: unknown): InMailMessage {
+  const r = row(v), sender = row(r.sender), ext = row(r.externalSender);
+  return {
+    id: str(r.id) ?? "",
+    senderName: str(sender.displayName) ?? str(sender.handle)
+      ?? (str(ext.address) ? (str(ext.displayName) ?? str(ext.address)!) : "Someone"),
+    // fullBody is only present because the thread read asked for it;
+    // the bounded excerpt is the honest fallback, never a guess.
+    body: typeof r.fullBody === "string" && r.fullBody ? r.fullBody
+      : typeof r.body === "string" ? r.body : "",
+    hasFullBody: bool(r.hasFullBody),
+    sentAt: str(r.sentAt) ?? str(r.createdAt) ?? "",
+    isOwn: bool(r.isOwn),
+    attachments: rows(r.attachments)
+      .map((a) => ({ filename: str(a.filename) ?? "Attachment", kind: str(a.kind) ?? "file" }))
+      .filter((a) => a.filename),
+  };
+}
+export interface InMailFolders {
+  system: Array<{ id: string; total: number; unread: number }>;
+  custom: Array<{ id: string; name: string; total: number; unread: number }>;
+}
+/** GET /v1/in-mail/folders answers {folders, system} — custom folders
+ *  carry counts {total, unread}; system folders carry total/unread flat. */
+export function normalizeInMailFolders(v: unknown): InMailFolders {
+  const r = row(v);
+  return {
+    system: rows(r.system)
+      .map((f) => ({ id: str(f.id) ?? "", total: num(f.total), unread: num(f.unread) }))
+      .filter((f) => f.id),
+    custom: rows(r.folders)
+      .map((f) => {
+        const counts = row(f.counts);
+        return {
+          id: str(f.id) ?? "", name: str(f.name) ?? "Folder",
+          total: num(counts.total), unread: num(counts.unread),
+        };
+      })
+      .filter((f) => f.id),
+  };
+}
+/** The capabilities answer carries inMailFolders {enabled, …} at the top
+ *  level (messagingFeaturesCapabilities) — {enabled:false} when off. */
+export const inMailFoldersEnabled = (v: unknown) =>
+  bool(row(row(v).inMailFolders).enabled);
+export const isCapabilityDisabled = (e: unknown) =>
+  row(e).code === "CAPABILITY_DISABLED" || row(e).code === "CAPABILITY_UNAVAILABLE";
+export interface InMailDraft {
+  id: string; subject: string | null; body: string; recipients: string[];
+  state: string; version: number; updatedAt: string;
+}
+export function normalizeInMailDraft(v: unknown): InMailDraft {
+  const r = row(v);
+  return {
+    id: str(r.id) ?? "",
+    subject: typeof r.subject === "string" && r.subject ? r.subject : null,
+    body: typeof r.body === "string" ? r.body : "",
+    recipients: (Array.isArray(r.recipients) ? r.recipients : []).map((x) =>
+      typeof x === "string" ? x
+        : str(row(x).address) ?? str(row(x).handle) ?? str(row(x).displayName) ?? "",
+    ).filter(Boolean),
+    state: str(r.state) ?? "editing", version: num(r.version),
+    updatedAt: str(r.updatedAt) ?? "",
+  };
+}
+
 export function createV3Api(session: SessionLike) {
   const get = <T>(p: string) => session.authedJson<T>(p);
   const send = (p: string, method: string, body?: unknown) =>
@@ -819,6 +941,31 @@ export function createV3Api(session: SessionLike) {
       rows(row(await get<unknown>("/v1/me/handle-watchlist")).items)
         .map((x) => ({ ...normalizeHandleCheck(x), watching: true }))
         .filter((x) => x.handle),
+
+    // In-Mail, read-only: every method here is a GET. Folder views are
+    // capability-gated server-side; a CAPABILITY_DISABLED answer rejects
+    // so the surface can say folders are unavailable instead of faking
+    // counts. No compose/reply/move/read-state/draft-send call exists.
+    inMailList: (cursor?: string | null, q?: string) =>
+      get(`/v1/in-mail${qs({ limit: 30, cursor, q: q?.trim() || undefined })}`)
+        .then((v) => page(v, normalizeInMailThread)),
+    inMailFolderList: (folder: string, cursor?: string | null) =>
+      get(`/v1/in-mail${qs({ limit: 30, cursor, folder })}`)
+        .then((v) => page(v, normalizeInMailThread)),
+    inMailThread: async (id: string) => {
+      const v = row(await get(`/v1/in-mail/${enc(id)}?fullBody=true`));
+      return {
+        thread: normalizeInMailThread(v.thread),
+        messages: rows(v.messages).map(normalizeInMailMessage).filter((m) => m.id),
+      };
+    },
+    inMailFolders: async (): Promise<InMailFolders> =>
+      normalizeInMailFolders(await get("/v1/in-mail/folders")),
+    inMailFoldersEnabled: async (): Promise<boolean> =>
+      inMailFoldersEnabled(await get("/v1/messaging/capabilities")),
+    inMailDrafts: (cursor?: string | null) =>
+      get(`/v1/me/inmail/drafts${qs({ limit: 30, cursor })}`)
+        .then((v) => page(v, normalizeInMailDraft)),
     watchHandle: (h: string, on: boolean) =>
       send(`/v1/me/handle-watchlist/${enc(h)}`, on ? "PUT" : "DELETE"),
   };
