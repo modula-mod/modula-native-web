@@ -70,7 +70,7 @@
   import { createRequestSequencer } from "./requests";
   import { createV3Api, isNotFound } from "./v3";
 
-  type View = "home" | "discover" | "activity" | "identity" | "moliboo" | "settings" | "channels" | "communities" | "reels" | "saved" | "drafts" | "feeds" | "packs" | "rooms" | "stories" | "creator" | "topics";
+  type View = "home" | "discover" | "activity" | "identity" | "moliboo" | "settings" | "channels" | "communities" | "reels" | "saved" | "drafts" | "feeds" | "packs" | "rooms" | "stories" | "creator" | "topics" | "mail";
   type Load = "idle" | "loading" | "ready" | "error";
 
   const api = createAppApi(session);
@@ -103,6 +103,9 @@
   let identityTabNotice = $state("");
   let identityMoreBusy = $state(false);
   let panel = $state<"search" | "modules" | null>(null);
+  let exploreOpen = $state(false);
+  let exploreElement = $state<HTMLElement | null>(null);
+  let exploreInvoker: HTMLElement | null = null;
   let panelElement = $state<HTMLElement | null>(null);
   let searchInput = $state<HTMLInputElement | null>(null);
   let invoker: HTMLElement | null = null;
@@ -228,7 +231,16 @@
     settings: "Settings", channels: "Channels", communities: "Communities", reels: "Reels",
     saved: "Saved", drafts: "Drafts", feeds: "My Feeds", packs: "My Starter Packs",
     rooms: "Audio Rooms", stories: "Stories", creator: "Creator Studio", topics: "Topics",
+    mail: "In-Mail",
   };
+  // The rail's Explore links, shared verbatim with the mobile Explore
+  // sheet: one list, so a surface can never be linked in one place and
+  // forgotten in the other.
+  const exploreLinks: [View, string][] = [
+    ["channels", "Channels"], ["communities", "Communities"], ["reels", "Reels"],
+    ["topics", "Topics"], ["stories", "Stories"], ["rooms", "Audio Rooms"],
+    ["mail", "In-Mail"], ["packs", "My Starter Packs"],
+  ];
   const feedLabels: Record<FeedMode,string> = { forYou:"For You", following:"Following", modules:"Modules" };
   async function loadIdentityTab(tab = identityTab) {
     if (!identity) return;
@@ -653,6 +665,19 @@
     shortcutsInvoker = null;
   }
 
+  async function openExplore(from?: Event) {
+    exploreInvoker = (from?.currentTarget as HTMLElement) ?? (document.activeElement as HTMLElement);
+    exploreOpen = true;
+    await tick();
+    exploreElement?.querySelector<HTMLElement>("button")?.focus();
+  }
+
+  function closeExplore() {
+    exploreOpen = false;
+    if (exploreInvoker?.isConnected) exploreInvoker.focus();
+    exploreInvoker = null;
+  }
+
   function toggleSidebar() {
     collapsed = !collapsed;
     try { localStorage.setItem("modula.web.sidebar", collapsed ? "collapsed" : "open"); } catch { /* layout only */ }
@@ -774,7 +799,7 @@
       settingsTarget = isSettingsSection(section) ? section : null;
       return;
     }
-    if ((["home","discover","activity","identity","moliboo","settings","channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","creator","topics"] as string[]).includes(hash)) {
+    if ((["home","discover","activity","identity","moliboo","settings","channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","creator","topics","mail"] as string[]).includes(hash)) {
       view = hash as View;
       ensure(view);
     }
@@ -824,6 +849,12 @@
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       const typing = /INPUT|TEXTAREA|SELECT/.test(target.tagName) || target.isContentEditable;
+      if (exploreOpen) {
+        // Same modal rule as the shortcuts help: Esc closes it and no
+        // shortcut fires behind the sheet.
+        if (event.key === "Escape") closeExplore();
+        return;
+      }
       if (shortcutsOpen) {
         // Modal means modal: Esc closes it, Tab is trapped inside it, and
         // no shortcut fires behind the backdrop.
@@ -979,7 +1010,7 @@
       </button>
       {#if !collapsed}
       <details class="rail-section" open><summary>Explore</summary>
-        {#each [["channels","Channels"],["communities","Communities"],["reels","Reels"],["topics","Topics"],["stories","Stories"],["rooms","Audio Rooms"],["packs","My Starter Packs"]] as [id,label]}
+        {#each exploreLinks as [id,label]}
           <button type="button" class="rail-link" class:on={view===id} aria-current={view===id && !panel ? "page" : undefined} onclick={()=>go(id as View)}>{label}</button>{/each}
       </details>
       <details class="rail-section" open><summary>Your things</summary>
@@ -1030,6 +1061,9 @@
         {/if}
         <button type="button" class="icon-button mobile-search" aria-label="Search" aria-haspopup="dialog" aria-expanded={panel === "search"} onclick={(e) => openPanel("search", e)}>
           <Icon name="search" size={21} />
+        </button>
+        <button type="button" class="icon-button mobile-explore" aria-label="Explore" aria-haspopup="dialog" aria-expanded={exploreOpen} onclick={(e) => openExplore(e)}>
+          <Icon name="discover" size={21} />
         </button>
       </div>
       {#if view === "home" && scrolled && pickerOpen}
@@ -1446,7 +1480,7 @@
         </section>
       {/if}
 
-    {:else if ["channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","creator","topics"].includes(view)}
+    {:else if ["channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","creator","topics","mail"].includes(view)}
       {#key view}
         {#await import("./Surfaces.svelte")}
           <SectionState kind="loading" rows={4} />
@@ -1535,8 +1569,8 @@
     <section class="context-card quiet-card">
       <h2>modula on the web</h2>
       <p>
-        Your feed, identity, Hub and Moliboo are real here. Chats, installing modules and
-        staying signed in after a reload are not on the web yet.
+        Your feed, identity, Hub and Moliboo are real here. Chats and installing modules
+        are not on the web yet.
       </p>
     </section>
   </aside>
@@ -1650,6 +1684,36 @@
         <Hub {api} {v3} />
       </div>
     {/if}
+  </div>
+{/if}
+
+{#if exploreOpen}
+  <div class="explore-backdrop">
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class="explore-sheet"
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+      aria-label="Explore"
+      bind:this={exploreElement}
+      onkeydown={(e) => trapTab(e, exploreElement)}
+    >
+      <header>
+        <h2>Explore</h2>
+        <button type="button" class="icon-button" aria-label="Close Explore" onclick={closeExplore}>
+          <Icon name="close" size={20} />
+        </button>
+      </header>
+      <nav class="command-list explore-list" aria-label="Explore">
+        {#each exploreLinks as [id, label]}
+          <button type="button" class:on={view === id} aria-current={view === id && !panel ? "page" : undefined} onclick={() => { closeExplore(); go(id); }}>
+            <span><strong>{label}</strong></span>
+            <Icon name="arrow-right" size={16} />
+          </button>
+        {/each}
+      </nav>
+    </div>
   </div>
 {/if}
 
