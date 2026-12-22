@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import Avatar from "./Avatar.svelte"; import Icon from "./Icon.svelte"; import PostRow from "./PostRow.svelte"; import SectionState from "./SectionState.svelte";
+  import Avatar from "./Avatar.svelte"; import Icon from "./Icon.svelte"; import PostRow from "./PostRow.svelte"; import SectionState from "./SectionState.svelte"; import StoryViewer from "./StoryViewer.svelte";
   import { appErrorMessage, relativeTime, safeWebUrl, type AppApi, type Identity, type Post } from "./api";
   import { channelCanEngage, feedPageNotice, pollPercent, storyRingLabel, CREATOR_VIEW_KEYS, type AudioRooms, type Channel, type ChannelMessage, type Community, type CreatorInsights, type Draft, type Reel, type Simple, type StarterPackFollow, type StoryRailEntry, type V3Api } from "./v3";
   import { createRequestSequencer } from "./requests";
@@ -23,7 +23,7 @@
   const surfaceRequests = createRequestSequencer();
   let packResult = $state<StarterPackFollow|null>(null); let unavailableMembers = $state(0);
   let creator = $state<CreatorInsights|null>(null);
-  let stories = $state<StoryRailEntry[]>([]);
+  let stories = $state<StoryRailEntry[]>([]); let storyIndex = $state<number|null>(null);
   let title = $state(""); let description = $state(""); let draft = $state("");
   let pollA = $state(""); let pollB = $state(""); let selected = $state<Simple|null>(null); let query = $state("");
   const shownItems=$derived(items.filter(i=>!query||`${i.title} ${i.description} ${i.meta}`.toLowerCase().includes(query.toLowerCase())));
@@ -42,7 +42,7 @@
     else if(view==="packs"){const r=await v3.starterPacks();if(!current())return;items=r}
     else if(view==="rooms"){const r=await v3.audioRooms();if(!current())return;rooms=r}
     else if(view==="topics"){const r=await v3.topics();if(!current())return;items=r}
-    else if(view==="stories"){const r=await v3.stories();if(!current())return;stories=r}
+    else if(view==="stories"){const r=await v3.stories();if(!current())return;stories=r;storyIndex=null}
     else if(view==="creator"){const r=await v3.creator();if(!current())return;creator=r}
     if(current())loadState="ready"}catch(e){if(current()){error=appErrorMessage(e);loadState="error"}}}
   // A stale generation neither assigns nor reports its error; a current
@@ -85,7 +85,7 @@
   },current)}
   async function moreRooms(status:"live"|"scheduled"){if(!rooms)return;const cur=rooms[status].nextCursor;if(!cur)return;const current=surfaceRequests.capture();await act(status,async()=>{const p=await v3.audioRoomsPage(status,cur);if(!current()||!rooms)return;rooms={...rooms,[status]:{...p,items:fresh(rooms[status].items,p.items)}}},current)}
   onMount(load);
-  const labels:Record<Surface,[string,string]>={channels:["Channels","Announcements from creators. Follow, react and vote — channels have no replies by design."],communities:["Communities","Real communities, members and posts."],reels:["Reels","Video posts, one player at a time."],saved:["Saved","Your saved posts and collections, once — never duplicated."],drafts:["Drafts","Unfinished posts saved to modula."],feeds:["My Feeds","Built-in and custom feeds from the server."],packs:["My Starter Packs","Starter packs you made. There is no pack discovery on the server yet, so none is invented here."],rooms:["Audio Rooms","Live and scheduled rooms. Joining audio is not in the browser yet."],stories:["Stories","The real stories rail. The viewer stays in the app until web media playback is proven."],creator:["Creator Studio","Real insights for the last 28 days. No payments or payouts here."],topics:["Topics","Curated topic feeds from modula."]};
+  const labels:Record<Surface,[string,string]>={channels:["Channels","Announcements from creators. Follow, react and vote — channels have no replies by design."],communities:["Communities","Real communities, members and posts."],reels:["Reels","Video posts, one player at a time."],saved:["Saved","Your saved posts and collections, once — never duplicated."],drafts:["Drafts","Unfinished posts saved to modula."],feeds:["My Feeds","Built-in and custom feeds from the server."],packs:["My Starter Packs","Starter packs you made. There is no pack discovery on the server yet, so none is invented here."],rooms:["Audio Rooms","Live and scheduled rooms. Joining audio is not in the browser yet."],stories:["Stories","The real stories rail. Open a story to step through the rail — the rail returns no playable media for the web yet, and the viewer says so instead of faking playback."],creator:["Creator Studio","Real insights for the last 28 days. No payments or payouts here."],topics:["Topics","Curated topic feeds from modula."]};
 </script>
 <section class="v3-surface">
  <header class="v3-head"><p class="eyebrow">modula</p><h2>{channel?.title??community?.name??selected?.title??labels[view][0]}</h2><p>{channel?.description||community?.description||selected?.description||labels[view][1]}</p>
@@ -149,7 +149,8 @@
 
  {:else if view==="stories"}
    {#if !stories.length}<SectionState kind="empty" title="No stories right now" message="The rail is empty, honestly."/>{/if}
-   <div class="v3-grid">{#each stories as st(st.id)}<article class="v3-card"><strong>{st.title}</strong><small>{st.handle?`@${st.handle} · `:""}{storyRingLabel(st)} · {st.itemCount} {st.itemCount===1?"story":"stories"}</small></article>{/each}</div>
+   {#if storyIndex!==null&&stories.length}<StoryViewer entries={stories} index={storyIndex} onclose={()=>storyIndex=null} onnavigate={(i)=>storyIndex=i}/>{/if}
+   <div class="v3-grid">{#each stories as st, i(st.id)}<button class="v3-card" onclick={()=>storyIndex=i}><strong>{st.title}</strong><small>{st.handle?`@${st.handle} · `:""}{storyRingLabel(st)} · {st.itemCount} {st.itemCount===1?"story":"stories"}</small><span>Open</span></button>{/each}</div>
  {:else if view==="rooms"}
    {#if !rooms?.enabled}<SectionState kind="empty" title="Audio Rooms are not available" message="The server says audio rooms are switched off right now."/>
    {:else}
