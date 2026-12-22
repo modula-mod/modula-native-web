@@ -204,13 +204,36 @@ export interface Reel {
 // GET /v1/audio-rooms returns {rooms, nextCursor} for ONE status (default
 // live); capabilities are {capabilities: {enabled, …}} and the list handler
 // itself does not refuse when disabled, so the gate is the client's job.
+/** One person the room DTO lists (host, a co-host or a speaker). The wire
+ *  shape is the participant object the host also uses — never an identity
+ *  DTO — so only the fields it actually carries are read. */
+export interface AudioRoomParticipant {
+  id: string; handle: string; displayName: string; role: string;
+  state: string; handRaised: boolean; mutedByHost: boolean;
+  joinedAt: string | null; leftAt: string | null;
+}
+export function normalizeAudioRoomParticipant(v: unknown): AudioRoomParticipant {
+  const r = row(v);
+  return {
+    id: str(r.id) ?? "", handle: str(r.handle) ?? "",
+    displayName: str(r.displayName) ?? "",
+    role: str(r.role) ?? "", state: str(r.state) ?? "",
+    handRaised: bool(r.handRaised), mutedByHost: bool(r.mutedByHost),
+    joinedAt: str(r.joinedAt) ?? null, leftAt: str(r.leftAt) ?? null,
+  };
+}
 export interface AudioRoom {
   id: string; title: string; description: string; status: string;
   hostHandle: string; hostName: string; speakerCount: number;
   listenerCount: number; scheduledAt: string | null; startedAt: string | null;
+  endedAt: string | null; createdAt: string | null; updatedAt: string | null;
+  recordingEnabled: boolean; viewerRole: string | null;
+  host: AudioRoomParticipant | null;
+  coHosts: AudioRoomParticipant[]; speakers: AudioRoomParticipant[];
 }
 export function normalizeAudioRoom(v: unknown): AudioRoom {
   const r = row(v), host = row(r.host);
+  const hasHost = Object.keys(host).length > 0;
   return {
     id: str(r.id) ?? "", title: str(r.title) ?? "Audio room",
     description: typeof r.description === "string" ? r.description : "",
@@ -218,7 +241,55 @@ export function normalizeAudioRoom(v: unknown): AudioRoom {
     hostHandle: str(host.handle) ?? "", hostName: str(host.displayName) ?? "",
     speakerCount: num(r.speakerCount), listenerCount: num(r.listenerCount),
     scheduledAt: str(r.scheduledAt) ?? null, startedAt: str(r.startedAt) ?? null,
+    endedAt: str(r.endedAt) ?? null, createdAt: str(r.createdAt) ?? null,
+    updatedAt: str(r.updatedAt) ?? null,
+    recordingEnabled: bool(r.recordingEnabled),
+    viewerRole: str(r.viewerRole) ?? null,
+    host: hasHost ? normalizeAudioRoomParticipant(r.host) : null,
+    coHosts: rows(r.coHosts).map(normalizeAudioRoomParticipant),
+    speakers: rows(r.speakers).map(normalizeAudioRoomParticipant),
   };
+}
+/** The people a room actually lists, host first, each person once. The
+ *  server counts (speakerCount/listenerCount) can cover people the DTO
+ *  does not list, so a short list is never presented as everyone. */
+export function roomListedParticipants(room: AudioRoom): AudioRoomParticipant[] {
+  const seen = new Set<string>(); const out: AudioRoomParticipant[] = [];
+  for (const p of [room.host, ...room.coHosts, ...room.speakers]) {
+    if (!p) continue;
+    const key = p.id || p.handle;
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    out.push(p);
+  }
+  return out;
+}
+/** GET /v1/audio-rooms/capabilities answers {capabilities: {enabled,
+ *  maxSpeakers, maxCoHosts, recording}}. Those are the ONLY capability
+ *  fields the server returns: none of them enables joining from the web,
+ *  and no join route is wired in this file. */
+export interface AudioRoomCapabilities {
+  enabled: boolean; maxSpeakers: number; maxCoHosts: number; recording: boolean;
+}
+export function normalizeAudioRoomCapabilities(v: unknown): AudioRoomCapabilities {
+  const caps = row(row(v).capabilities);
+  return {
+    enabled: bool(caps.enabled), maxSpeakers: num(caps.maxSpeakers),
+    maxCoHosts: num(caps.maxCoHosts), recording: bool(caps.recording),
+  };
+}
+export interface AudioRoomJoinState {
+  canJoin: false; label: string; message: string;
+}
+/** Join state is derived only from the room status and the capabilities
+ *  above. Because no capability enables a web join and there is no wired
+ *  join endpoint, canJoin is always false here — the label says which
+ *  honest reason applies instead of offering an inert join button. */
+export function audioRoomJoinState(room: AudioRoom, caps: AudioRoomCapabilities): AudioRoomJoinState {
+  if (!caps.enabled) return { canJoin: false, label: "Joining is unavailable", message: "The server says audio rooms are switched off right now, so this room cannot be joined." };
+  if (room.status === "scheduled") return { canJoin: false, label: "This room has not started yet", message: "It is scheduled, not live. Joining audio is not available in the browser, so there is nothing to join from the web yet." };
+  if (room.status !== "live") return { canJoin: false, label: "This room is not live", message: "Only a live room could be joined, and joining audio is not available in the browser." };
+  return { canJoin: false, label: "Joining is not available in the browser", message: "You can read this room's details here, but modula on the web cannot join its audio — there is no speaking or listening in the browser. The app is where live audio rooms happen." };
 }
 export function normalizeAudioRoomsPage(v: unknown): Page<AudioRoom> {
   const r = row(v);
@@ -229,7 +300,7 @@ export function normalizeAudioRoomsPage(v: unknown): Page<AudioRoom> {
   };
 }
 export interface AudioRooms {
-  enabled: boolean;
+  enabled: boolean; capabilities: AudioRoomCapabilities;
   live: Page<AudioRoom>; scheduled: Page<AudioRoom>;
   liveError: unknown; scheduledError: unknown;
 }
@@ -410,13 +481,24 @@ export function normalizeProductReviews(v: unknown) {
     nextCursor: str(r.nextCursor) ?? null,
   };
 }
-/** The publisher endpoint returns the database row, snake_case. */
+/** The publisher endpoint returns the database row, snake_case. The
+ *  website is only kept when it is a real http(s) URL: the Hub renders it
+ *  as a link, so anything else (including script schemes) is dropped to
+ *  null rather than linked or shown as a site. */
 export function normalizePublisher(v: unknown): PublisherRow {
   const r = row(v);
+  const rawWebsite = str(r.website) ?? null;
+  let website: string | null = null;
+  if (rawWebsite) {
+    try {
+      const parsed = new URL(rawWebsite);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") website = rawWebsite;
+    } catch { website = null; }
+  }
   return {
     publisherId: str(r.publisher_id) ?? "",
     displayName: str(r.display_name) ?? "",
-    website: str(r.website) ?? null,
+    website,
     status: str(r.status) ?? "", trustLevel: str(r.trust_level) ?? "",
   };
 }
@@ -743,16 +825,16 @@ export function createV3Api(session: SessionLike) {
       get(`/v1/topics/${enc(slug)}/items${qs({ limit: 20, cursor })}`).then(normalizeFeedItems),
     audioRoomsPage,
     audioRooms: async (): Promise<AudioRooms> => {
-      const caps = row(row(await get("/v1/audio-rooms/capabilities")).capabilities);
-      if (!bool(caps.enabled)) {
-        return { enabled: false, live: emptyPage(), scheduled: emptyPage(), liveError: null, scheduledError: null };
+      const capabilities = normalizeAudioRoomCapabilities(await get("/v1/audio-rooms/capabilities"));
+      if (!capabilities.enabled) {
+        return { enabled: false, capabilities, live: emptyPage(), scheduled: emptyPage(), liveError: null, scheduledError: null };
       }
       // Each status is its own request; a failure is said, never an empty list.
       const [live, scheduled] = await Promise.allSettled([
         audioRoomsPage("live"), audioRoomsPage("scheduled"),
       ]);
       return {
-        enabled: true,
+        enabled: true, capabilities,
         live: live.status === "fulfilled" ? live.value : emptyPage(),
         scheduled: scheduled.status === "fulfilled" ? scheduled.value : emptyPage(),
         liveError: live.status === "rejected" ? live.reason : null,
@@ -841,6 +923,15 @@ export function createV3Api(session: SessionLike) {
           ? normalizePublisher(publisher.value) : null,
         publisherError: publisher.status === "rejected" ? publisher.reason : null,
       };
+    },
+    // The next page of reviews for an open product detail, on the same
+    // endpoint and cursor the first page returned. Aggregates travel with
+    // the page exactly as the server returns them; the Hub keeps the first
+    // page's aggregates, which already cover every review.
+    productReviewsPage: async (moduleId: string, cursor: string) => {
+      return normalizeProductReviews(
+        await get<unknown>(`/v1/registry/modules/${enc(moduleId)}/reviews${qs({ limit: 20, cursor })}`),
+      );
     },
     checkHandle: async (handle: string): Promise<HandleCheck> => {
       const clean = handle.trim().replace(/^@/, "");

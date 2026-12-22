@@ -2,8 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  audioRoomJoinState,
   channelCanEngage,
   createV3Api,
+  normalizeAudioRoom,
+  normalizeAudioRoomCapabilities,
+  roomListedParticipants,
   feedPageNotice,
   isNotFound,
   normalizeChannel,
@@ -154,6 +158,82 @@ test("audio rooms read {rooms} per status, gated on capabilities", async () => {
   assert.ok(r.scheduledError instanceof Error, "a failure is not an empty scheduled list");
 });
 
+test("audio room capabilities keep every field the server returns", () => {
+  const caps = normalizeAudioRoomCapabilities({ capabilities: { enabled: true, maxSpeakers: 13, maxCoHosts: 2, recording: true } });
+  assert.deepEqual(caps, { enabled: true, maxSpeakers: 13, maxCoHosts: 2, recording: true });
+  // Missing or malformed capabilities never default to enabled.
+  assert.deepEqual(normalizeAudioRoomCapabilities({}), { enabled: false, maxSpeakers: 0, maxCoHosts: 0, recording: false });
+  assert.deepEqual(normalizeAudioRoomCapabilities(null), { enabled: false, maxSpeakers: 0, maxCoHosts: 0, recording: false });
+});
+
+test("audio rooms carry their capabilities through to the surface", async () => {
+  const f = fake({
+    "/v1/audio-rooms/capabilities": { capabilities: { enabled: true, maxSpeakers: 13, maxCoHosts: 2, recording: true } },
+    "/v1/audio-rooms?status=live&limit=30": { rooms: [room("r1", "live")], nextCursor: null },
+    "/v1/audio-rooms?status=scheduled&limit=30": { rooms: [], nextCursor: null },
+  });
+  const r = await createV3Api(f.session).audioRooms();
+  assert.deepEqual(r.capabilities, { enabled: true, maxSpeakers: 13, maxCoHosts: 2, recording: true });
+});
+
+const participant = (id: string, handle: string, role: string, extra: Record<string, unknown> = {}) => ({
+  id, handle, displayName: `Name ${handle}`, avatarUrl: null, role, state: "joined",
+  handRaised: false, mutedByHost: false, joinedAt: "2026-12-15T18:01:00Z", leftAt: null, ...extra,
+});
+
+test("room detail reads schedule, recording, viewer role and listed participants from the DTO", () => {
+  const dto = {
+    ...room("r9", "live"),
+    host: participant("a1", "ada", "host"),
+    coHosts: [participant("a2", "sam", "coHost")],
+    speakers: [participant("a2", "sam", "coHost"), participant("a3", "kim", "speaker", { handRaised: true, mutedByHost: true })],
+    recordingEnabled: true, viewerRole: "listener",
+    endedAt: "2026-12-15T19:00:00Z",
+  };
+  const r = normalizeAudioRoom(dto);
+  assert.equal(r.recordingEnabled, true);
+  assert.equal(r.viewerRole, "listener");
+  assert.equal(r.startedAt, "2026-12-15T18:00:00Z");
+  assert.equal(r.endedAt, "2026-12-15T19:00:00Z");
+  assert.equal(r.createdAt, "2026-12-15T00:00:00Z");
+  assert.equal(r.speakerCount, 1);
+  assert.equal(r.listenerCount, 4);
+  // Host first, the co-host listed once even though the DTO also repeats
+  // them among the speakers, then the remaining speaker with their flags.
+  const listed = roomListedParticipants(r);
+  assert.deepEqual(listed.map((x) => [x.handle, x.role]), [["ada", "host"], ["sam", "coHost"], ["kim", "speaker"]]);
+  assert.equal(listed[2].handRaised, true);
+  assert.equal(listed[2].mutedByHost, true);
+  // A room whose DTO lists nobody yields an empty list, never invented people.
+  assert.deepEqual(roomListedParticipants(normalizeAudioRoom({ ...room("r0", "live"), host: {}, coHosts: [], speakers: [] })), []);
+});
+
+test("room join state is always unavailable, with the reason the status and capabilities give", () => {
+  const caps = normalizeAudioRoomCapabilities({ capabilities: { enabled: true, maxSpeakers: 13, maxCoHosts: 2, recording: true } });
+  const off = { ...caps, enabled: false };
+  const live = normalizeAudioRoom(room("r1", "live"));
+  const scheduled = normalizeAudioRoom(room("r2", "scheduled"));
+  for (const state of [audioRoomJoinState(live, caps), audioRoomJoinState(scheduled, caps), audioRoomJoinState(live, off)]) {
+    assert.equal(state.canJoin, false);
+  }
+  assert.match(audioRoomJoinState(live, caps).message, /cannot join its audio/);
+  assert.match(audioRoomJoinState(live, caps).message, /no speaking or listening in the browser/);
+  assert.match(audioRoomJoinState(scheduled, caps).label, /not started yet/);
+  assert.match(audioRoomJoinState(live, off).message, /switched off/);
+  const ended = normalizeAudioRoom({ ...room("r3", "live"), status: "ended" });
+  assert.match(audioRoomJoinState(ended, caps).label, /not live/);
+});
+
+test("rooms surface opens a detail view and never claims browser audio", () => {
+  const surfaces = src("Surfaces.svelte");
+  assert.match(surfaces, /selectedRoom/);
+  assert.match(surfaces, /roomListedParticipants\(selectedRoom\)/);
+  assert.match(surfaces, /audioRoomJoinState\(selectedRoom, rooms\.capabilities\)/);
+  assert.match(surfaces, /People listed in this room/);
+  const all = surfaces + src("v3.ts");
+  assert.ok(!/RTCPeerConnection|getUserMedia|\/join["'`]/.test(all), "no WebRTC, microphone capture or invented join route");
+});
+
 test("creator insights render totals; untracked view days are null, impressions not tracked", async () => {
   const day = (date: string, views: number) => ({
     date, likes: 1, reactions: 0, comments: 0, shares: 0, saves: 0, newFollowers: 0,
@@ -283,6 +363,54 @@ test("product detail partial failures are errors, never false empties; planned h
   assert.equal(p.reviewsUnavailable, true);
   assert.equal(p.installabilityStatus, "coming_soon");
   assert.ok(!planned.calls.some((c) => c.path.includes("/reviews")));
+});
+
+test("product reviews page follows the cursor on the same endpoint", async () => {
+  const f = fake({
+    "/v1/registry/modules/vault-notes/reviews?limit=20&cursor=cur2": {
+      reviews: [{ reviewId: "rv2", moduleId: "vault-notes", version: "2.0.0", rating: 4, reviewText: null, authorHandle: null, isOwnReview: true, createdAt: "2026-11-02T00:00:00Z", updatedAt: "2026-11-02T00:00:00Z" }],
+      aggregates: { count: 2, average: 4.5, distribution: { 1: 0, 2: 0, 3: 0, 4: 1, 5: 1 } },
+      nextCursor: null,
+    },
+  });
+  const page2 = await createV3Api(f.session).productReviewsPage("vault-notes", "cur2");
+  assert.equal(f.calls[0].path, "/v1/registry/modules/vault-notes/reviews?limit=20&cursor=cur2");
+  assert.deepEqual(page2.reviews.map((r) => [r.reviewId, r.rating, r.isOwnReview]), [["rv2", 4, true]]);
+  assert.equal(page2.reviews[0].reviewText, null, "an empty review text stays empty, never invented");
+  assert.equal(page2.reviews[0].authorHandle, null);
+  assert.deepEqual(page2.aggregates, { count: 2, average: 4.5 });
+  assert.equal(page2.nextCursor, null);
+});
+
+test("publisher website is only kept as a real http(s) URL", async () => {
+  const publisherRow = (website: unknown) => ({
+    publisher_id: "modula-pub", display_name: "modula", website,
+    status: "verified", trust_level: "firstParty",
+    created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+    verified_at: "2026-01-01T00:00:00Z", suspended_at: null, revoked_at: null,
+  });
+  const base = {
+    "/v1/registry/products/vault-notes": detailDto,
+    "/v1/registry/modules/vault-notes/versions": [],
+    "/v1/registry/modules/vault-notes/reviews?limit=20": { reviews: [], aggregates: { count: 0, average: null }, nextCursor: null },
+  };
+  const good = fake({ ...base, "/v1/registry/publishers/modula-pub": publisherRow("https://example.com/maker") });
+  assert.equal((await createV3Api(good.session).productDetail(summary)).publisher?.website, "https://example.com/maker");
+  const scripted = fake({ ...base, "/v1/registry/publishers/modula-pub": publisherRow("javascript:alert(1)") });
+  assert.equal((await createV3Api(scripted.session).productDetail(summary)).publisher?.website, null, "a non-web scheme is never linked");
+  const bare = fake({ ...base, "/v1/registry/publishers/modula-pub": publisherRow("example.com") });
+  assert.equal((await createV3Api(bare.session).productDetail(summary)).publisher?.website, null, "a bare host is not a URL the Hub can link");
+});
+
+test("Hub detail loads more reviews and uses SectionState for honest empties", () => {
+  const hub = src("Hub.svelte");
+  assert.match(hub, /v3\.productReviewsPage\(current\.product\.moduleId, cursor\)/);
+  assert.match(hub, /if \(detail !== current\) return;/, "a stale reviews page never lands on another product");
+  assert.match(hub, /onclick=\{moreReviews\}>Load more reviews<\/button>/);
+  assert.match(hub, /<SectionState kind="empty" title="No public versions yet"/);
+  assert.match(hub, /<SectionState kind="empty" title="No reviews yet"/);
+  assert.match(hub, /<SectionState kind="empty" title="Reviews are not open yet"/);
+  assert.match(hub, /<SectionState kind="empty" title="No publisher returned"/);
 });
 
 test("handle rarity is the tier/score/factors object; check stays a POST", async () => {

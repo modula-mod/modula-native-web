@@ -2,7 +2,7 @@
 // pages the deployed API already returned, feed preferences, and the
 // settings index. Plain TypeScript so node:test covers every rule; no
 // surface here invents a route, a count, or an item.
-import type { ActivityItem, AppPreferences, Post } from "./api";
+import type { AccountSession, ActivityItem, AppPreferences, Post } from "./api";
 
 /** The brand is always lowercase in our own system copy. People's names,
  *  handles and post text are never passed through this. */
@@ -191,7 +191,7 @@ export const SETTINGS_SECTIONS = [
   { id: "home", label: "Home", keywords: "feed default following for you modules" },
   { id: "notifications", label: "Notifications", keywords: "likes mentions email digest alerts" },
   { id: "shortcuts", label: "Keyboard shortcuts", keywords: "keys command search palette" },
-  { id: "sessions", label: "Sessions", keywords: "signed in devices security" },
+  { id: "sessions", label: "Sessions", keywords: "signed in devices security revoke end session password" },
   { id: "data", label: "Your data", keywords: "export delete account privacy download" },
   { id: "not-yet", label: "Not on the web yet", keywords: "chats installing payments moliboo chat" },
 ] as const;
@@ -224,4 +224,76 @@ export function normalizeDensity(value: unknown): Density {
 export type Direction = "auto" | "ltr" | "rtl";
 export function normalizeDirection(value: unknown): Direction {
   return value === "ltr" || value === "rtl" ? value : "auto";
+}
+
+// --- Settings completion: honest unavailable actions + session views -------
+// No endpoint for any action below is wired in api.ts or v3.ts today (the
+// only session calls are the read-only list and your own sign-out), so
+// Settings renders these as unavailable with the reason, never as buttons
+// that pretend to work. An action leaves this list only when its exact
+// endpoint exists in the API layer and round-trips in tests.
+export interface SettingsUnavailableAction {
+  id: "revoke-session" | "change-password" | "export-data" | "delete-account";
+  section: SettingsSectionId;
+  label: string;
+  reason: string;
+}
+
+export const SETTINGS_UNAVAILABLE_ACTIONS: SettingsUnavailableAction[] = [
+  {
+    id: "revoke-session",
+    section: "sessions",
+    label: "Ending another session",
+    reason: "Not available on the web yet: no session revocation endpoint is wired in this client, so other sessions can only be ended from the app.",
+  },
+  {
+    id: "change-password",
+    section: "sessions",
+    label: "Changing your password",
+    reason: "Not available on the web yet: no password-change endpoint is wired in this client. Use the app to change your password.",
+  },
+  {
+    id: "export-data",
+    section: "data",
+    label: "Exporting your data",
+    reason: "Cannot be started from a browser yet: the request needs a protection the web connection does not allow today. Export is available in the app.",
+  },
+  {
+    id: "delete-account",
+    section: "data",
+    label: "Deleting your account",
+    reason: "Cannot be started from a browser yet: the request needs a protection the web connection does not allow today. Deletion is available in the app.",
+  },
+];
+
+export function unavailableActionsFor(section: SettingsSectionId): SettingsUnavailableAction[] {
+  return SETTINGS_UNAVAILABLE_ACTIONS.filter((a) => a.section === section);
+}
+
+// The sessions section's honest phase: an error is never an empty list, and
+// a list that has not arrived yet is never shown as "no sessions".
+export type SessionsView = "loading" | "error" | "empty" | "ready";
+export function sessionsView(
+  sessions: AccountSession[] | null,
+  error: string,
+): SessionsView {
+  if (error) return "error";
+  if (!sessions) return "loading";
+  return sessions.length === 0 ? "empty" : "ready";
+}
+
+// Current session first, then most recently seen; rows without any date
+// keep their server order at the end. The input array is never mutated.
+export function orderedSessions(
+  sessions: AccountSession[],
+): AccountSession[] {
+  const stamp = (s: AccountSession) => {
+    const v = Date.parse(s.lastSeenAt ?? s.createdAt ?? "");
+    return Number.isFinite(v) ? v : 0;
+  };
+  return sessions
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) =>
+      Number(b.s.current) - Number(a.s.current) || stamp(b.s) - stamp(a.s) || a.i - b.i)
+    .map(({ s }) => s);
 }
