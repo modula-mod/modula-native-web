@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import Avatar from "./Avatar.svelte"; import Icon from "./Icon.svelte"; import PostRow from "./PostRow.svelte"; import SectionState from "./SectionState.svelte";
+  import Avatar from "./Avatar.svelte"; import Mail from "./Mail.svelte"; import Icon from "./Icon.svelte"; import PostRow from "./PostRow.svelte"; import SectionState from "./SectionState.svelte";
   import { appErrorMessage, relativeTime, safeWebUrl, type AppApi, type Identity, type Post } from "./api";
   import { channelCanEngage, feedPageNotice, pollPercent, storyRingLabel, CREATOR_VIEW_KEYS, type AudioRooms, type Channel, type ChannelMessage, type Community, type CreatorInsights, type Draft, type Reel, type Simple, type StarterPackFollow, type StoryRailEntry, type V3Api } from "./v3";
   import { createRequestSequencer } from "./requests";
-  export type Surface="channels"|"communities"|"reels"|"saved"|"drafts"|"feeds"|"packs"|"rooms"|"stories"|"creator"|"topics";
+  export type Surface="channels"|"communities"|"reels"|"saved"|"drafts"|"feeds"|"packs"|"rooms"|"stories"|"creator"|"topics"|"mail";
   let {view,api,v3,myHandle,onIdentity,go}:{view:Surface;api:AppApi;v3:V3Api;myHandle:string;onIdentity:(h:string)=>void;go:(v:string)=>void}=$props();
   let loadState = $state<"loading"|"ready"|"error">("loading");
   let error = $state(""); let action = $state(""); let busy = $state("");
@@ -85,7 +85,7 @@
   },current)}
   async function moreRooms(status:"live"|"scheduled"){if(!rooms)return;const cur=rooms[status].nextCursor;if(!cur)return;const current=surfaceRequests.capture();await act(status,async()=>{const p=await v3.audioRoomsPage(status,cur);if(!current()||!rooms)return;rooms={...rooms,[status]:{...p,items:fresh(rooms[status].items,p.items)}}},current)}
   onMount(load);
-  const labels:Record<Surface,[string,string]>={channels:["Channels","Announcements from creators. Follow, react and vote — channels have no replies by design."],communities:["Communities","Real communities, members and posts."],reels:["Reels","Video posts, one player at a time."],saved:["Saved","Your saved posts and collections, once — never duplicated."],drafts:["Drafts","Unfinished posts saved to modula."],feeds:["My Feeds","Built-in and custom feeds from the server."],packs:["My Starter Packs","Starter packs you made. There is no pack discovery on the server yet, so none is invented here."],rooms:["Audio Rooms","Live and scheduled rooms. Joining audio is not in the browser yet."],stories:["Stories","The real stories rail. The viewer stays in the app until web media playback is proven."],creator:["Creator Studio","Real insights for the last 28 days. No payments or payouts here."],topics:["Topics","Curated topic feeds from modula."]};
+  const labels:Record<Surface,[string,string]>={channels:["Channels","Announcements from creators. Follow, react and vote — channels have no replies by design."],communities:["Communities","Real communities, members and posts."],reels:["Reels","Video posts, one player at a time."],saved:["Saved","Your saved posts and collections, once — never duplicated."],drafts:["Drafts","Unfinished posts saved to modula."],feeds:["My Feeds","Built-in and custom feeds from the server."],packs:["My Starter Packs","Starter packs you made. There is no pack discovery on the server yet, so none is invented here."],rooms:["Audio Rooms","Live and scheduled rooms. Joining audio is not in the browser yet."],stories:["Stories","The real stories rail. The viewer stays in the app until web media playback is proven."],creator:["Creator Studio","Real insights for the last 28 days. No payments or payouts here."],topics:["Topics","Curated topic feeds from modula."],mail:["In-Mail","Your real modula mail, read-only on the web. Writing and replies stay in the app for now."]};
 </script>
 <section class="v3-surface">
  <header class="v3-head"><p class="eyebrow">modula</p><h2>{channel?.title??community?.name??selected?.title??labels[view][0]}</h2><p>{channel?.description||community?.description||selected?.description||labels[view][1]}</p>
@@ -182,6 +182,8 @@
        {#each creator.topPosts as t(t.postId)}<article class="v3-row"><div><p>{t.excerpt||t.kind}</p><small>{t.likes} likes · {t.reactions} reactions · {t.replies} replies · {t.reposts} reposts · {t.shares} shares · {t.saves} saves{#if creator.viewTrackingSince} · {t.views} views{/if}</small></div></article>{/each}
      {/if}
    {:else}<SectionState kind="empty" title="No insights yet" message="The server returned no creator figures."/>{/if}
+ {:else if view==="mail"}
+   <Mail {v3}/>
  {:else}
    {#if view==="saved"&&collectionsError}<p class="inline-error padded" role="alert">Collections did not load: {collectionsError} Your saved posts below are still real.</p>{/if}
    {#if view==="saved"&&items.length&&!selected}<h3 class="section-title">Collections</h3><div class="chip-row padded-row">{#each items as i(i.id)}<button class="chip" onclick={()=>openItem(i)}>{i.title} · {i.count??0}</button>{/each}</div>{#if collectionsMore}<p class="hub-note">Showing your first 50 collections.</p>{/if}{/if}
