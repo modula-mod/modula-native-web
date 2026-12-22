@@ -1,10 +1,12 @@
 <script lang="ts">
   // Settings, one consistent design, only what the deployed API really holds:
   // appearance (the cross-device theme source), the feed default, notification
-  // switches the server actually returns, and your sessions read-only. Data
-  // export and deletion cannot be started from a browser today — the API
-  // requires an idempotency header CORS does not allow — and this page says so
-  // instead of showing buttons that would fail.
+  // switches the server actually returns, and your sessions read-only (no
+  // revocation endpoint is wired in this client). Data export and deletion
+  // cannot be started from a browser today — the API requires an idempotency
+  // header CORS does not allow — and this page says so instead of showing
+  // buttons that would fail. The web session itself is restored on reload
+  // in the same tab (session storage); closing the tab clears it.
   import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
   import SectionState from "./SectionState.svelte";
@@ -23,7 +25,8 @@
   } from "./api";
   import {
     SETTINGS_SECTIONS, SHORTCUTS, normalizeDensity, normalizeDirection,
-    settingsSectionVisible, type Density, type Direction, type SettingsSectionId,
+    orderedSessions, sessionsView, settingsSectionVisible, unavailableActionsFor,
+    type Density, type Direction, type SettingsSectionId,
   } from "./workspace";
 
   let {
@@ -93,6 +96,8 @@
   ];
 
   const feedDefault = $derived(savedFeedMode(prefs));
+  const sessionList = $derived(orderedSessions(sessions ?? []));
+  const sessionView = $derived(sessionsView(sessions, sessionsError));
   // The known deployed switches, only where the server returned a boolean
   // (see api.ts — web push is never offered without a subscription).
   const switches = $derived(notificationSwitches(notifications));
@@ -131,26 +136,41 @@
     });
   }
 
+  function loadAppearance() {
+    appearanceError = "";
+    void api.appearance().then(onAppearance, (e) => (appearanceError = appErrorMessage(e)));
+  }
+  function loadPrefs() {
+    prefsError = "";
+    void api.appPreferences().then(
+      (value) => (prefs = value),
+      (e) => (prefsError = appErrorMessage(e)),
+    );
+  }
+  function loadNotifications() {
+    notificationsError = "";
+    void api.notificationPreferences().then(
+      (value) => (notifications = value),
+      (e) => (notificationsError = appErrorMessage(e)),
+    );
+  }
+  function loadSessions() {
+    sessionsError = "";
+    void api.accountSessions().then(
+      (value) => (sessions = value),
+      (e) => (sessionsError = appErrorMessage(e)),
+    );
+  }
+
   onMount(() => {
     try {
       density = normalizeDensity(localStorage.getItem("modula.web.density"));
       direction = normalizeDirection(localStorage.getItem("modula.web.direction"));
     } catch { /* layout only */ }
-    if (!appearance) {
-      void api.appearance().then(onAppearance, (e) => (appearanceError = appErrorMessage(e)));
-    }
-    void api.appPreferences().then(
-      (value) => (prefs = value),
-      (e) => (prefsError = appErrorMessage(e)),
-    );
-    void api.notificationPreferences().then(
-      (value) => (notifications = value),
-      (e) => (notificationsError = appErrorMessage(e)),
-    );
-    void api.accountSessions().then(
-      (value) => (sessions = value),
-      (e) => (sessionsError = appErrorMessage(e)),
-    );
+    if (!appearance) loadAppearance();
+    loadPrefs();
+    loadNotifications();
+    loadSessions();
   });
 </script>
 
@@ -204,7 +224,7 @@
         </p>
       {/if}
     {:else if appearanceError}
-      <p class="inline-error" role="alert">{appearanceError}</p>
+      <SectionState kind="error" title="Appearance could not be loaded" message={appearanceError} retry={loadAppearance} />
     {:else}
       <SectionState kind="loading" rows={1} />
     {/if}
@@ -239,7 +259,7 @@
       <p>Which feed Home opens on.</p>
     </header>
     {#if prefsError}
-      <p class="inline-error" role="alert">{prefsError}</p>
+      <SectionState kind="error" title="Home choices could not be loaded" message={prefsError} retry={loadPrefs} />
     {:else if !prefs}
       <SectionState kind="loading" rows={1} />
     {:else}
@@ -269,14 +289,11 @@
       <p>What may reach you, and how.</p>
     </header>
     {#if notificationsError}
-      <p class="inline-error" role="alert">{notificationsError}</p>
+      <SectionState kind="error" title="Notification choices could not be loaded" message={notificationsError} retry={loadNotifications} />
     {:else if !notifications}
       <SectionState kind="loading" rows={1} />
     {:else if switches.length === 0}
-      <p class="settings-note">
-        Detailed notification choices live in the app for now. Your Activity here always shows
-        everything, read or not.
-      </p>
+      <SectionState kind="empty" title="No notification switches for the web yet" message="Detailed notification choices live in the app for now. Your Activity here always shows everything, read or not." />
     {:else}
       {#each switches as item (item.key)}
         <div class="settings-row">
@@ -313,18 +330,19 @@
     <header>
       <h3>Sessions</h3>
       <p>
-        Where @{handle} is signed in{#if email} · {email}{/if}. This web session lives in this
-        tab's memory only, so reloading signs you out.
+        Where @{handle} is signed in{#if email} · {email}{/if}. This web session is kept in
+        this tab's session storage, so reloading this tab restores it; closing the tab
+        clears it. It is not a stay-signed-in store.
       </p>
     </header>
-    {#if sessionsError}
-      <p class="inline-error" role="alert">{sessionsError}</p>
-    {:else if !sessions}
+    {#if sessionView === "error"}
+      <SectionState kind="error" title="Sessions could not be loaded" message={sessionsError} retry={loadSessions} />
+    {:else if sessionView === "loading"}
       <SectionState kind="loading" rows={1} />
-    {:else if sessions.length === 0}
-      <p class="settings-note">No other sessions are listed.</p>
+    {:else if sessionView === "empty"}
+      <SectionState kind="empty" title="No sessions listed" message="The server returned no signed-in sessions to show here." />
     {:else}
-      {#each sessions as item, i (item.id || i)}
+      {#each sessionList as item, i (item.id || i)}
         <div class="settings-row">
           <span class="session-label">
             <Icon name="shield" size={17} />
@@ -338,6 +356,12 @@
         </div>
       {/each}
     {/if}
+    {#each unavailableActionsFor("sessions") as action (action.id)}
+      <div class="settings-row">
+        <span>{action.label}</span>
+        <small>{action.reason}</small>
+      </div>
+    {/each}
   </section>
   {/if}
 
@@ -348,10 +372,15 @@
       <p>We own the infrastructure. You own the data.</p>
     </header>
     <p class="settings-note">
-      Exporting your data or deleting your account cannot be started from a browser yet — the
-      request needs a protection the web connection does not allow today. Both are available in
-      the app, and neither is hidden from you here on purpose.
+      Neither action below is hidden from you here on purpose — each says plainly why it
+      cannot be started from this browser today.
     </p>
+    {#each unavailableActionsFor("data") as action (action.id)}
+      <div class="settings-row">
+        <span>{action.label}</span>
+        <small>{action.reason}</small>
+      </div>
+    {/each}
   </section>
   {/if}
 
@@ -367,7 +396,7 @@
       <li>Installing and running modules and games</li>
       <li>Talking with your Moliboo</li>
       <li>Acting as a company or secondary identity</li>
-      <li>Staying signed in after a reload</li>
+      <li>Staying signed in after this tab is closed</li>
       <li>Payments and Premium checkout</li>
     </ul>
   </section>
