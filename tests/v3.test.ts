@@ -2,8 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  audioRoomJoinState,
   channelCanEngage,
   createV3Api,
+  normalizeAudioRoom,
+  normalizeAudioRoomCapabilities,
+  roomListedParticipants,
   feedPageNotice,
   isNotFound,
   normalizeChannel,
@@ -152,6 +156,82 @@ test("audio rooms read {rooms} per status, gated on capabilities", async () => {
   assert.equal(r.live.items[0].listenerCount, 4);
   assert.equal(r.live.nextCursor, "c2");
   assert.ok(r.scheduledError instanceof Error, "a failure is not an empty scheduled list");
+});
+
+test("audio room capabilities keep every field the server returns", () => {
+  const caps = normalizeAudioRoomCapabilities({ capabilities: { enabled: true, maxSpeakers: 13, maxCoHosts: 2, recording: true } });
+  assert.deepEqual(caps, { enabled: true, maxSpeakers: 13, maxCoHosts: 2, recording: true });
+  // Missing or malformed capabilities never default to enabled.
+  assert.deepEqual(normalizeAudioRoomCapabilities({}), { enabled: false, maxSpeakers: 0, maxCoHosts: 0, recording: false });
+  assert.deepEqual(normalizeAudioRoomCapabilities(null), { enabled: false, maxSpeakers: 0, maxCoHosts: 0, recording: false });
+});
+
+test("audio rooms carry their capabilities through to the surface", async () => {
+  const f = fake({
+    "/v1/audio-rooms/capabilities": { capabilities: { enabled: true, maxSpeakers: 13, maxCoHosts: 2, recording: true } },
+    "/v1/audio-rooms?status=live&limit=30": { rooms: [room("r1", "live")], nextCursor: null },
+    "/v1/audio-rooms?status=scheduled&limit=30": { rooms: [], nextCursor: null },
+  });
+  const r = await createV3Api(f.session).audioRooms();
+  assert.deepEqual(r.capabilities, { enabled: true, maxSpeakers: 13, maxCoHosts: 2, recording: true });
+});
+
+const participant = (id: string, handle: string, role: string, extra: Record<string, unknown> = {}) => ({
+  id, handle, displayName: `Name ${handle}`, avatarUrl: null, role, state: "joined",
+  handRaised: false, mutedByHost: false, joinedAt: "2026-12-15T18:01:00Z", leftAt: null, ...extra,
+});
+
+test("room detail reads schedule, recording, viewer role and listed participants from the DTO", () => {
+  const dto = {
+    ...room("r9", "live"),
+    host: participant("a1", "ada", "host"),
+    coHosts: [participant("a2", "sam", "coHost")],
+    speakers: [participant("a2", "sam", "coHost"), participant("a3", "kim", "speaker", { handRaised: true, mutedByHost: true })],
+    recordingEnabled: true, viewerRole: "listener",
+    endedAt: "2026-12-15T19:00:00Z",
+  };
+  const r = normalizeAudioRoom(dto);
+  assert.equal(r.recordingEnabled, true);
+  assert.equal(r.viewerRole, "listener");
+  assert.equal(r.startedAt, "2026-12-15T18:00:00Z");
+  assert.equal(r.endedAt, "2026-12-15T19:00:00Z");
+  assert.equal(r.createdAt, "2026-12-15T00:00:00Z");
+  assert.equal(r.speakerCount, 1);
+  assert.equal(r.listenerCount, 4);
+  // Host first, the co-host listed once even though the DTO also repeats
+  // them among the speakers, then the remaining speaker with their flags.
+  const listed = roomListedParticipants(r);
+  assert.deepEqual(listed.map((x) => [x.handle, x.role]), [["ada", "host"], ["sam", "coHost"], ["kim", "speaker"]]);
+  assert.equal(listed[2].handRaised, true);
+  assert.equal(listed[2].mutedByHost, true);
+  // A room whose DTO lists nobody yields an empty list, never invented people.
+  assert.deepEqual(roomListedParticipants(normalizeAudioRoom({ ...room("r0", "live"), host: {}, coHosts: [], speakers: [] })), []);
+});
+
+test("room join state is always unavailable, with the reason the status and capabilities give", () => {
+  const caps = normalizeAudioRoomCapabilities({ capabilities: { enabled: true, maxSpeakers: 13, maxCoHosts: 2, recording: true } });
+  const off = { ...caps, enabled: false };
+  const live = normalizeAudioRoom(room("r1", "live"));
+  const scheduled = normalizeAudioRoom(room("r2", "scheduled"));
+  for (const state of [audioRoomJoinState(live, caps), audioRoomJoinState(scheduled, caps), audioRoomJoinState(live, off)]) {
+    assert.equal(state.canJoin, false);
+  }
+  assert.match(audioRoomJoinState(live, caps).message, /cannot join its audio/);
+  assert.match(audioRoomJoinState(live, caps).message, /no speaking or listening in the browser/);
+  assert.match(audioRoomJoinState(scheduled, caps).label, /not started yet/);
+  assert.match(audioRoomJoinState(live, off).message, /switched off/);
+  const ended = normalizeAudioRoom({ ...room("r3", "live"), status: "ended" });
+  assert.match(audioRoomJoinState(ended, caps).label, /not live/);
+});
+
+test("rooms surface opens a detail view and never claims browser audio", () => {
+  const surfaces = src("Surfaces.svelte");
+  assert.match(surfaces, /selectedRoom/);
+  assert.match(surfaces, /roomListedParticipants\(selectedRoom\)/);
+  assert.match(surfaces, /audioRoomJoinState\(selectedRoom, rooms\.capabilities\)/);
+  assert.match(surfaces, /People listed in this room/);
+  const all = surfaces + src("v3.ts");
+  assert.ok(!/RTCPeerConnection|getUserMedia|\/join["'`]/.test(all), "no WebRTC, microphone capture or invented join route");
 });
 
 test("creator insights render totals; untracked view days are null, impressions not tracked", async () => {

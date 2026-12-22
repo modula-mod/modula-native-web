@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import Avatar from "./Avatar.svelte"; import Icon from "./Icon.svelte"; import PostRow from "./PostRow.svelte"; import SectionState from "./SectionState.svelte"; import StoryViewer from "./StoryViewer.svelte";
   import { appErrorMessage, relativeTime, safeWebUrl, type AppApi, type Identity, type Post } from "./api";
-  import { channelCanEngage, feedPageNotice, pollPercent, storyRingLabel, CREATOR_VIEW_KEYS, type AudioRooms, type Channel, type ChannelMessage, type Community, type CreatorInsights, type Draft, type Reel, type Simple, type StarterPackFollow, type StoryRailEntry, type V3Api } from "./v3";
+  import { audioRoomJoinState, channelCanEngage, feedPageNotice, pollPercent, roomListedParticipants, storyRingLabel, CREATOR_VIEW_KEYS, type AudioRoom, type AudioRooms, type Channel, type ChannelMessage, type Community, type CreatorInsights, type Draft, type Reel, type Simple, type StarterPackFollow, type StoryRailEntry, type V3Api } from "./v3";
   import { createRequestSequencer } from "./requests";
   export type Surface="channels"|"communities"|"reels"|"saved"|"drafts"|"feeds"|"packs"|"rooms"|"stories"|"creator"|"topics";
   let {view,api,v3,myHandle,onIdentity,go}:{view:Surface;api:AppApi;v3:V3Api;myHandle:string;onIdentity:(h:string)=>void;go:(v:string)=>void}=$props();
@@ -14,7 +14,7 @@
   let communities = $state<Community[]>([]); let community = $state<Community|null>(null);
   let posts = $state<Post[]>([]); let items = $state<Simple[]>([]);
   let drafts = $state<Draft[]>([]); let reels = $state<Reel[]>([]); let selectedReel = $state("");
-  let people = $state<Identity[]>([]); let rooms = $state<AudioRooms|null>(null);
+  let people = $state<Identity[]>([]); let rooms = $state<AudioRooms|null>(null); let selectedRoom = $state<AudioRoom|null>(null);
   let collectionsError = $state(""); let collectionsMore = $state(false); let feedNotice = $state("");
   let detailError = $state(""); let unavailableCollectionItems = $state(0);
   // One generation per load/open of this surface; load-more captures the
@@ -27,7 +27,7 @@
   let title = $state(""); let description = $state(""); let draft = $state("");
   let pollA = $state(""); let pollB = $state(""); let selected = $state<Simple|null>(null); let query = $state("");
   const shownItems=$derived(items.filter(i=>!query||`${i.title} ${i.description} ${i.meta}`.toLowerCase().includes(query.toLowerCase())));
-  async function load(){const current=surfaceRequests.begin();loadState="loading";error="";channel=null;community=null;selected=null;posts=[];cursor=null;more=false;feedNotice="";packResult=null;collectionsError="";detailError="";unavailableCollectionItems=0;try{
+  async function load(){const current=surfaceRequests.begin();loadState="loading";error="";channel=null;community=null;selected=null;selectedRoom=null;posts=[];cursor=null;more=false;feedNotice="";packResult=null;collectionsError="";detailError="";unavailableCollectionItems=0;try{
     if(view==="channels"){const p=await v3.channels(filter);if(!current())return;channels=p.items;cursor=p.nextCursor;more=p.hasMore}
     else if(view==="communities"){const p=await v3.communities();if(!current())return;communities=p.items;cursor=p.nextCursor;more=p.hasMore}
     else if(view==="reels"){const r=await v3.reels();if(!current())return;reels=r;selectedReel=reels[0]?.id??""}
@@ -152,13 +152,32 @@
    {#if storyIndex!==null&&stories.length}<StoryViewer entries={stories} index={storyIndex} onclose={()=>storyIndex=null} onnavigate={(i)=>storyIndex=i}/>{/if}
    <div class="v3-grid">{#each stories as st, i(st.id)}<button class="v3-card" onclick={()=>storyIndex=i}><strong>{st.title}</strong><small>{st.handle?`@${st.handle} · `:""}{storyRingLabel(st)} · {st.itemCount} {st.itemCount===1?"story":"stories"}</small><span>Open</span></button>{/each}</div>
  {:else if view==="rooms"}
-   {#if !rooms?.enabled}<SectionState kind="empty" title="Audio Rooms are not available" message="The server says audio rooms are switched off right now."/>
+   {#if selectedRoom && rooms}
+     <button class="text-link" onclick={()=>selectedRoom=null}>← Back to Audio Rooms</button>
+     <article class="v3-card"><strong>{selectedRoom.title}</strong>
+       {#if selectedRoom.description}<span>{selectedRoom.description}</span>{/if}
+       <small>{selectedRoom.status}{selectedRoom.hostHandle?` · hosted by ${selectedRoom.hostName||selectedRoom.hostHandle} (@${selectedRoom.hostHandle})`:""}</small>
+       <small>{selectedRoom.speakerCount} speaking · {selectedRoom.listenerCount} listening</small>
+       {#if selectedRoom.scheduledAt}<small>Scheduled for {new Date(selectedRoom.scheduledAt).toLocaleString("en-GB")}</small>{/if}
+       {#if selectedRoom.startedAt}<small>Started {new Date(selectedRoom.startedAt).toLocaleString("en-GB")}</small>{/if}
+       {#if selectedRoom.endedAt}<small>Ended {new Date(selectedRoom.endedAt).toLocaleString("en-GB")}</small>{/if}
+       <small>{selectedRoom.recordingEnabled?"This room has recording switched on.":"Recording is not switched on for this room."}</small>
+       {#if selectedRoom.viewerRole}<small>Your role in this room: {selectedRoom.viewerRole}</small>{/if}
+       <small>At most {rooms.capabilities.maxSpeakers} speakers and {rooms.capabilities.maxCoHosts} co-hosts per room{rooms.capabilities.recording?", and the server allows recording":", and the server does not allow recording"}.</small>
+     </article>
+     <h3 class="section-title">People listed in this room</h3>
+     {#if roomListedParticipants(selectedRoom).length}
+       {#each roomListedParticipants(selectedRoom) as person(person.id||person.handle)}<article class="v3-row"><div><p>{person.displayName||(person.handle?`@${person.handle}`:"A participant")}</p><small>{person.role||"participant"}{person.state?` · ${person.state}`:""}{person.handRaised?" · hand raised":""}{person.mutedByHost?" · muted by the host":""}</small></div>{#if person.handle}<button class="text-link" onclick={()=>onIdentity(person.handle)}>View identity</button>{/if}</article>{/each}
+       <p class="hub-note">These are the people the server lists for this room. Its counts above can include people it does not list, so this is not claimed to be everyone in the room.</p>
+     {:else}<SectionState kind="empty" title="No participants are listed" message="The server returned this room's speaker and listener counts, but did not list any participants for it."/>{/if}
+     <SectionState kind="empty" title={audioRoomJoinState(selectedRoom, rooms.capabilities).label} message={audioRoomJoinState(selectedRoom, rooms.capabilities).message}/>
+   {:else if !rooms?.enabled}<SectionState kind="empty" title="Audio Rooms are not available" message="The server says audio rooms are switched off right now."/>
    {:else}
      {#each [["live","Live now",rooms.live,rooms.liveError],["scheduled","Scheduled",rooms.scheduled,rooms.scheduledError]] as [status,label,roomPage,roomError]}
        <h3 class="section-title">{label}</h3>
        {#if roomError}<p class="inline-error padded" role="alert">{label} rooms did not load: {appErrorMessage(roomError)}</p>
        {:else if !(roomPage as typeof rooms.live).items.length}<p class="hub-note">No {status} rooms right now.</p>
-       {:else}<div class="v3-grid">{#each (roomPage as typeof rooms.live).items as r(r.id)}<article class="v3-card"><strong>{r.title}</strong><span>{r.description}</span><small>{r.status}{r.hostHandle?` · @${r.hostHandle}`:""} · {r.speakerCount} speaking · {r.listenerCount} listening{#if r.scheduledAt} · {new Date(r.scheduledAt).toLocaleString("en-GB")}{/if}</small><small>Joining audio is not in the browser yet.</small></article>{/each}</div>{/if}
+       {:else}<div class="v3-grid">{#each (roomPage as typeof rooms.live).items as r(r.id)}<button class="v3-card" onclick={()=>selectedRoom=r}><strong>{r.title}</strong><span>{r.description}</span><small>{r.status}{r.hostHandle?` · @${r.hostHandle}`:""} · {r.speakerCount} speaking · {r.listenerCount} listening{#if r.scheduledAt} · {new Date(r.scheduledAt).toLocaleString("en-GB")}{/if}</small><small>View room details. Joining audio is not in the browser yet.</small></button>{/each}</div>{/if}
        {#if (roomPage as typeof rooms.live).nextCursor}<p class="load-more"><button class="button secondary" disabled={!!busy} onclick={()=>moreRooms(status as "live"|"scheduled")}>Load more {status} rooms</button></p>{/if}
      {/each}
    {/if}
