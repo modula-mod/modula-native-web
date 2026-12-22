@@ -36,6 +36,7 @@ const expectedPages = [
   ["index.html"],
   ["sign-in.html", "sign-in/index.html"],
   ["forgot-password.html", "forgot-password/index.html"],
+  ["contributions/diagnostic.html", "contributions/diagnostic/index.html"],
 ];
 
 const forbiddenPaths = [

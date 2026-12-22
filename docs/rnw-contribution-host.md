@@ -154,11 +154,68 @@ or MPS verdict source yet, so nothing is installable through them today.
   local storage for the shell origin (`localSettingsStorage`), keyed by
   the session per account scope and module. They are not synced, and
   clearing browser storage clears them.
-- **Still open, not provided by this slice:** gap 1 (the first route
-  mounting `ContributionHost`), gap 6 (`versions.host` satisfaction
-  against a web host version — a separate decision-gated change inside
-  the artifact gate), and gap 7 (production per-contribution origins
-  and CSP-as-header provisioning).
+- **Still open, not provided by this slice:** gap 6 (`versions.host`
+  satisfaction against a web host version — a separate decision-gated
+  change inside the artifact gate), and gap 7 (production
+  per-contribution origins and CSP-as-header provisioning). Gap 1 —
+  the first route mounting `ContributionHost` — is provided as a
+  development-only route by the "First mounted route (gap 1)" section
+  below; its production form still waits on gap 7.
+
+## First mounted route (gap 1)
+
+`apps/web/src/routes-app/contributions/diagnostic/+page.svelte` is the
+first route that renders `ContributionHost` — URL
+`/contributions/diagnostic`. It lives in `routes-app`, not `routes`,
+because the app-only build (`MODULA_APP_ONLY=1`) is built from
+`routes-app` alone and `scripts/assert-app-build.mjs` exists to prove
+the other site's routes never leak into it; the assertion now also
+proves this route shipped. The route is direct-URL only — no shell
+navigation entry points at it in this slice, and it is not a
+marketplace, a module list or a generic contribution browser.
+
+The route consumes the mount contract above unchanged: it passes the
+real shell session, a full-page placement host (close navigates to
+`/`; height requests answer `null` — a page does not resize) and a
+`ModuleEnvironment` read from the shell's actual appearance facts to
+`prepareContributionMount`, renders `ContributionHost` on success, and
+renders the chain's refusals verbatim on failure, labelled with the
+identity state the mount was resolved under.
+
+**Development-only.** The route's one port provider,
+`apps/web/src/lib/contribution-diagnostic.ts`, returns "unavailable"
+in a production build — no URL, no ports, the caller never invoked —
+and the page renders that not-available state. In a development build
+it supplies dev-fixture ports for the PR #54 diagnostic: the registry
+port fetches the diagnostic's built web bundle bytes from the
+diagnostic origin (`http://localhost:5174/`) and constructs the
+fixture descriptor at runtime around exactly those bytes; the
+installation, revocation and verdict ports answer only about that
+fixture release. The verdict's source is exactly `dev-fixture
+(self-attested, not an MPS review)`, carried through to the page's
+status line and displayed there; a self-attested dev verdict must
+never be relabelled, in code, copy, tests or docs, as reviewed,
+verified or approved. The fixture replaces only the four external
+sources that do not exist yet; every chain step still runs against
+the real merged code, and the artifact gate validates the real
+fetched bytes.
+
+**Records stay refused.** The shell session exposes no access-token
+source, so no `backend` handler is built for the mount and the
+diagnostic's `backend.records.list` refuses inside the session, shown
+as the host wrote it. Wiring a token source is a separate slice with
+its own authorisation.
+
+**Production precondition.** Nothing about this route is live,
+visible or downloadable: contributions are not installable from any
+registry today, and no contribution is reviewed today. A production
+mount waits on gap 7 in full (see "Origin isolation" below): one
+https origin per contribution, ideally per release; cookieless
+serving evidenced by a real capture; `contributionContentSecurityPolicy()`
+served as a real Content-Security-Policy header on the contribution
+origin; and immutable release assets — each needing its own specific
+go. Gaps 4 (governed media display), 5 (server `records.query` media
+fields), 6 and 7 remain open.
 
 ## Origin isolation — development vs production
 
