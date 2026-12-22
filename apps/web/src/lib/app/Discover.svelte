@@ -129,7 +129,7 @@
   <SectionState kind="error" title="Discover did not load" message={error} retry={onRetry} />
 {:else}
   <nav class="discover-doors" aria-label="Discover">
-    {#each [["reels", "Reels", "Video posts"], ["channels", "Channels", "Creators"], ["communities", "Communities", "People together"], ["topics", "Topics", "Curated feeds"], ["packs", "My Starter Packs", "Packs you made"], ["stories", "Stories", "Right now"]] as [id, label, hint]}
+    {#each [["reels", "Reels", "Video posts"], ["channels", "Channels", "Creators"], ["communities", "Communities", "People together"], ["topics", "Topics", "Curated feeds"], ["packs", "My Starter Packs", "Packs you made"], ["stories", "Stories", "Right now"], ["rooms", "Audio Rooms", "Live and scheduled"], ["mail", "In-Mail", "Read-only"]] as [id, label, hint]}
       <button type="button" onclick={() => go(id)}><strong>{label}</strong><small>{hint}</small></button>
     {/each}
   </nav>

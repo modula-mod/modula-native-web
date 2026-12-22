@@ -392,7 +392,7 @@
     </header>
     <ul class="not-yet">
       <li>Creating an account</li>
-      <li>Chats, In-Mail and calls</li>
+      <li>Chats and calls</li>
       <li>Installing and running modules and games</li>
       <li>Talking with your Moliboo</li>
       <li>Acting as a company or secondary identity</li>

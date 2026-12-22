@@ -12,7 +12,7 @@ export function brandCase(value: string): string {
 
 export type CommandId =
   | "home" | "discover" | "activity" | "modules" | "moliboo" | "identity"
-  | "settings" | "channels" | "communities" | "reels" | "saved" | "drafts" | "feeds" | "topics" | "creator" | "post" | "shortcuts" | "sidebar"
+  | "settings" | "channels" | "communities" | "reels" | "saved" | "drafts" | "feeds" | "topics" | "creator" | "mail" | "post" | "shortcuts" | "sidebar"
   | "settings-appearance" | "settings-notifications" | "settings-data";
 
 export interface Command { id: CommandId; label: string; hint: string; keywords: string }
@@ -26,6 +26,7 @@ export const COMMANDS: Command[] = [
   { id: "moliboo", label: "Visit your Moliboo", hint: "Genesis and certificate", keywords: "companion certificate traits" },
   { id: "identity", label: "Your identity", hint: "How you appear", keywords: "account handle focus" },
   { id: "channels", label: "Go to Channels", hint: "Creator announcements", keywords: "broadcast follow polls" },
+  { id: "mail", label: "Go to In-Mail", hint: "Your mail, read-only", keywords: "email inbox letters" },
   { id: "communities", label: "Go to Communities", hint: "People together", keywords: "groups members" },
   { id: "reels", label: "Go to Reels", hint: "Video posts", keywords: "video" },
   { id: "saved", label: "Go to Saved", hint: "Saved and collections", keywords: "bookmarks collections" },
