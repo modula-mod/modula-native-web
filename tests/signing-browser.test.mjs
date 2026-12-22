@@ -335,6 +335,19 @@ test("ordinary account receives no operator actions on direct navigation", async
   const { page, errors, lookups } = await openSite(t, 1280, false);
   assert.equal(await page.getByRole("link", { name: "Accounts", exact: true }).count(), 0);
   assert.equal(await page.getByRole("link", { name: "Vault recovery", exact: true }).count(), 0);
+  // Restored session: sessionStorage survives this navigation, so restore()
+  // brings the ordinary session back on /accounts — it must still receive
+  // no operator actions (no sign-in form, no account lookup controls).
+  await page.goto(origin + "/accounts", { waitUntil: "networkidle" });
+  await page.getByText(/Only the configured founder/).waitFor();
+  assert.equal(await page.locator("#auth-email").count(), 0);
+  assert.equal(await page.locator("#account-handle").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Find account" }).count(), 0);
+  assert.equal(lookups(), 0);
+  // Cleared session: with the persisted session removed, direct navigation
+  // to /accounts starts signed out, so the sign-in form appears; signing in
+  // as the ordinary account still receives no operator actions.
+  await page.evaluate(() => sessionStorage.clear());
   await page.goto(origin + "/accounts", { waitUntil: "networkidle" });
   await page.fill("#auth-email", "sample@example.invalid");
   await page.fill("#auth-password", "fixture");
