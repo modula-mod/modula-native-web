@@ -627,6 +627,9 @@ img { display: block; }
 .discover-section h2, .section-title { font-size: 1.22rem; letter-spacing: -0.015em; margin-bottom: 14px; }
 .section-title { padding: 22px 18px 0; }
 .topic-row { display: flex; flex-wrap: wrap; gap: 10px; padding-bottom: 16px; }
+.discover-mosaic { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 18px; padding: 0 18px; }
+.discover-mosaic-cell { min-width: 0; border-bottom: 1px solid var(--separator); }
+@media (max-width: 720px) { .discover-mosaic { grid-template-columns: 1fr; } }
 .topic {
   display: grid; gap: 1px; min-height: 52px; padding: 9px 17px;
   border: 1px solid var(--separator); border-radius: 999px;
