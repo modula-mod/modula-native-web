@@ -12,6 +12,7 @@
   import { session } from "../session.svelte";
   import Avatar from "./Avatar.svelte";
   import Brand from "./Brand.svelte";
+  import DiscoverSurface from "./Discover.svelte";
   import Hub from "./Hub.svelte";
   import Icon from "./Icon.svelte";
   import Moliboo from "./Moliboo.svelte";
@@ -133,6 +134,9 @@
   let discoverData = $state<Discover>({ suggested: [], topics: [] });
   let explorePosts = $state<Post[]>([]);
   let exploreError = $state("");
+  let exploreCursor = $state<string | null>(null);
+  let exploreMore = $state(false);
+  let exploreMoreBusy = $state(false);
   let followBusy = $state("");
   let followError = $state("");
 
@@ -384,14 +388,39 @@
     exploreError = "";
     const [found, explore] = await Promise.allSettled([api.discover(), api.explore()]);
     if (!isCurrent()) return;
-    if (explore.status === "fulfilled") explorePosts = explore.value.items;
-    else exploreError = appErrorMessage(explore.reason);
+    if (explore.status === "fulfilled") {
+      explorePosts = explore.value.items;
+      exploreCursor = explore.value.nextCursor;
+      exploreMore = explore.value.hasMore;
+    } else exploreError = appErrorMessage(explore.reason);
     if (found.status === "fulfilled") {
       discoverData = found.value;
       discoverState = "ready";
     } else {
       discoverError = appErrorMessage(found.reason);
       discoverState = explorePosts.length ? "ready" : "error";
+    }
+  }
+
+  async function loadMoreExplore() {
+    if (!exploreCursor || exploreMoreBusy) return;
+    // The cursor belongs to the load that produced it; a fresh Discover
+    // load stales this page instead of appending it under new results.
+    const isCurrent = discoverRequests.capture();
+    const cursor = exploreCursor;
+    exploreMoreBusy = true;
+    try {
+      const page = await api.explore(cursor);
+      if (!isCurrent()) return;
+      const seen = new Set(explorePosts.map((post) => post.id));
+      explorePosts = [...explorePosts, ...page.items.filter((post) => post.id && !seen.has(post.id))];
+      exploreCursor = page.nextCursor;
+      exploreMore = page.hasMore;
+      exploreError = "";
+    } catch (e) {
+      if (isCurrent()) exploreError = appErrorMessage(e);
+    } finally {
+      exploreMoreBusy = false;
     }
   }
 
@@ -1145,61 +1174,29 @@
       {/if}
 
     {:else if view === "discover"}
-      {#if discoverState === "loading" || discoverState === "idle"}
-        <SectionState kind="loading" rows={5} />
-      {:else if discoverState === "error"}
-        <SectionState kind="error" title="Discover did not load" message={discoverError} retry={loadDiscover} />
-      {:else}
-        <nav class="discover-doors" aria-label="Discover">
-          {#each [["reels","Reels","Video posts"],["channels","Channels","Creators"],["communities","Communities","People together"],["topics","Topics","Curated feeds"],["packs","My Starter Packs","Packs you made"],["stories","Stories","Right now"]] as [id,label,hint]}
-            <button type="button" onclick={() => go(id as View)}><strong>{label}</strong><small>{hint}</small></button>{/each}
-        </nav>
-        {#if discoverData.topics.length}
-          <section class="discover-section" aria-label="Trending">
-            <h2>Trending</h2>
-            <div class="topic-row">
-              {#each discoverData.topics as topic (topic.label)}
-                <button
-                  type="button"
-                  class="topic"
-                  onclick={async (e) => {
-                    searchQuery = topic.tag ?? topic.label;
-                    await openPanel("search", e);
-                    void runSearch();
-                  }}
-                >
-                  <strong>{topic.label}</strong>
-                  {#if topic.count}<small>{topic.count.toLocaleString("en-GB")} posts</small>{/if}
-                </button>
-              {/each}
-            </div>
-          </section>
-        {/if}
-        {#if discoverData.suggested.length}
-          <section class="discover-section" aria-label="People you may know">
-            <h2>People you may know</h2>
-            {#each discoverData.suggested as person (person.id || person.handle)}
-              {@render personRow(person)}
-            {/each}
-          </section>
-        {/if}
-        <section aria-label="Explore">
-          {#if explorePosts.length}<h2 class="section-title">Explore</h2>{/if}
-          {#if exploreError && !explorePosts.length}
-            <p class="inline-error padded" role="alert">{exploreError}</p>
-          {:else if !explorePosts.length && !discoverData.suggested.length && !discoverData.topics.length}
-            <SectionState
-              kind="empty"
-              title="Nothing to discover yet"
-              message="As people arrive and post, Discover will fill with them — never with invented faces."
-            />
-          {:else}
-            {#each explorePosts as post (post.id)}
-              <PostRow {post} {api} {myHandle} onIdentity={openIdentity} />
-            {/each}
-          {/if}
-        </section>
-      {/if}
+      <DiscoverSurface
+        {api}
+        {myHandle}
+        loadState={discoverState}
+        error={discoverError}
+        data={discoverData}
+        {explorePosts}
+        {exploreError}
+        {exploreMore}
+        {exploreMoreBusy}
+        {followBusy}
+        {followError}
+        onRetry={loadDiscover}
+        onLoadMore={loadMoreExplore}
+        onToggleFollow={toggleFollow}
+        onIdentity={openIdentity}
+        go={(v) => go(v as View)}
+        onTopicSearch={async (topic, e) => {
+          searchQuery = topic.tag ?? topic.label;
+          await openPanel("search", e);
+          void runSearch();
+        }}
+      />
 
     {:else if view === "activity"}
       {#if centreWaitingCount > 0 || waitingPending(centreWaitingSources) || waitingFailures(centreWaitingSources).length}
