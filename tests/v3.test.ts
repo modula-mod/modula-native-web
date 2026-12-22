@@ -285,6 +285,54 @@ test("product detail partial failures are errors, never false empties; planned h
   assert.ok(!planned.calls.some((c) => c.path.includes("/reviews")));
 });
 
+test("product reviews page follows the cursor on the same endpoint", async () => {
+  const f = fake({
+    "/v1/registry/modules/vault-notes/reviews?limit=20&cursor=cur2": {
+      reviews: [{ reviewId: "rv2", moduleId: "vault-notes", version: "2.0.0", rating: 4, reviewText: null, authorHandle: null, isOwnReview: true, createdAt: "2026-11-02T00:00:00Z", updatedAt: "2026-11-02T00:00:00Z" }],
+      aggregates: { count: 2, average: 4.5, distribution: { 1: 0, 2: 0, 3: 0, 4: 1, 5: 1 } },
+      nextCursor: null,
+    },
+  });
+  const page2 = await createV3Api(f.session).productReviewsPage("vault-notes", "cur2");
+  assert.equal(f.calls[0].path, "/v1/registry/modules/vault-notes/reviews?limit=20&cursor=cur2");
+  assert.deepEqual(page2.reviews.map((r) => [r.reviewId, r.rating, r.isOwnReview]), [["rv2", 4, true]]);
+  assert.equal(page2.reviews[0].reviewText, null, "an empty review text stays empty, never invented");
+  assert.equal(page2.reviews[0].authorHandle, null);
+  assert.deepEqual(page2.aggregates, { count: 2, average: 4.5 });
+  assert.equal(page2.nextCursor, null);
+});
+
+test("publisher website is only kept as a real http(s) URL", async () => {
+  const publisherRow = (website: unknown) => ({
+    publisher_id: "modula-pub", display_name: "modula", website,
+    status: "verified", trust_level: "firstParty",
+    created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+    verified_at: "2026-01-01T00:00:00Z", suspended_at: null, revoked_at: null,
+  });
+  const base = {
+    "/v1/registry/products/vault-notes": detailDto,
+    "/v1/registry/modules/vault-notes/versions": [],
+    "/v1/registry/modules/vault-notes/reviews?limit=20": { reviews: [], aggregates: { count: 0, average: null }, nextCursor: null },
+  };
+  const good = fake({ ...base, "/v1/registry/publishers/modula-pub": publisherRow("https://example.com/maker") });
+  assert.equal((await createV3Api(good.session).productDetail(summary)).publisher?.website, "https://example.com/maker");
+  const scripted = fake({ ...base, "/v1/registry/publishers/modula-pub": publisherRow("javascript:alert(1)") });
+  assert.equal((await createV3Api(scripted.session).productDetail(summary)).publisher?.website, null, "a non-web scheme is never linked");
+  const bare = fake({ ...base, "/v1/registry/publishers/modula-pub": publisherRow("example.com") });
+  assert.equal((await createV3Api(bare.session).productDetail(summary)).publisher?.website, null, "a bare host is not a URL the Hub can link");
+});
+
+test("Hub detail loads more reviews and uses SectionState for honest empties", () => {
+  const hub = src("Hub.svelte");
+  assert.match(hub, /v3\.productReviewsPage\(current\.product\.moduleId, cursor\)/);
+  assert.match(hub, /if \(detail !== current\) return;/, "a stale reviews page never lands on another product");
+  assert.match(hub, /onclick=\{moreReviews\}>Load more reviews<\/button>/);
+  assert.match(hub, /<SectionState kind="empty" title="No public versions yet"/);
+  assert.match(hub, /<SectionState kind="empty" title="No reviews yet"/);
+  assert.match(hub, /<SectionState kind="empty" title="Reviews are not open yet"/);
+  assert.match(hub, /<SectionState kind="empty" title="No publisher returned"/);
+});
+
 test("handle rarity is the tier/score/factors object; check stays a POST", async () => {
   const rarity = {
     tier: "rare", score: 54, rarityVersion: 1,

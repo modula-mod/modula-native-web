@@ -407,13 +407,24 @@ export function normalizeProductReviews(v: unknown) {
     nextCursor: str(r.nextCursor) ?? null,
   };
 }
-/** The publisher endpoint returns the database row, snake_case. */
+/** The publisher endpoint returns the database row, snake_case. The
+ *  website is only kept when it is a real http(s) URL: the Hub renders it
+ *  as a link, so anything else (including script schemes) is dropped to
+ *  null rather than linked or shown as a site. */
 export function normalizePublisher(v: unknown): PublisherRow {
   const r = row(v);
+  const rawWebsite = str(r.website) ?? null;
+  let website: string | null = null;
+  if (rawWebsite) {
+    try {
+      const parsed = new URL(rawWebsite);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") website = rawWebsite;
+    } catch { website = null; }
+  }
   return {
     publisherId: str(r.publisher_id) ?? "",
     displayName: str(r.display_name) ?? "",
-    website: str(r.website) ?? null,
+    website,
     status: str(r.status) ?? "", trustLevel: str(r.trust_level) ?? "",
   };
 }
@@ -719,6 +730,15 @@ export function createV3Api(session: SessionLike) {
           ? normalizePublisher(publisher.value) : null,
         publisherError: publisher.status === "rejected" ? publisher.reason : null,
       };
+    },
+    // The next page of reviews for an open product detail, on the same
+    // endpoint and cursor the first page returned. Aggregates travel with
+    // the page exactly as the server returns them; the Hub keeps the first
+    // page's aggregates, which already cover every review.
+    productReviewsPage: async (moduleId: string, cursor: string) => {
+      return normalizeProductReviews(
+        await get<unknown>(`/v1/registry/modules/${enc(moduleId)}/reviews${qs({ limit: 20, cursor })}`),
+      );
     },
     checkHandle: async (handle: string): Promise<HandleCheck> => {
       const clean = handle.trim().replace(/^@/, "");
