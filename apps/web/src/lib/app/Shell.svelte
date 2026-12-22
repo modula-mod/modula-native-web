@@ -836,6 +836,8 @@
     class="nav-item"
     class:on={id === "modules" ? panel === "modules" : view === id && !panel}
     aria-current={id !== "modules" && view === id && !panel ? "page" : undefined}
+    aria-haspopup={id === "modules" ? "dialog" : undefined}
+    aria-expanded={id === "modules" ? panel === "modules" : undefined}
     aria-label={id === "activity" && unread > 0
       ? `${label}, ${unread} unread on the loaded page`
       : label}
@@ -941,7 +943,7 @@
       {@render navButton("discover", "Discover", "discover")}
       {@render navButton("modules", "Modules", "modules")}
       {@render navButton("activity", "Activity", "activity")}
-      <button type="button" class="nav-item" aria-label="Search" onclick={(e) => openPanel("search", e)}>
+      <button type="button" class="nav-item" aria-label="Search" aria-haspopup="dialog" aria-expanded={panel === "search"} onclick={(e) => openPanel("search", e)}>
         <span class="nav-icon"><Icon name="search" size={23} /></span>
         <span class="nav-label">Search</span>
         <kbd class="nav-kbd">⌘K</kbd>
@@ -949,11 +951,11 @@
       {#if !collapsed}
       <details class="rail-section" open><summary>Explore</summary>
         {#each [["channels","Channels"],["communities","Communities"],["reels","Reels"],["topics","Topics"],["stories","Stories"],["rooms","Audio Rooms"],["packs","My Starter Packs"]] as [id,label]}
-          <button type="button" class="rail-link" class:on={view===id} onclick={()=>go(id as View)}>{label}</button>{/each}
+          <button type="button" class="rail-link" class:on={view===id} aria-current={view===id && !panel ? "page" : undefined} onclick={()=>go(id as View)}>{label}</button>{/each}
       </details>
       <details class="rail-section" open><summary>Your things</summary>
         {#each [["feeds","My Feeds"],["saved","Saved"],["drafts","Drafts"],["creator","Creator Studio"]] as [id,label]}
-          <button type="button" class="rail-link" class:on={view===id} onclick={()=>go(id as View)}>{label}</button>{/each}
+          <button type="button" class="rail-link" class:on={view===id} aria-current={view===id && !panel ? "page" : undefined} onclick={()=>go(id as View)}>{label}</button>{/each}
       </details>
       {/if}
       <button type="button" class="nav-item" aria-label={collapsed ? "Expand the sidebar" : "Collapse the sidebar"} aria-pressed={collapsed} onclick={toggleSidebar}>
@@ -969,6 +971,7 @@
         type="button"
         class="identity-capsule"
         class:on={view === "identity" && viewingHandle === myHandle}
+        aria-current={view === "identity" && viewingHandle === myHandle && !panel ? "page" : undefined}
         onclick={() => openIdentity(myHandle)}
         aria-label="Your identity{me?.focusLabel ? `, ${me.focusLabel}` : ''}"
       >
@@ -996,7 +999,7 @@
             {feedLabels[feedMode]} <span aria-hidden="true">{pickerOpen ? "▴" : "▾"}</span>
           </button>
         {/if}
-        <button type="button" class="icon-button mobile-search" aria-label="Search" onclick={(e) => openPanel("search", e)}>
+        <button type="button" class="icon-button mobile-search" aria-label="Search" aria-haspopup="dialog" aria-expanded={panel === "search"} onclick={(e) => openPanel("search", e)}>
           <Icon name="search" size={21} />
         </button>
       </div>
@@ -1480,7 +1483,7 @@
   </main>
 
   <aside class="context" aria-label="Context">
-    <button type="button" class="search-entry" onclick={(e) => openPanel("search", e)}>
+    <button type="button" class="search-entry" aria-haspopup="dialog" aria-expanded={panel === "search"} onclick={(e) => openPanel("search", e)}>
       <Icon name="search" size={19} />
       <span>Search or command</span>
       <kbd>⌘K</kbd>
@@ -1550,6 +1553,7 @@
       type="button"
       class="nav-item"
       class:on={view === "identity"}
+      aria-current={view === "identity" && viewingHandle === myHandle && !panel ? "page" : undefined}
       aria-label="Your identity"
       onclick={() => openIdentity(myHandle)}
     >
