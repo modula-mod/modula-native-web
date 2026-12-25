@@ -7,7 +7,10 @@
 // normaliser below reads the DTO those handlers actually return;
 // tests/v3.test.ts pins each shape. Only registered
 // routes appear here. No chat/E2EE, payments, contribution running,
-// Moliboo chat or signing call exists in this file.
+// Moliboo chat or signing call exists in this file. The In-Mail
+// namespace below is read-only (GET only) against the live
+// /v1/in-mail routes verified 2026-12-22 — no compose, reply, move,
+// read-state or draft-send call exists here either.
 import {
   normalizeIdentity,
   normalizePost,
@@ -201,13 +204,36 @@ export interface Reel {
 // GET /v1/audio-rooms returns {rooms, nextCursor} for ONE status (default
 // live); capabilities are {capabilities: {enabled, …}} and the list handler
 // itself does not refuse when disabled, so the gate is the client's job.
+/** One person the room DTO lists (host, a co-host or a speaker). The wire
+ *  shape is the participant object the host also uses — never an identity
+ *  DTO — so only the fields it actually carries are read. */
+export interface AudioRoomParticipant {
+  id: string; handle: string; displayName: string; role: string;
+  state: string; handRaised: boolean; mutedByHost: boolean;
+  joinedAt: string | null; leftAt: string | null;
+}
+export function normalizeAudioRoomParticipant(v: unknown): AudioRoomParticipant {
+  const r = row(v);
+  return {
+    id: str(r.id) ?? "", handle: str(r.handle) ?? "",
+    displayName: str(r.displayName) ?? "",
+    role: str(r.role) ?? "", state: str(r.state) ?? "",
+    handRaised: bool(r.handRaised), mutedByHost: bool(r.mutedByHost),
+    joinedAt: str(r.joinedAt) ?? null, leftAt: str(r.leftAt) ?? null,
+  };
+}
 export interface AudioRoom {
   id: string; title: string; description: string; status: string;
   hostHandle: string; hostName: string; speakerCount: number;
   listenerCount: number; scheduledAt: string | null; startedAt: string | null;
+  endedAt: string | null; createdAt: string | null; updatedAt: string | null;
+  recordingEnabled: boolean; viewerRole: string | null;
+  host: AudioRoomParticipant | null;
+  coHosts: AudioRoomParticipant[]; speakers: AudioRoomParticipant[];
 }
 export function normalizeAudioRoom(v: unknown): AudioRoom {
   const r = row(v), host = row(r.host);
+  const hasHost = Object.keys(host).length > 0;
   return {
     id: str(r.id) ?? "", title: str(r.title) ?? "Audio room",
     description: typeof r.description === "string" ? r.description : "",
@@ -215,7 +241,55 @@ export function normalizeAudioRoom(v: unknown): AudioRoom {
     hostHandle: str(host.handle) ?? "", hostName: str(host.displayName) ?? "",
     speakerCount: num(r.speakerCount), listenerCount: num(r.listenerCount),
     scheduledAt: str(r.scheduledAt) ?? null, startedAt: str(r.startedAt) ?? null,
+    endedAt: str(r.endedAt) ?? null, createdAt: str(r.createdAt) ?? null,
+    updatedAt: str(r.updatedAt) ?? null,
+    recordingEnabled: bool(r.recordingEnabled),
+    viewerRole: str(r.viewerRole) ?? null,
+    host: hasHost ? normalizeAudioRoomParticipant(r.host) : null,
+    coHosts: rows(r.coHosts).map(normalizeAudioRoomParticipant),
+    speakers: rows(r.speakers).map(normalizeAudioRoomParticipant),
   };
+}
+/** The people a room actually lists, host first, each person once. The
+ *  server counts (speakerCount/listenerCount) can cover people the DTO
+ *  does not list, so a short list is never presented as everyone. */
+export function roomListedParticipants(room: AudioRoom): AudioRoomParticipant[] {
+  const seen = new Set<string>(); const out: AudioRoomParticipant[] = [];
+  for (const p of [room.host, ...room.coHosts, ...room.speakers]) {
+    if (!p) continue;
+    const key = p.id || p.handle;
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    out.push(p);
+  }
+  return out;
+}
+/** GET /v1/audio-rooms/capabilities answers {capabilities: {enabled,
+ *  maxSpeakers, maxCoHosts, recording}}. Those are the ONLY capability
+ *  fields the server returns: none of them enables joining from the web,
+ *  and no join route is wired in this file. */
+export interface AudioRoomCapabilities {
+  enabled: boolean; maxSpeakers: number; maxCoHosts: number; recording: boolean;
+}
+export function normalizeAudioRoomCapabilities(v: unknown): AudioRoomCapabilities {
+  const caps = row(row(v).capabilities);
+  return {
+    enabled: bool(caps.enabled), maxSpeakers: num(caps.maxSpeakers),
+    maxCoHosts: num(caps.maxCoHosts), recording: bool(caps.recording),
+  };
+}
+export interface AudioRoomJoinState {
+  canJoin: false; label: string; message: string;
+}
+/** Join state is derived only from the room status and the capabilities
+ *  above. Because no capability enables a web join and there is no wired
+ *  join endpoint, canJoin is always false here — the label says which
+ *  honest reason applies instead of offering an inert join button. */
+export function audioRoomJoinState(room: AudioRoom, caps: AudioRoomCapabilities): AudioRoomJoinState {
+  if (!caps.enabled) return { canJoin: false, label: "Joining is unavailable", message: "The server says audio rooms are switched off right now, so this room cannot be joined." };
+  if (room.status === "scheduled") return { canJoin: false, label: "This room has not started yet", message: "It is scheduled, not live. Joining audio is not available in the browser, so there is nothing to join from the web yet." };
+  if (room.status !== "live") return { canJoin: false, label: "This room is not live", message: "Only a live room could be joined, and joining audio is not available in the browser." };
+  return { canJoin: false, label: "Joining is not available in the browser", message: "You can read this room's details here, but modula on the web cannot join its audio — there is no speaking or listening in the browser. The app is where live audio rooms happen." };
 }
 export function normalizeAudioRoomsPage(v: unknown): Page<AudioRoom> {
   const r = row(v);
@@ -226,7 +300,7 @@ export function normalizeAudioRoomsPage(v: unknown): Page<AudioRoom> {
   };
 }
 export interface AudioRooms {
-  enabled: boolean;
+  enabled: boolean; capabilities: AudioRoomCapabilities;
   live: Page<AudioRoom>; scheduled: Page<AudioRoom>;
   liveError: unknown; scheduledError: unknown;
 }
@@ -407,13 +481,24 @@ export function normalizeProductReviews(v: unknown) {
     nextCursor: str(r.nextCursor) ?? null,
   };
 }
-/** The publisher endpoint returns the database row, snake_case. */
+/** The publisher endpoint returns the database row, snake_case. The
+ *  website is only kept when it is a real http(s) URL: the Hub renders it
+ *  as a link, so anything else (including script schemes) is dropped to
+ *  null rather than linked or shown as a site. */
 export function normalizePublisher(v: unknown): PublisherRow {
   const r = row(v);
+  const rawWebsite = str(r.website) ?? null;
+  let website: string | null = null;
+  if (rawWebsite) {
+    try {
+      const parsed = new URL(rawWebsite);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") website = rawWebsite;
+    } catch { website = null; }
+  }
   return {
     publisherId: str(r.publisher_id) ?? "",
     displayName: str(r.display_name) ?? "",
-    website: str(r.website) ?? null,
+    website,
     status: str(r.status) ?? "", trustLevel: str(r.trust_level) ?? "",
   };
 }
@@ -502,6 +587,125 @@ export function normalizeStarterPackFollow(v: unknown): StarterPackFollow {
       feedsFollowed: num(s.feedsFollowed),
       feedsAlreadyFollowing: num(s.feedsAlreadyFollowing),
     },
+  };
+}
+
+
+// --- In-Mail (messaging/service.ts InMailThreadDto / MessageDto, -----------
+// inmail-folders.ts, drafts/inmail-drafts.ts) --------------------------------
+// GET /v1/in-mail answers {items, hasMore, nextCursor}; participants are
+// ParticipantDto {id, handle, displayName, avatarUrl} and externalSender is
+// {address, displayName} or null. Folder-family params (folder/category/
+// important/unread) and GET /v1/in-mail/folders are gated by the
+// messaging-features inMailFolders switch: when it is off the server
+// answers CAPABILITY_DISABLED, which callers must surface as an honest
+// unavailable state — never invented folder counts. The plain list and
+// ?q= search are not gated. Opening a thread marks it read on the server.
+export interface InMailParticipant { id: string | null; handle: string; displayName: string }
+export interface InMailThread {
+  id: string; subject: string; preview: string;
+  participants: InMailParticipant[];
+  externalSender: { address: string; displayName: string | null } | null;
+  folder: string; category: string | null; important: boolean;
+  unread: boolean; markedUnread: boolean; hasAttachments: boolean;
+  hasFullBody: boolean; broadcast: boolean; trashedAt: string | null;
+  updatedAt: string;
+}
+export function normalizeInMailThread(v: unknown): InMailThread {
+  const r = row(v), ext = row(r.externalSender);
+  return {
+    id: str(r.id) ?? "", subject: str(r.subject) ?? "(No subject)",
+    preview: typeof r.preview === "string" ? r.preview : "",
+    participants: rows(r.participants).map((p) => ({
+      id: str(p.id) ?? null, handle: str(p.handle) ?? "",
+      displayName: str(p.displayName) ?? str(p.handle) ?? "Someone",
+    })),
+    externalSender: str(ext.address)
+      ? { address: str(ext.address)!, displayName: str(ext.displayName) ?? null } : null,
+    folder: str(r.folder) ?? "inbox", category: str(r.category) ?? null,
+    important: bool(r.important), unread: bool(r.unread),
+    markedUnread: bool(r.markedUnread), hasAttachments: bool(r.hasAttachments),
+    hasFullBody: bool(r.hasFullBody), broadcast: bool(r.broadcast),
+    trashedAt: str(r.trashedAt) ?? null, updatedAt: str(r.updatedAt) ?? "",
+  };
+}
+/** Who a thread is shown as being with: the external address when the
+ *  thread is with someone outside modula, else the other participants. */
+export function inMailThreadParty(t: InMailThread): string {
+  if (t.externalSender)
+    return t.externalSender.displayName
+      ? `${t.externalSender.displayName} <${t.externalSender.address}>`
+      : t.externalSender.address;
+  return t.participants.map((p) => p.displayName).filter(Boolean).join(", ") || "modula mail";
+}
+export interface InMailMessage {
+  id: string; senderName: string; body: string; hasFullBody: boolean;
+  sentAt: string; isOwn: boolean;
+  attachments: Array<{ filename: string; kind: string }>;
+}
+export function normalizeInMailMessage(v: unknown): InMailMessage {
+  const r = row(v), sender = row(r.sender), ext = row(r.externalSender);
+  return {
+    id: str(r.id) ?? "",
+    senderName: str(sender.displayName) ?? str(sender.handle)
+      ?? (str(ext.address) ? (str(ext.displayName) ?? str(ext.address)!) : "Someone"),
+    // fullBody is only present because the thread read asked for it;
+    // the bounded excerpt is the honest fallback, never a guess.
+    body: typeof r.fullBody === "string" && r.fullBody ? r.fullBody
+      : typeof r.body === "string" ? r.body : "",
+    hasFullBody: bool(r.hasFullBody),
+    sentAt: str(r.sentAt) ?? str(r.createdAt) ?? "",
+    isOwn: bool(r.isOwn),
+    attachments: rows(r.attachments)
+      .map((a) => ({ filename: str(a.filename) ?? "Attachment", kind: str(a.kind) ?? "file" }))
+      .filter((a) => a.filename),
+  };
+}
+export interface InMailFolders {
+  system: Array<{ id: string; total: number; unread: number }>;
+  custom: Array<{ id: string; name: string; total: number; unread: number }>;
+}
+/** GET /v1/in-mail/folders answers {folders, system} — custom folders
+ *  carry counts {total, unread}; system folders carry total/unread flat. */
+export function normalizeInMailFolders(v: unknown): InMailFolders {
+  const r = row(v);
+  return {
+    system: rows(r.system)
+      .map((f) => ({ id: str(f.id) ?? "", total: num(f.total), unread: num(f.unread) }))
+      .filter((f) => f.id),
+    custom: rows(r.folders)
+      .map((f) => {
+        const counts = row(f.counts);
+        return {
+          id: str(f.id) ?? "", name: str(f.name) ?? "Folder",
+          total: num(counts.total), unread: num(counts.unread),
+        };
+      })
+      .filter((f) => f.id),
+  };
+}
+/** The capabilities answer carries inMailFolders {enabled, …} at the top
+ *  level (messagingFeaturesCapabilities) — {enabled:false} when off. */
+export const inMailFoldersEnabled = (v: unknown) =>
+  bool(row(row(v).inMailFolders).enabled);
+export const isCapabilityDisabled = (e: unknown) =>
+  row(e).code === "CAPABILITY_DISABLED" || row(e).code === "CAPABILITY_UNAVAILABLE";
+export interface InMailDraft {
+  id: string; subject: string | null; body: string; recipients: string[];
+  state: string; version: number; updatedAt: string;
+}
+export function normalizeInMailDraft(v: unknown): InMailDraft {
+  const r = row(v);
+  return {
+    id: str(r.id) ?? "",
+    subject: typeof r.subject === "string" && r.subject ? r.subject : null,
+    body: typeof r.body === "string" ? r.body : "",
+    recipients: (Array.isArray(r.recipients) ? r.recipients : []).map((x) =>
+      typeof x === "string" ? x
+        : str(row(x).address) ?? str(row(x).handle) ?? str(row(x).displayName) ?? "",
+    ).filter(Boolean),
+    state: str(r.state) ?? "editing", version: num(r.version),
+    updatedAt: str(r.updatedAt) ?? "",
   };
 }
 
@@ -621,16 +825,16 @@ export function createV3Api(session: SessionLike) {
       get(`/v1/topics/${enc(slug)}/items${qs({ limit: 20, cursor })}`).then(normalizeFeedItems),
     audioRoomsPage,
     audioRooms: async (): Promise<AudioRooms> => {
-      const caps = row(row(await get("/v1/audio-rooms/capabilities")).capabilities);
-      if (!bool(caps.enabled)) {
-        return { enabled: false, live: emptyPage(), scheduled: emptyPage(), liveError: null, scheduledError: null };
+      const capabilities = normalizeAudioRoomCapabilities(await get("/v1/audio-rooms/capabilities"));
+      if (!capabilities.enabled) {
+        return { enabled: false, capabilities, live: emptyPage(), scheduled: emptyPage(), liveError: null, scheduledError: null };
       }
       // Each status is its own request; a failure is said, never an empty list.
       const [live, scheduled] = await Promise.allSettled([
         audioRoomsPage("live"), audioRoomsPage("scheduled"),
       ]);
       return {
-        enabled: true,
+        enabled: true, capabilities,
         live: live.status === "fulfilled" ? live.value : emptyPage(),
         scheduled: scheduled.status === "fulfilled" ? scheduled.value : emptyPage(),
         liveError: live.status === "rejected" ? live.reason : null,
@@ -720,6 +924,15 @@ export function createV3Api(session: SessionLike) {
         publisherError: publisher.status === "rejected" ? publisher.reason : null,
       };
     },
+    // The next page of reviews for an open product detail, on the same
+    // endpoint and cursor the first page returned. Aggregates travel with
+    // the page exactly as the server returns them; the Hub keeps the first
+    // page's aggregates, which already cover every review.
+    productReviewsPage: async (moduleId: string, cursor: string) => {
+      return normalizeProductReviews(
+        await get<unknown>(`/v1/registry/modules/${enc(moduleId)}/reviews${qs({ limit: 20, cursor })}`),
+      );
+    },
     checkHandle: async (handle: string): Promise<HandleCheck> => {
       const clean = handle.trim().replace(/^@/, "");
       return normalizeHandleCheck(await send("/v1/handles/check", "POST", { handle: clean }), clean);
@@ -728,6 +941,31 @@ export function createV3Api(session: SessionLike) {
       rows(row(await get<unknown>("/v1/me/handle-watchlist")).items)
         .map((x) => ({ ...normalizeHandleCheck(x), watching: true }))
         .filter((x) => x.handle),
+
+    // In-Mail, read-only: every method here is a GET. Folder views are
+    // capability-gated server-side; a CAPABILITY_DISABLED answer rejects
+    // so the surface can say folders are unavailable instead of faking
+    // counts. No compose/reply/move/read-state/draft-send call exists.
+    inMailList: (cursor?: string | null, q?: string) =>
+      get(`/v1/in-mail${qs({ limit: 30, cursor, q: q?.trim() || undefined })}`)
+        .then((v) => page(v, normalizeInMailThread)),
+    inMailFolderList: (folder: string, cursor?: string | null) =>
+      get(`/v1/in-mail${qs({ limit: 30, cursor, folder })}`)
+        .then((v) => page(v, normalizeInMailThread)),
+    inMailThread: async (id: string) => {
+      const v = row(await get(`/v1/in-mail/${enc(id)}?fullBody=true`));
+      return {
+        thread: normalizeInMailThread(v.thread),
+        messages: rows(v.messages).map(normalizeInMailMessage).filter((m) => m.id),
+      };
+    },
+    inMailFolders: async (): Promise<InMailFolders> =>
+      normalizeInMailFolders(await get("/v1/in-mail/folders")),
+    inMailFoldersEnabled: async (): Promise<boolean> =>
+      inMailFoldersEnabled(await get("/v1/messaging/capabilities")),
+    inMailDrafts: (cursor?: string | null) =>
+      get(`/v1/me/inmail/drafts${qs({ limit: 30, cursor })}`)
+        .then((v) => page(v, normalizeInMailDraft)),
     watchHandle: (h: string, on: boolean) =>
       send(`/v1/me/handle-watchlist/${enc(h)}`, on ? "PUT" : "DELETE"),
   };

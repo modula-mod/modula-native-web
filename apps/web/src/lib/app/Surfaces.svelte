@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import Avatar from "./Avatar.svelte"; import Icon from "./Icon.svelte"; import PostRow from "./PostRow.svelte"; import SectionState from "./SectionState.svelte";
+  import Avatar from "./Avatar.svelte"; import Mail from "./Mail.svelte"; import Icon from "./Icon.svelte"; import PostRow from "./PostRow.svelte"; import SectionState from "./SectionState.svelte"; import StoryViewer from "./StoryViewer.svelte";
   import { appErrorMessage, relativeTime, safeWebUrl, type AppApi, type Identity, type Post } from "./api";
-  import { channelCanEngage, feedPageNotice, pollPercent, storyRingLabel, CREATOR_VIEW_KEYS, type AudioRooms, type Channel, type ChannelMessage, type Community, type CreatorInsights, type Draft, type Reel, type Simple, type StarterPackFollow, type StoryRailEntry, type V3Api } from "./v3";
+  import { audioRoomJoinState, channelCanEngage, feedPageNotice, pollPercent, roomListedParticipants, storyRingLabel, CREATOR_VIEW_KEYS, type AudioRoom, type AudioRooms, type Channel, type ChannelMessage, type Community, type CreatorInsights, type Draft, type Reel, type Simple, type StarterPackFollow, type StoryRailEntry, type V3Api } from "./v3";
   import { createRequestSequencer } from "./requests";
-  export type Surface="channels"|"communities"|"reels"|"saved"|"drafts"|"feeds"|"packs"|"rooms"|"stories"|"creator"|"topics";
+  export type Surface="channels"|"communities"|"reels"|"saved"|"drafts"|"feeds"|"packs"|"rooms"|"stories"|"creator"|"topics"|"mail";
   let {view,api,v3,myHandle,onIdentity,go}:{view:Surface;api:AppApi;v3:V3Api;myHandle:string;onIdentity:(h:string)=>void;go:(v:string)=>void}=$props();
   let loadState = $state<"loading"|"ready"|"error">("loading");
   let error = $state(""); let action = $state(""); let busy = $state("");
@@ -14,7 +14,7 @@
   let communities = $state<Community[]>([]); let community = $state<Community|null>(null);
   let posts = $state<Post[]>([]); let items = $state<Simple[]>([]);
   let drafts = $state<Draft[]>([]); let reels = $state<Reel[]>([]); let selectedReel = $state("");
-  let people = $state<Identity[]>([]); let rooms = $state<AudioRooms|null>(null);
+  let people = $state<Identity[]>([]); let rooms = $state<AudioRooms|null>(null); let selectedRoom = $state<AudioRoom|null>(null);
   let collectionsError = $state(""); let collectionsMore = $state(false); let feedNotice = $state("");
   let detailError = $state(""); let unavailableCollectionItems = $state(0);
   // One generation per load/open of this surface; load-more captures the
@@ -23,11 +23,11 @@
   const surfaceRequests = createRequestSequencer();
   let packResult = $state<StarterPackFollow|null>(null); let unavailableMembers = $state(0);
   let creator = $state<CreatorInsights|null>(null);
-  let stories = $state<StoryRailEntry[]>([]);
+  let stories = $state<StoryRailEntry[]>([]); let storyIndex = $state<number|null>(null);
   let title = $state(""); let description = $state(""); let draft = $state("");
   let pollA = $state(""); let pollB = $state(""); let selected = $state<Simple|null>(null); let query = $state("");
   const shownItems=$derived(items.filter(i=>!query||`${i.title} ${i.description} ${i.meta}`.toLowerCase().includes(query.toLowerCase())));
-  async function load(){const current=surfaceRequests.begin();loadState="loading";error="";channel=null;community=null;selected=null;posts=[];cursor=null;more=false;feedNotice="";packResult=null;collectionsError="";detailError="";unavailableCollectionItems=0;try{
+  async function load(){const current=surfaceRequests.begin();loadState="loading";error="";channel=null;community=null;selected=null;selectedRoom=null;posts=[];cursor=null;more=false;feedNotice="";packResult=null;collectionsError="";detailError="";unavailableCollectionItems=0;try{
     if(view==="channels"){const p=await v3.channels(filter);if(!current())return;channels=p.items;cursor=p.nextCursor;more=p.hasMore}
     else if(view==="communities"){const p=await v3.communities();if(!current())return;communities=p.items;cursor=p.nextCursor;more=p.hasMore}
     else if(view==="reels"){const r=await v3.reels();if(!current())return;reels=r;selectedReel=reels[0]?.id??""}
@@ -42,7 +42,7 @@
     else if(view==="packs"){const r=await v3.starterPacks();if(!current())return;items=r}
     else if(view==="rooms"){const r=await v3.audioRooms();if(!current())return;rooms=r}
     else if(view==="topics"){const r=await v3.topics();if(!current())return;items=r}
-    else if(view==="stories"){const r=await v3.stories();if(!current())return;stories=r}
+    else if(view==="stories"){const r=await v3.stories();if(!current())return;stories=r;storyIndex=null}
     else if(view==="creator"){const r=await v3.creator();if(!current())return;creator=r}
     if(current())loadState="ready"}catch(e){if(current()){error=appErrorMessage(e);loadState="error"}}}
   // A stale generation neither assigns nor reports its error; a current
@@ -85,7 +85,7 @@
   },current)}
   async function moreRooms(status:"live"|"scheduled"){if(!rooms)return;const cur=rooms[status].nextCursor;if(!cur)return;const current=surfaceRequests.capture();await act(status,async()=>{const p=await v3.audioRoomsPage(status,cur);if(!current()||!rooms)return;rooms={...rooms,[status]:{...p,items:fresh(rooms[status].items,p.items)}}},current)}
   onMount(load);
-  const labels:Record<Surface,[string,string]>={channels:["Channels","Announcements from creators. Follow, react and vote — channels have no replies by design."],communities:["Communities","Real communities, members and posts."],reels:["Reels","Video posts, one player at a time."],saved:["Saved","Your saved posts and collections, once — never duplicated."],drafts:["Drafts","Unfinished posts saved to modula."],feeds:["My Feeds","Built-in and custom feeds from the server."],packs:["My Starter Packs","Starter packs you made. There is no pack discovery on the server yet, so none is invented here."],rooms:["Audio Rooms","Live and scheduled rooms. Joining audio is not in the browser yet."],stories:["Stories","The real stories rail. The viewer stays in the app until web media playback is proven."],creator:["Creator Studio","Real insights for the last 28 days. No payments or payouts here."],topics:["Topics","Curated topic feeds from modula."]};
+  const labels:Record<Surface,[string,string]>={channels:["Channels","Announcements from creators. Follow, react and vote — channels have no replies by design."],communities:["Communities","Real communities, members and posts."],reels:["Reels","Video posts, one player at a time."],saved:["Saved","Your saved posts and collections, once — never duplicated."],drafts:["Drafts","Unfinished posts saved to modula."],feeds:["My Feeds","Built-in and custom feeds from the server."],packs:["My Starter Packs","Starter packs you made. There is no pack discovery on the server yet, so none is invented here."],rooms:["Audio Rooms","Live and scheduled rooms. Joining audio is not in the browser yet."],stories:["Stories","The real stories rail. Open a story to step through the rail — the rail returns no playable media for the web yet, and the viewer says so instead of faking playback."],creator:["Creator Studio","Real insights for the last 28 days. No payments or payouts here."],topics:["Topics","Curated topic feeds from modula."],mail:["In-Mail","Your real modula mail, read-only on the web. Writing and replies stay in the app for now."]};
 </script>
 <section class="v3-surface">
  <header class="v3-head"><p class="eyebrow">modula</p><h2>{channel?.title??community?.name??selected?.title??labels[view][0]}</h2><p>{channel?.description||community?.description||selected?.description||labels[view][1]}</p>
@@ -149,15 +149,35 @@
 
  {:else if view==="stories"}
    {#if !stories.length}<SectionState kind="empty" title="No stories right now" message="The rail is empty, honestly."/>{/if}
-   <div class="v3-grid">{#each stories as st(st.id)}<article class="v3-card"><strong>{st.title}</strong><small>{st.handle?`@${st.handle} · `:""}{storyRingLabel(st)} · {st.itemCount} {st.itemCount===1?"story":"stories"}</small></article>{/each}</div>
+   {#if storyIndex!==null&&stories.length}<StoryViewer entries={stories} index={storyIndex} onclose={()=>storyIndex=null} onnavigate={(i)=>storyIndex=i}/>{/if}
+   <div class="v3-grid">{#each stories as st, i(st.id)}<button class="v3-card" onclick={()=>storyIndex=i}><strong>{st.title}</strong><small>{st.handle?`@${st.handle} · `:""}{storyRingLabel(st)} · {st.itemCount} {st.itemCount===1?"story":"stories"}</small><span>Open</span></button>{/each}</div>
  {:else if view==="rooms"}
-   {#if !rooms?.enabled}<SectionState kind="empty" title="Audio Rooms are not available" message="The server says audio rooms are switched off right now."/>
+   {#if selectedRoom && rooms}
+     <button class="text-link" onclick={()=>selectedRoom=null}>← Back to Audio Rooms</button>
+     <article class="v3-card"><strong>{selectedRoom.title}</strong>
+       {#if selectedRoom.description}<span>{selectedRoom.description}</span>{/if}
+       <small>{selectedRoom.status}{selectedRoom.hostHandle?` · hosted by ${selectedRoom.hostName||selectedRoom.hostHandle} (@${selectedRoom.hostHandle})`:""}</small>
+       <small>{selectedRoom.speakerCount} speaking · {selectedRoom.listenerCount} listening</small>
+       {#if selectedRoom.scheduledAt}<small>Scheduled for {new Date(selectedRoom.scheduledAt).toLocaleString("en-GB")}</small>{/if}
+       {#if selectedRoom.startedAt}<small>Started {new Date(selectedRoom.startedAt).toLocaleString("en-GB")}</small>{/if}
+       {#if selectedRoom.endedAt}<small>Ended {new Date(selectedRoom.endedAt).toLocaleString("en-GB")}</small>{/if}
+       <small>{selectedRoom.recordingEnabled?"This room has recording switched on.":"Recording is not switched on for this room."}</small>
+       {#if selectedRoom.viewerRole}<small>Your role in this room: {selectedRoom.viewerRole}</small>{/if}
+       <small>At most {rooms.capabilities.maxSpeakers} speakers and {rooms.capabilities.maxCoHosts} co-hosts per room{rooms.capabilities.recording?", and the server allows recording":", and the server does not allow recording"}.</small>
+     </article>
+     <h3 class="section-title">People listed in this room</h3>
+     {#if roomListedParticipants(selectedRoom).length}
+       {#each roomListedParticipants(selectedRoom) as person(person.id||person.handle)}<article class="v3-row"><div><p>{person.displayName||(person.handle?`@${person.handle}`:"A participant")}</p><small>{person.role||"participant"}{person.state?` · ${person.state}`:""}{person.handRaised?" · hand raised":""}{person.mutedByHost?" · muted by the host":""}</small></div>{#if person.handle}<button class="text-link" onclick={()=>onIdentity(person.handle)}>View identity</button>{/if}</article>{/each}
+       <p class="hub-note">These are the people the server lists for this room. Its counts above can include people it does not list, so this is not claimed to be everyone in the room.</p>
+     {:else}<SectionState kind="empty" title="No participants are listed" message="The server returned this room's speaker and listener counts, but did not list any participants for it."/>{/if}
+     <SectionState kind="empty" title={audioRoomJoinState(selectedRoom, rooms.capabilities).label} message={audioRoomJoinState(selectedRoom, rooms.capabilities).message}/>
+   {:else if !rooms?.enabled}<SectionState kind="empty" title="Audio Rooms are not available" message="The server says audio rooms are switched off right now."/>
    {:else}
      {#each [["live","Live now",rooms.live,rooms.liveError],["scheduled","Scheduled",rooms.scheduled,rooms.scheduledError]] as [status,label,roomPage,roomError]}
        <h3 class="section-title">{label}</h3>
        {#if roomError}<p class="inline-error padded" role="alert">{label} rooms did not load: {appErrorMessage(roomError)}</p>
        {:else if !(roomPage as typeof rooms.live).items.length}<p class="hub-note">No {status} rooms right now.</p>
-       {:else}<div class="v3-grid">{#each (roomPage as typeof rooms.live).items as r(r.id)}<article class="v3-card"><strong>{r.title}</strong><span>{r.description}</span><small>{r.status}{r.hostHandle?` · @${r.hostHandle}`:""} · {r.speakerCount} speaking · {r.listenerCount} listening{#if r.scheduledAt} · {new Date(r.scheduledAt).toLocaleString("en-GB")}{/if}</small><small>Joining audio is not in the browser yet.</small></article>{/each}</div>{/if}
+       {:else}<div class="v3-grid">{#each (roomPage as typeof rooms.live).items as r(r.id)}<button class="v3-card" onclick={()=>selectedRoom=r}><strong>{r.title}</strong><span>{r.description}</span><small>{r.status}{r.hostHandle?` · @${r.hostHandle}`:""} · {r.speakerCount} speaking · {r.listenerCount} listening{#if r.scheduledAt} · {new Date(r.scheduledAt).toLocaleString("en-GB")}{/if}</small><small>View room details. Joining audio is not in the browser yet.</small></button>{/each}</div>{/if}
        {#if (roomPage as typeof rooms.live).nextCursor}<p class="load-more"><button class="button secondary" disabled={!!busy} onclick={()=>moreRooms(status as "live"|"scheduled")}>Load more {status} rooms</button></p>{/if}
      {/each}
    {/if}
@@ -182,6 +202,8 @@
        {#each creator.topPosts as t(t.postId)}<article class="v3-row"><div><p>{t.excerpt||t.kind}</p><small>{t.likes} likes · {t.reactions} reactions · {t.replies} replies · {t.reposts} reposts · {t.shares} shares · {t.saves} saves{#if creator.viewTrackingSince} · {t.views} views{/if}</small></div></article>{/each}
      {/if}
    {:else}<SectionState kind="empty" title="No insights yet" message="The server returned no creator figures."/>{/if}
+ {:else if view==="mail"}
+   <Mail {v3}/>
  {:else}
    {#if view==="saved"&&collectionsError}<p class="inline-error padded" role="alert">Collections did not load: {collectionsError} Your saved posts below are still real.</p>{/if}
    {#if view==="saved"&&items.length&&!selected}<h3 class="section-title">Collections</h3><div class="chip-row padded-row">{#each items as i(i.id)}<button class="chip" onclick={()=>openItem(i)}>{i.title} · {i.count??0}</button>{/each}</div>{#if collectionsMore}<p class="hub-note">Showing your first 50 collections.</p>{/if}{/if}

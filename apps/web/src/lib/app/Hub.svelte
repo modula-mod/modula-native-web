@@ -48,8 +48,10 @@
   const detailRequests = createRequestSequencer();
   let detailBusy = $state(false);
   let moreError = $state("");
+  let reviewsBusy = $state(false);
+  let reviewsMoreError = $state("");
   async function openDetail(product: Product) {
-    detail = null; detailError = ""; detailBusy = true;
+    detail = null; detailError = ""; detailBusy = true; reviewsMoreError = "";
     let stale = false;
     try {
       const result = await runLatest(detailRequests, () => v3.productDetail(product));
@@ -57,6 +59,24 @@
       if (!result.stale) detail = result.value;
     } catch (e) { detailError = appErrorMessage(e); }
     finally { if (!stale) detailBusy = false; }
+  }
+  async function moreReviews() {
+    const cursor = detail?.reviewsNextCursor;
+    if (!cursor || !detail || reviewsBusy) return;
+    const current = detail;
+    reviewsBusy = true; reviewsMoreError = "";
+    try {
+      const p = await v3.productReviewsPage(current.product.moduleId, cursor);
+      // A different product opened meanwhile: its reviews own the screen.
+      if (detail !== current) return;
+      const seen = new Set(current.reviews.map((r) => r.reviewId));
+      detail = {
+        ...current,
+        reviews: [...current.reviews, ...p.reviews.filter((r) => !seen.has(r.reviewId))],
+        reviewsNextCursor: p.nextCursor,
+      };
+    } catch (e) { if (detail === current) reviewsMoreError = appErrorMessage(e); }
+    finally { reviewsBusy = false; }
   }
   async function moreProducts() {
     if (!nextCursor || busy) return; busy = true; moreError = "";
@@ -170,21 +190,24 @@
         {#if detail.permissions.length}<h4>Permissions asked for</h4><ul>{#each detail.permissions as x}<li><strong>{x.permission}</strong>{x.risk ? ` · ${x.risk} risk` : ""}{x.reason ? ` — ${x.reason}` : ""}</li>{/each}</ul>{/if}
         <h4>Publisher</h4>
         {#if detail.publisherError}<p class="inline-error" role="alert">Publisher record did not load: {appErrorMessage(detail.publisherError)}{detail.product.publisherName ? ` The detail names ${detail.product.publisherName}.` : ""}</p>
-        {:else if detail.publisher}<p><strong>{detail.publisher.displayName}</strong> · {trustLabel(detail.publisher.trustLevel)} · {detail.publisher.status}{detail.publisher.website ? ` · ${detail.publisher.website}` : ""}</p>
+        {:else if detail.publisher}<p><strong>{detail.publisher.displayName}</strong> · {trustLabel(detail.publisher.trustLevel)} · {detail.publisher.status}{#if detail.publisher.website} · <a href={detail.publisher.website} target="_blank" rel="noopener noreferrer">{detail.publisher.website}</a>{/if}</p>
         {:else if detail.product.publisherName}<p><strong>{detail.product.publisherName}</strong></p>
-        {:else}<p>No publisher was returned.</p>{/if}
+        {:else}<SectionState kind="empty" title="No publisher returned" message="The registry returned no publisher for this product." />{/if}
         <h4>Versions</h4>
         {#if detail.versionsError}<p class="inline-error" role="alert">Versions did not load: {appErrorMessage(detail.versionsError)}</p>
         {:else if detail.versions.length}{#each detail.versions as v (v.releaseId || v.version)}<article class="v3-row"><div><strong>Version {v.version}</strong><small>{v.releaseChannel} · {v.releaseState}{v.publishedAt ? ` · ${new Date(v.publishedAt).toLocaleDateString("en-GB")}` : ""}</small></div></article>{/each}
-        {:else}<p>No public versions were returned.</p>{/if}
+        {:else}<SectionState kind="empty" title="No public versions yet" message="The registry returned no versions for this product." />{/if}
         <h4>Reviews</h4>
-        {#if detail.reviewsUnavailable}<p>Reviews open once a version is published.</p>
+        {#if detail.reviewsUnavailable}<SectionState kind="empty" title="Reviews are not open yet" message="Reviews open once a version is published." />
         {:else if detail.reviewsError}<p class="inline-error" role="alert">Reviews did not load: {appErrorMessage(detail.reviewsError)}</p>
         {:else if detail.reviews.length}
           {#if detail.reviewAggregates}<p class="product-meta">{detail.reviewAggregates.count} review{detail.reviewAggregates.count === 1 ? "" : "s"}{detail.reviewAggregates.average !== null ? ` · average ${detail.reviewAggregates.average} / 5` : ""}</p>{/if}
-          {#each detail.reviews as r (r.reviewId)}<article class="v3-row"><div><strong>{r.authorHandle ? `@${r.authorHandle}` : "Review"}</strong> <small>{r.rating} / 5 · version {r.version}{r.isOwnReview ? " · yours" : ""}</small>{#if r.reviewText}<p>{r.reviewText}</p>{/if}</div></article>{/each}
-          {#if detail.reviewsNextCursor}<p class="hub-note">Showing the first {detail.reviews.length} reviews.</p>{/if}
-        {:else}<p>No reviews yet — no invented ratings.</p>{/if}
+          {#each detail.reviews as r (r.reviewId)}<article class="v3-row"><div><strong>{r.authorHandle ? `@${r.authorHandle}` : "Review"}</strong> <small>{r.rating} / 5 · version {r.version}{r.isOwnReview ? " · yours" : ""}{r.createdAt ? ` · ${new Date(r.createdAt).toLocaleDateString("en-GB")}` : ""}</small>{#if r.reviewText}<p>{r.reviewText}</p>{/if}</div></article>{/each}
+          {#if detail.reviewsNextCursor}
+            {#if reviewsMoreError}<p class="inline-error" role="alert">More reviews did not load: {reviewsMoreError}</p>{/if}
+            <p class="load-more"><button class="button secondary" type="button" disabled={reviewsBusy} onclick={moreReviews}>Load more reviews</button></p>
+          {/if}
+        {:else}<SectionState kind="empty" title="No reviews yet" message="No invented ratings — reviews appear here exactly as the registry returns them." />{/if}
       </section>
     {:else if selected === "gubic" && gubicDistrict && gubic}
       <section class="product-detail"><p class="eyebrow">Gubic</p><h3>Games inside modula</h3>

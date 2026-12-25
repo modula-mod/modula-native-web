@@ -12,6 +12,7 @@
   import { session } from "../session.svelte";
   import Avatar from "./Avatar.svelte";
   import Brand from "./Brand.svelte";
+  import DiscoverSurface from "./Discover.svelte";
   import Hub from "./Hub.svelte";
   import Icon from "./Icon.svelte";
   import Moliboo from "./Moliboo.svelte";
@@ -69,7 +70,7 @@
   import { createRequestSequencer } from "./requests";
   import { createV3Api, isNotFound } from "./v3";
 
-  type View = "home" | "discover" | "activity" | "identity" | "moliboo" | "settings" | "channels" | "communities" | "reels" | "saved" | "drafts" | "feeds" | "packs" | "rooms" | "stories" | "creator" | "topics";
+  type View = "home" | "discover" | "activity" | "identity" | "moliboo" | "settings" | "channels" | "communities" | "reels" | "saved" | "drafts" | "feeds" | "packs" | "rooms" | "stories" | "creator" | "topics" | "mail";
   type Load = "idle" | "loading" | "ready" | "error";
 
   const api = createAppApi(session);
@@ -102,6 +103,9 @@
   let identityTabNotice = $state("");
   let identityMoreBusy = $state(false);
   let panel = $state<"search" | "modules" | null>(null);
+  let exploreOpen = $state(false);
+  let exploreElement = $state<HTMLElement | null>(null);
+  let exploreInvoker: HTMLElement | null = null;
   let panelElement = $state<HTMLElement | null>(null);
   let searchInput = $state<HTMLInputElement | null>(null);
   let invoker: HTMLElement | null = null;
@@ -133,6 +137,9 @@
   let discoverData = $state<Discover>({ suggested: [], topics: [] });
   let explorePosts = $state<Post[]>([]);
   let exploreError = $state("");
+  let exploreCursor = $state<string | null>(null);
+  let exploreMore = $state(false);
+  let exploreMoreBusy = $state(false);
   let followBusy = $state("");
   let followError = $state("");
 
@@ -224,7 +231,16 @@
     settings: "Settings", channels: "Channels", communities: "Communities", reels: "Reels",
     saved: "Saved", drafts: "Drafts", feeds: "My Feeds", packs: "My Starter Packs",
     rooms: "Audio Rooms", stories: "Stories", creator: "Creator Studio", topics: "Topics",
+    mail: "In-Mail",
   };
+  // The rail's Explore links, shared verbatim with the mobile Explore
+  // sheet: one list, so a surface can never be linked in one place and
+  // forgotten in the other.
+  const exploreLinks: [View, string][] = [
+    ["channels", "Channels"], ["communities", "Communities"], ["reels", "Reels"],
+    ["topics", "Topics"], ["stories", "Stories"], ["rooms", "Audio Rooms"],
+    ["mail", "In-Mail"], ["packs", "My Starter Packs"],
+  ];
   const feedLabels: Record<FeedMode,string> = { forYou:"For You", following:"Following", modules:"Modules" };
   async function loadIdentityTab(tab = identityTab) {
     if (!identity) return;
@@ -384,14 +400,39 @@
     exploreError = "";
     const [found, explore] = await Promise.allSettled([api.discover(), api.explore()]);
     if (!isCurrent()) return;
-    if (explore.status === "fulfilled") explorePosts = explore.value.items;
-    else exploreError = appErrorMessage(explore.reason);
+    if (explore.status === "fulfilled") {
+      explorePosts = explore.value.items;
+      exploreCursor = explore.value.nextCursor;
+      exploreMore = explore.value.hasMore;
+    } else exploreError = appErrorMessage(explore.reason);
     if (found.status === "fulfilled") {
       discoverData = found.value;
       discoverState = "ready";
     } else {
       discoverError = appErrorMessage(found.reason);
       discoverState = explorePosts.length ? "ready" : "error";
+    }
+  }
+
+  async function loadMoreExplore() {
+    if (!exploreCursor || exploreMoreBusy) return;
+    // The cursor belongs to the load that produced it; a fresh Discover
+    // load stales this page instead of appending it under new results.
+    const isCurrent = discoverRequests.capture();
+    const cursor = exploreCursor;
+    exploreMoreBusy = true;
+    try {
+      const page = await api.explore(cursor);
+      if (!isCurrent()) return;
+      const seen = new Set(explorePosts.map((post) => post.id));
+      explorePosts = [...explorePosts, ...page.items.filter((post) => post.id && !seen.has(post.id))];
+      exploreCursor = page.nextCursor;
+      exploreMore = page.hasMore;
+      exploreError = "";
+    } catch (e) {
+      if (isCurrent()) exploreError = appErrorMessage(e);
+    } finally {
+      exploreMoreBusy = false;
     }
   }
 
@@ -624,6 +665,19 @@
     shortcutsInvoker = null;
   }
 
+  async function openExplore(from?: Event) {
+    exploreInvoker = (from?.currentTarget as HTMLElement) ?? (document.activeElement as HTMLElement);
+    exploreOpen = true;
+    await tick();
+    exploreElement?.querySelector<HTMLElement>("button")?.focus();
+  }
+
+  function closeExplore() {
+    exploreOpen = false;
+    if (exploreInvoker?.isConnected) exploreInvoker.focus();
+    exploreInvoker = null;
+  }
+
   function toggleSidebar() {
     collapsed = !collapsed;
     try { localStorage.setItem("modula.web.sidebar", collapsed ? "collapsed" : "open"); } catch { /* layout only */ }
@@ -745,7 +799,7 @@
       settingsTarget = isSettingsSection(section) ? section : null;
       return;
     }
-    if ((["home","discover","activity","identity","moliboo","settings","channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","creator","topics"] as string[]).includes(hash)) {
+    if ((["home","discover","activity","identity","moliboo","settings","channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","creator","topics","mail"] as string[]).includes(hash)) {
       view = hash as View;
       ensure(view);
     }
@@ -795,6 +849,12 @@
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       const typing = /INPUT|TEXTAREA|SELECT/.test(target.tagName) || target.isContentEditable;
+      if (exploreOpen) {
+        // Same modal rule as the shortcuts help: Esc closes it and no
+        // shortcut fires behind the sheet.
+        if (event.key === "Escape") closeExplore();
+        return;
+      }
       if (shortcutsOpen) {
         // Modal means modal: Esc closes it, Tab is trapped inside it, and
         // no shortcut fires behind the backdrop.
@@ -836,6 +896,8 @@
     class="nav-item"
     class:on={id === "modules" ? panel === "modules" : view === id && !panel}
     aria-current={id !== "modules" && view === id && !panel ? "page" : undefined}
+    aria-haspopup={id === "modules" ? "dialog" : undefined}
+    aria-expanded={id === "modules" ? panel === "modules" : undefined}
     aria-label={id === "activity" && unread > 0
       ? `${label}, ${unread} unread on the loaded page`
       : label}
@@ -941,19 +1003,19 @@
       {@render navButton("discover", "Discover", "discover")}
       {@render navButton("modules", "Modules", "modules")}
       {@render navButton("activity", "Activity", "activity")}
-      <button type="button" class="nav-item" aria-label="Search" onclick={(e) => openPanel("search", e)}>
+      <button type="button" class="nav-item" aria-label="Search" aria-haspopup="dialog" aria-expanded={panel === "search"} onclick={(e) => openPanel("search", e)}>
         <span class="nav-icon"><Icon name="search" size={23} /></span>
         <span class="nav-label">Search</span>
         <kbd class="nav-kbd">⌘K</kbd>
       </button>
       {#if !collapsed}
       <details class="rail-section" open><summary>Explore</summary>
-        {#each [["channels","Channels"],["communities","Communities"],["reels","Reels"],["topics","Topics"],["stories","Stories"],["rooms","Audio Rooms"],["packs","My Starter Packs"]] as [id,label]}
-          <button type="button" class="rail-link" class:on={view===id} onclick={()=>go(id as View)}>{label}</button>{/each}
+        {#each exploreLinks as [id,label]}
+          <button type="button" class="rail-link" class:on={view===id} aria-current={view===id && !panel ? "page" : undefined} onclick={()=>go(id as View)}>{label}</button>{/each}
       </details>
       <details class="rail-section" open><summary>Your things</summary>
         {#each [["feeds","My Feeds"],["saved","Saved"],["drafts","Drafts"],["creator","Creator Studio"]] as [id,label]}
-          <button type="button" class="rail-link" class:on={view===id} onclick={()=>go(id as View)}>{label}</button>{/each}
+          <button type="button" class="rail-link" class:on={view===id} aria-current={view===id && !panel ? "page" : undefined} onclick={()=>go(id as View)}>{label}</button>{/each}
       </details>
       {/if}
       <button type="button" class="nav-item" aria-label={collapsed ? "Expand the sidebar" : "Collapse the sidebar"} aria-pressed={collapsed} onclick={toggleSidebar}>
@@ -969,6 +1031,7 @@
         type="button"
         class="identity-capsule"
         class:on={view === "identity" && viewingHandle === myHandle}
+        aria-current={view === "identity" && viewingHandle === myHandle && !panel ? "page" : undefined}
         onclick={() => openIdentity(myHandle)}
         aria-label="Your identity{me?.focusLabel ? `, ${me.focusLabel}` : ''}"
       >
@@ -996,8 +1059,11 @@
             {feedLabels[feedMode]} <span aria-hidden="true">{pickerOpen ? "▴" : "▾"}</span>
           </button>
         {/if}
-        <button type="button" class="icon-button mobile-search" aria-label="Search" onclick={(e) => openPanel("search", e)}>
+        <button type="button" class="icon-button mobile-search" aria-label="Search" aria-haspopup="dialog" aria-expanded={panel === "search"} onclick={(e) => openPanel("search", e)}>
           <Icon name="search" size={21} />
+        </button>
+        <button type="button" class="icon-button mobile-explore" aria-label="Explore" aria-haspopup="dialog" aria-expanded={exploreOpen} onclick={(e) => openExplore(e)}>
+          <Icon name="discover" size={21} />
         </button>
       </div>
       {#if view === "home" && scrolled && pickerOpen}
@@ -1142,61 +1208,29 @@
       {/if}
 
     {:else if view === "discover"}
-      {#if discoverState === "loading" || discoverState === "idle"}
-        <SectionState kind="loading" rows={5} />
-      {:else if discoverState === "error"}
-        <SectionState kind="error" title="Discover did not load" message={discoverError} retry={loadDiscover} />
-      {:else}
-        <nav class="discover-doors" aria-label="Discover">
-          {#each [["reels","Reels","Video posts"],["channels","Channels","Creators"],["communities","Communities","People together"],["topics","Topics","Curated feeds"],["packs","My Starter Packs","Packs you made"],["stories","Stories","Right now"]] as [id,label,hint]}
-            <button type="button" onclick={() => go(id as View)}><strong>{label}</strong><small>{hint}</small></button>{/each}
-        </nav>
-        {#if discoverData.topics.length}
-          <section class="discover-section" aria-label="Trending">
-            <h2>Trending</h2>
-            <div class="topic-row">
-              {#each discoverData.topics as topic (topic.label)}
-                <button
-                  type="button"
-                  class="topic"
-                  onclick={async (e) => {
-                    searchQuery = topic.tag ?? topic.label;
-                    await openPanel("search", e);
-                    void runSearch();
-                  }}
-                >
-                  <strong>{topic.label}</strong>
-                  {#if topic.count}<small>{topic.count.toLocaleString("en-GB")} posts</small>{/if}
-                </button>
-              {/each}
-            </div>
-          </section>
-        {/if}
-        {#if discoverData.suggested.length}
-          <section class="discover-section" aria-label="People you may know">
-            <h2>People you may know</h2>
-            {#each discoverData.suggested as person (person.id || person.handle)}
-              {@render personRow(person)}
-            {/each}
-          </section>
-        {/if}
-        <section aria-label="Explore">
-          {#if explorePosts.length}<h2 class="section-title">Explore</h2>{/if}
-          {#if exploreError && !explorePosts.length}
-            <p class="inline-error padded" role="alert">{exploreError}</p>
-          {:else if !explorePosts.length && !discoverData.suggested.length && !discoverData.topics.length}
-            <SectionState
-              kind="empty"
-              title="Nothing to discover yet"
-              message="As people arrive and post, Discover will fill with them — never with invented faces."
-            />
-          {:else}
-            {#each explorePosts as post (post.id)}
-              <PostRow {post} {api} {myHandle} onIdentity={openIdentity} />
-            {/each}
-          {/if}
-        </section>
-      {/if}
+      <DiscoverSurface
+        {api}
+        {myHandle}
+        loadState={discoverState}
+        error={discoverError}
+        data={discoverData}
+        {explorePosts}
+        {exploreError}
+        {exploreMore}
+        {exploreMoreBusy}
+        {followBusy}
+        {followError}
+        onRetry={loadDiscover}
+        onLoadMore={loadMoreExplore}
+        onToggleFollow={toggleFollow}
+        onIdentity={openIdentity}
+        go={(v) => go(v as View)}
+        onTopicSearch={async (topic, e) => {
+          searchQuery = topic.tag ?? topic.label;
+          await openPanel("search", e);
+          void runSearch();
+        }}
+      />
 
     {:else if view === "activity"}
       {#if centreWaitingCount > 0 || waitingPending(centreWaitingSources) || waitingFailures(centreWaitingSources).length}
@@ -1446,7 +1480,7 @@
         </section>
       {/if}
 
-    {:else if ["channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","creator","topics"].includes(view)}
+    {:else if ["channels","communities","reels","saved","drafts","feeds","packs","rooms","stories","creator","topics","mail"].includes(view)}
       {#key view}
         {#await import("./Surfaces.svelte")}
           <SectionState kind="loading" rows={4} />
@@ -1480,7 +1514,7 @@
   </main>
 
   <aside class="context" aria-label="Context">
-    <button type="button" class="search-entry" onclick={(e) => openPanel("search", e)}>
+    <button type="button" class="search-entry" aria-haspopup="dialog" aria-expanded={panel === "search"} onclick={(e) => openPanel("search", e)}>
       <Icon name="search" size={19} />
       <span>Search or command</span>
       <kbd>⌘K</kbd>
@@ -1535,8 +1569,8 @@
     <section class="context-card quiet-card">
       <h2>modula on the web</h2>
       <p>
-        Your feed, identity, Hub and Moliboo are real here. Chats, installing modules and
-        staying signed in after a reload are not on the web yet.
+        Your feed, identity, Hub and Moliboo are real here. Chats and installing modules
+        are not on the web yet.
       </p>
     </section>
   </aside>
@@ -1550,6 +1584,7 @@
       type="button"
       class="nav-item"
       class:on={view === "identity"}
+      aria-current={view === "identity" && viewingHandle === myHandle && !panel ? "page" : undefined}
       aria-label="Your identity"
       onclick={() => openIdentity(myHandle)}
     >
@@ -1649,6 +1684,36 @@
         <Hub {api} {v3} />
       </div>
     {/if}
+  </div>
+{/if}
+
+{#if exploreOpen}
+  <div class="explore-backdrop">
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class="explore-sheet"
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+      aria-label="Explore"
+      bind:this={exploreElement}
+      onkeydown={(e) => trapTab(e, exploreElement)}
+    >
+      <header>
+        <h2>Explore</h2>
+        <button type="button" class="icon-button" aria-label="Close Explore" onclick={closeExplore}>
+          <Icon name="close" size={20} />
+        </button>
+      </header>
+      <nav class="command-list explore-list" aria-label="Explore">
+        {#each exploreLinks as [id, label]}
+          <button type="button" class:on={view === id} aria-current={view === id && !panel ? "page" : undefined} onclick={() => { closeExplore(); go(id); }}>
+            <span><strong>{label}</strong></span>
+            <Icon name="arrow-right" size={16} />
+          </button>
+        {/each}
+      </nav>
+    </div>
   </div>
 {/if}
 

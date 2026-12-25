@@ -2,13 +2,19 @@
 // SessionManager (./session-manager.ts), which node:test covers. The
 // singleton is the web shell's session; components read `session.snapshot`.
 import { createApiClient, GREENFIELD_API_ORIGIN } from "../../../../packages/api-client/src/client";
-import { memoryTokenStorage, SessionManager, type SessionSnapshot } from "./session-manager";
+import { SessionManager, type SessionSnapshot } from "./session-manager";
+import { persistentTokenStorage } from "./session-storage";
 
 const manager = new SessionManager(
   createApiClient(GREENFIELD_API_ORIGIN),
-  // D-W3 interim: in-memory only. No token ever touches localStorage,
-  // sessionStorage, or a cookie in M1. See session-manager.ts.
-  memoryTokenStorage(),
+  // D-W3: the session persists in sessionStorage (see session-storage.ts),
+  // so a reload in the same tab restores it through the refresh flow
+  // instead of signing the person out. sessionStorage is cleared when
+  // the tab closes; no token touches localStorage or a cookie. This is
+  // not a claim of XSS safety — any script on this origin can read
+  // sessionStorage — and sign-in is not proven live until it is exercised
+  // on the deployed site.
+  persistentTokenStorage(),
 );
 
 class SessionStore {
