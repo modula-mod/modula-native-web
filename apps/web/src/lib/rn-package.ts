@@ -79,7 +79,15 @@ async function digest(bytes: Uint8Array) {
 }
 
 export async function inspectReactNativePackage(file: File) {
-  const files = filesIn(await inflate(file));
+  const members = filesIn(await inflate(file));
+  // Registry releases put every entry below package/. Never combine roots,
+  // and compute the final digest over the original archive bytes.
+  const files = new Map<string, Uint8Array>();
+  const root = members.has("package/modula.product.json") ? "package/" : "";
+  for (const [path, bytes] of members) {
+    if (!path.startsWith(root)) invalid();
+    files.set(path.slice(root.length), bytes);
+  }
   function metadata(path: string) {
     const value = files.get(path);
     if (!value || value.length > 512 * 1024) throw new Error("Missing or oversized " + path + ".");
@@ -124,7 +132,7 @@ export async function inspectReactNativePackage(file: File) {
       throw new Error("Rebuild the " + platform + " bundle with production Metro and the standard root.");
   }
   return {
-    id: hint.id, version: hint.version, name: hint.displayName, repository: hint.repository,
+    id: hint.id, publisher: hint.publisher, version: hint.version, name: hint.displayName, repository: hint.repository,
     ...hint.runtime, fileCount: files.size - 1, frontendSha256: result.artifact.frontendSha256,
     packageSha256: await digest(new Uint8Array(await file.arrayBuffer())),
   };

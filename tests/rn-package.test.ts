@@ -1,3 +1,4 @@
+import { inspectPrepared } from "../apps/web/src/lib/studio-creator";
 // Unit tests for the React Native package inspector
 // (apps/web/src/lib/rn-package.ts): the browser-side reader for
 // .modula / .tgz contribution packages. It hand-rolls a bounded ustar
@@ -212,6 +213,15 @@ const replaceEntry = (entries: Entry[], path: string, content: string) =>
 // Archive-level refusals (before any manifest is read)
 // ---------------------------------------------------------------------------
 
+test("checks installation tarballs without changing the release digest or mixing roots", async () => {
+  const members = validEntries().map(e => ({...e, path: "package/" + e.path}));
+  const pack = archive(members, "release.tgz");
+  assert.equal((await inspectReactNativePackage(pack)).packageSha256, sha(new Uint8Array(await pack.arrayBuffer())));
+  await assert.rejects(inspectReactNativePackage(archive([...members, entry("modula.product.json", "{}")], "mixed.tgz")));
+  const corrupted = members.map(e => e.path.endsWith("/src/index.tsx") ? entry(e.path, "changed") : e);
+  await assert.rejects(inspectReactNativePackage(archive(corrupted, "corrupt.tgz")));
+});
+
 test("refuses a wrong extension, an empty file and an archive over 50 MiB", async () => {
   const good = validEntries();
   await assert.rejects(inspectReactNativePackage(archive(good, "example.zip")), /Choose one \.modula or \.tgz/);
@@ -406,4 +416,19 @@ test("refuses native bundles without the Metro prelude, the root, or with a NUL"
     contents[`${ROOT}/bundles/ios.js`] = new Uint8Array([...ios, 0]);
   });
   await assert.rejects(inspectReactNativePackage(withNul), /Rebuild the ios bundle/);
+});
+
+test("Studio review binds the identity, publisher, platform, version and archive to the submitted recipe", async () => {
+  const input = {kind: "module" as const, productId: "com.example.notes", version: "1.0.0", title: "Notes",
+    repository: "example/notes", publisherId: "example", items: ["One"], notes: "", contact: ""};
+  const data = Buffer.from(await validFile().arrayBuffer());
+  const result = {archive: data.toString("base64"), sha256: createHash("sha256").update(data).digest("hex"),
+    releaseTag: "com.example.notes-v1.0.0", commit: "a".repeat(40),
+    packageSha256: "b".repeat(64), reviewSha256: "c".repeat(64)};
+  assert.equal((await inspectPrepared(input, result, true)).name, "com.example.notes-1.0.0.modula");
+  await assert.rejects(inspectPrepared({...input, publisherId: "other"}, result, true));
+  await assert.rejects(inspectPrepared({...input, kind: "panel"}, result, false));
+  await assert.rejects(inspectPrepared({...input, version: "2.0.0"}, result, true));
+  await assert.rejects(inspectPrepared(input, {...result, sha256: "e".repeat(64)}, true));
+  await assert.rejects(inspectPrepared(input, {...result, reviewSha256: ""}, true));
 });

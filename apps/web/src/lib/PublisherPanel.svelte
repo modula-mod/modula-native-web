@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import StudioCreator from "./StudioCreator.svelte";
+  import { onMount, tick } from "svelte";
   import { kinds, readProductList, type readProductManifest, repositoryName, type SourceRelease } from "./package-intake";
   import { session } from "./session.svelte";
   import { guide, link } from "./studio.svelte";
@@ -211,6 +212,33 @@
     newProductName = ""; newProductId = ""; newProductVisibility = "PRIVATE"; newProductKind = "module";
   }
 
+  async function showStudioProduct(input: import("./studio-creator").Recipe) {
+    clearImport();
+    await operation(async () => {
+      const exists = board?.products.some(row => row.productId === input.productId);
+      productId = exists ? input.productId : "";
+      await loadProduct();
+      newPublisherId = input.publisherId; newProductId = exists ? "" : input.productId;
+      newProductName = exists ? "" : input.title; newProductKind = input.kind;
+      newProductVisibility = "PRIVATE"; repository = input.repository;
+      await tick();
+      document.getElementById(exists ? "source-repo" : "new-product")?.scrollIntoView();
+    });
+  }
+
+  async function followStudioJob(id: string, selected: string) {
+    clearImport();
+    await operation(async () => {
+      productId = id;
+      await loadProduct();
+      jobId = selected; acknowledged = false;
+      job = await session.authedJson<Job>("/v1/publisher/release-jobs/" + encodeURIComponent(selected));
+      notice = "Review the validation result before requesting a signature.";
+      await tick();
+      document.getElementById("release-jobs")?.scrollIntoView();
+    });
+  }
+
   async function loadReleases() {
     if (!productId) return;
     await operation(async () => {
@@ -386,6 +414,8 @@
 </div>
 {#if error}<p class="banner banner-error" role="alert">{error}</p>{/if}
 {#if notice}<p class="banner banner-success" role="status">{notice}</p>{/if}
+
+{#if board}<StudioCreator publishers={ownPublishers} locked={busy} setup={showStudioProduct} follow={followStudioJob} />{/if}
 
 {#if next}
   <section class="card stack" aria-label="Next step">
