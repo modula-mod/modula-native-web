@@ -1,4 +1,5 @@
 <script lang="ts">
+  import StudioMain from "./StudioMain.svelte";
   import StudioCreator from "./StudioCreator.svelte";
   import { onMount, tick } from "svelte";
   import { kinds, readProductList, type readProductManifest, repositoryName, type SourceRelease } from "./package-intake";
@@ -91,7 +92,7 @@
     if (detail.product.state !== "ACTIVE")
       return ["Request activation", "Submit an owner request with a reason. Refresh after an operator approves it.", "#activation", "View request form"];
     if (!job || job.moduleId !== productId)
-      return ["Select the exact release", "Choose the published GitHub tag with both the package and provenance. Open an existing job if available.", "#release-jobs", "View releases"];
+      return ["Select the exact release", "Build from a verified main branch, choose a GitHub release or open an existing job.", "#release-jobs", "View releases"];
     if (job.state === "published")
       return ["Check the published release", "Look up the version in Product Hub and confirm the download from another eligible account.", link("packages"), "Check packages"];
     if (job.state === "awaiting_approval")
@@ -529,7 +530,12 @@
       </div>
     </details>
   {/if}
-  <p>Submit an immutable GitHub release, validate its bytes, obtain independent approval, then request the Vault runner and publication. A grant and all product checks are still required.</p>
+  {#if detail && detail.product.productId === productId}
+    {#key JSON.stringify([session.snapshot.account?.accountId, detail.product, detail.sources])}
+      <StudioMain product={detail.product} sources={detail.sources} locked={busy} follow={followStudioJob} />
+    {/key}
+  {/if}
+  <p>Already have a GitHub release? Select it below. Both paths require independent approval, a signing grant and verified publication.</p>
   {#if productId}
     <div class="row-wrap">
       <button type="button" class="button-secondary" onclick={loadReleases} disabled={busy}>Find GitHub releases</button>

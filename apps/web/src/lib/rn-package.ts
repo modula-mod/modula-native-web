@@ -78,7 +78,7 @@ async function digest(bytes: Uint8Array) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function inspectReactNativePackage(file: File) {
+export async function inspectReactNativePackage(file: File, main?: { commit: string; beta: boolean; channel: string; releaseTag?: string }) {
   const members = filesIn(await inflate(file));
   // Registry releases put every entry below package/. Never combine roots,
   // and compute the final digest over the original archive bytes.
@@ -98,6 +98,17 @@ export async function inspectReactNativePackage(file: File) {
   const hint = readProductManifest(json);
   if (hint.runtime?.mode !== "react-native") throw new Error("This edition has no MPS 1.1 React Native frontend. Keep it private for testing.");
   const manifest = JSON.parse(json);
+  if (main) {
+    const build = JSON.parse(metadata("main.json"));
+    const adapter = main.beta ? JSON.parse(metadata("module.manifest.json")) : null;
+    if (build?.builder !== "modula.studio.main.1" || build.branch !== "main" || build.repository !== hint.repository ||
+        build.commit !== main.commit || manifest.source?.commit !== main.commit || manifest.release?.channel !== main.channel ||
+        (main.beta && (main.channel !== "beta" || manifest.identity?.status !== "beta" || manifest.identity.visibility !== "beta" ||
+        adapter?.source?.commit !== main.commit || adapter.source.releaseTag !== main.releaseTag ||
+        adapter.source.repository !== hint.repository || adapter.moduleId !== hint.id || adapter.version !== hint.version))) {
+      throw new Error("The package does not match the reviewed main commit.");
+    }
+  }
   const rn = manifest.frontend.reactNative;
   const web = files.get(rn.bundles.web.path);
   if (!web) throw new Error("The web bundle is missing.");

@@ -14,7 +14,7 @@ const build = resolve("apps/web/build");
 const product = { productId: "test.sample", publisherId: "example", displayName: "Sample", state: "ACTIVE" };
 const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
 
-async function openSite(t, width, operator = true, { programmeEntry = false, noHistory = false, changeCandidate = false, proofPending = false } = {}) {
+async function openSite(t, width, operator = true, { programmeEntry = false, noHistory = false, changeCandidate = false, proofPending = false, verifiedMain = false } = {}) {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || "/usr/bin/google-chrome" });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 900 } });
@@ -167,7 +167,10 @@ async function openSite(t, width, operator = true, { programmeEntry = false, noH
       case "/v1/developer/signing-grants":
         if (noHistory) return route.fulfill({ status: 503, json: { ok: false, error: { code: "UNAVAILABLE", message: "Unavailable" } } });
         return ok([]);
-      case "/v1/developer/products/test.sample": return ok({ product, sources: proofPending ? [
+      case "/v1/developer/products/test.sample": return ok({ product: verifiedMain ? {...product, visibility: "BETA"} : product, sources: verifiedMain ? [
+        {source_connection_id:"src1", product_id:product.productId, state:"ACTIVE", repository:"example/sample",
+          signing_verified_at:"2026-01-01T00:00:00.000Z", default_branch:"main"},
+      ] : proofPending ? [
         {source_connection_id:"src1", product_id:product.productId, state:"ACTIVE", repository:"example/sample",
           signing_challenge:"fixture-challenge", signing_verified_at:null, default_branch:"main"},
       ] : [] });
@@ -650,6 +653,18 @@ for (const width of [390, 1440]) test("Studio prepares a private panel and block
     title: "My list", version: "0.1.0-beta.1", repository: "example/sample", items: ["One", "Two"], contact: "", notes: ""}, beta: false});
   assert.equal(await button("Submit for review").count(), 0);
   assert.equal(await button("Download .modula").count(), 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.deepEqual(errors, []);
+});
+
+for (const width of [390, 1440]) test("Studio rejects an unbound main build at " + width, async t => {
+  const { page, open, button, writes, errors } = await openSite(t, width, true, {verifiedMain: true});
+  await open("My publishing");
+  await button("Check beta from main").click();
+  await page.locator("#build-main [role=alert]").waitFor();
+  assert.deepEqual(writes, [{mainProductId: "test.sample", beta: true}]);
+  assert.equal(await button("Submit this build for review").count(), 0);
+  assert.equal(await button("Download unsigned .modula").count(), 0);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.deepEqual(errors, []);
 });
