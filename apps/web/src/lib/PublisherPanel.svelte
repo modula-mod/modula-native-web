@@ -227,6 +227,10 @@
     });
   }
 
+  function referenceLabel(ref: string) {
+    return /^modula-main-[a-f0-9]{40}-[a-f0-9]{64}$/.test(ref) ? "main · " + ref.slice(12, 24) : ref;
+  }
+
   async function followStudioJob(id: string, selected: string) {
     clearImport();
     await operation(async () => {
@@ -236,7 +240,7 @@
       job = await session.authedJson<Job>("/v1/publisher/release-jobs/" + encodeURIComponent(selected));
       notice = "Review the validation result before requesting a signature.";
       await tick();
-      document.getElementById("release-jobs")?.scrollIntoView();
+      document.getElementById("job-status")?.scrollIntoView();
     });
   }
 
@@ -562,12 +566,12 @@
       </ul>
       <p class="small muted">This list checks for package and provenance files. Validate a release job to verify their contents before review.</p>
     {/if}
-    {#if jobs.length}<ul class="list">{#each jobs as item (item.jobId)}<li class="list-row"><div><strong>{item.releaseTag}</strong><div class="small muted">{item.state} · {item.jobId}</div></div><button type="button" class="button-secondary" onclick={() => { jobId = item.jobId; void loadJob(); }} disabled={busy}>Open</button></li>{/each}</ul>{/if}
+    {#if jobs.length}<ul class="list">{#each jobs as item (item.jobId)}<li class="list-row"><div><strong>{referenceLabel(item.releaseTag)}</strong><div class="small muted">{item.state} · {item.jobId}</div></div><button type="button" class="button-secondary" onclick={() => { jobId = item.jobId; void loadJob(); }} disabled={busy}>Open</button></li>{/each}</ul>{/if}
     <form class="workbench-form-grid" onsubmit={createJob}><div class="field"><label for="release-repository">Registered GitHub repository</label><input id="release-repository" bind:value={releaseRepository} required /></div><div class="field"><label for="release-tag">Immutable release tag</label><input id="release-tag" bind:value={releaseTag} required /></div><button type="submit" class="button-secondary" disabled={busy || !releaseRepository.trim() || !releaseTag.trim()}>Create release job</button></form>
   {/if}
   <div id="job-status" class="row-wrap"><div class="field field-compact"><label for="job-id-input">Job ID</label><input id="job-id-input" bind:value={jobId} disabled={busy} oninput={() => { job = null; acknowledged = false; }} placeholder="prj_…" /></div><button type="button" class="button-secondary" onclick={loadJob} disabled={busy || !jobId.trim()}>Refresh job</button></div>
   {#if job}
-    <div class="workbench-detail"><div class="row-between"><h3>{job.moduleId} · {job.releaseTag}</h3><span class="pill">{job.state}</span></div><dl class="kv"><dt>Version</dt><dd>{job.version ?? "Pending"} · {job.channel ?? "Pending"}</dd><dt>Repository</dt><dd>{job.sourceRepository}</dd><dt>Source commit</dt><dd><code>{job.sourceCommit ?? "Pending"}</code></dd><dt>Artifact SHA-256</dt><dd><code>{job.artifactSha256 ?? "Pending"}</code></dd><dt>Validation</dt><dd>{job.validation.passed ? "Passed" : "Pending or failed"}</dd><dt>Signature</dt><dd>{job.signature.state}</dd><dt>Approval</dt><dd><code>{job.signing.approval?.sha256 ?? "Pending independent review"}</code></dd></dl>
+    <div class="workbench-detail"><div class="row-between"><h3>{job.moduleId} · {referenceLabel(job.releaseTag)}</h3><span class="pill">{job.state}</span></div><dl class="kv"><dt>Version</dt><dd>{job.version ?? "Pending"} · {job.channel ?? "Pending"}</dd><dt>Repository</dt><dd>{job.sourceRepository}</dd><dt>Source commit</dt><dd><code>{job.sourceCommit ?? "Pending"}</code></dd><dt>Artifact SHA-256</dt><dd><code>{job.artifactSha256 ?? "Pending"}</code></dd><dt>Validation</dt><dd>{job.validation.passed ? "Passed" : "Pending or failed"}</dd><dt>Signature</dt><dd>{job.signature.state}</dd><dt>Approval</dt><dd><code>{job.signing.approval?.sha256 ?? "Pending independent review"}</code></dd></dl>
       {#if job.preview?.permissions}
         <h3>Package permissions</h3>
         <ul class="list">

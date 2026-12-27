@@ -101,3 +101,10 @@
     {/if}
   {/if}
 </div>
+
+<style>
+  #build-main { overflow-wrap: anywhere; }
+  #main-review { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+  #main-review > * { margin-block: 0; }
+  code { overflow-wrap: anywhere; font-size: .8125rem; line-height: 1.5; user-select: all; }
+</style>

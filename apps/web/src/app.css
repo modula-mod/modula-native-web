@@ -521,6 +521,8 @@ code { overflow-wrap: anywhere; }
 .workbench-form-grid .field { margin-bottom: 0; }
 .workbench-form-grid .button-secondary { justify-self: start; }
 .wide-field { grid-column: 1 / -1; }
+.build-facts { display: grid; gap: 6px; padding: 14px; background: var(--notice-bg); border-radius: var(--radius-sm); }
+.build-facts .overline:not(:first-child) { margin-top: 8px; }
 .workbench-detail { border-top: 1px solid var(--border); padding-top: 16px; }
 .workbench-detail > * + * { margin-top: 12px; }
 .workbench-detail h3 { margin: 0; }

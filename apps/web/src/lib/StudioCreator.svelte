@@ -161,7 +161,5 @@
   fieldset { border: 0; min-width: 0; margin: 0; padding: 0; }
   #studio-review { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
   #studio-review > * { margin-block: 0; }
-  .build-facts { display: grid; gap: 6px; padding: 14px; background: var(--notice-bg); border-radius: var(--radius-sm); }
-  .build-facts .overline:not(:first-child) { margin-top: 8px; }
   code { overflow-wrap: anywhere; font-size: .8125rem; line-height: 1.5; user-select: all; }
 </style>
