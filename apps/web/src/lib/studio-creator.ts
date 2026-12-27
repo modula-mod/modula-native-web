@@ -21,7 +21,7 @@ export async function inspectPrepared(input: Recipe, result: Prepared, beta: boo
   if (checked.packageSha256 !== result.sha256 || checked.id !== input.productId ||
       checked.version !== input.version || checked.name !== input.title || checked.repository !== input.repository ||
       checked.surface !== input.kind || checked.publisher !== input.publisherId) throw new Error("The returned archive differs from this project.");
-  return file;
+  return { file, device: checked.device };
 }
 
 export type MainBuild = Prepared & {
@@ -47,5 +47,5 @@ export async function inspectMain(
   if (checked.packageSha256 !== result.sha256 || checked.id !== product.productId || checked.publisher !== product.publisherId ||
       checked.repository !== result.repository || checked.surface !== result.kind ||
       checked.version !== result.version || checked.name !== result.title) throw new Error("The returned archive differs from this project.");
-  return file;
+  return { file, device: checked.device };
 }

@@ -2,6 +2,7 @@
 // Never extract paths to disk, import code, create a script URL or start a job.
 import { validateRnwArtifact } from "../../../../packages/rn-host/src/artifact-gate";
 import { CONTRIBUTION_ROOT, isPlainObject } from "../../../../packages/rn-host/src/contract";
+import { inspectDeviceOptions } from "./studio-device";
 import { platforms, readProductManifest } from "./package-intake";
 
 const block = 512;
@@ -142,7 +143,10 @@ export async function inspectReactNativePackage(file: File, main?: { commit: str
         !decode.decode(bytes).includes(CONTRIBUTION_ROOT))
       throw new Error("Rebuild the " + platform + " bundle with production Metro and the standard root.");
   }
+  const iosDigest = await digest(files.get(rn.bundles.ios.path)!);
+  const privateArchive = !root && file.name.toLowerCase().endsWith(".modula") && !main?.beta;
   return {
+    device: inspectDeviceOptions(manifest, files, inventory.files, iosDigest, privateArchive),
     id: hint.id, publisher: hint.publisher, version: hint.version, name: hint.displayName, repository: hint.repository,
     ...hint.runtime, fileCount: files.size - 1, frontendSha256: result.artifact.frontendSha256,
     packageSha256: await digest(new Uint8Array(await file.arrayBuffer())),

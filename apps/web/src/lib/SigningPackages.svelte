@@ -5,11 +5,13 @@
   import { inspectPair, verifiedDownload, type Installation } from "./signing-packages";
   import { inspectReactNativePackage } from "./rn-package";
   import SigningInstallPlan from "./SigningInstallPlan.svelte";
+  import StudioDevice from "./StudioDevice.svelte";
   import Icon from "./StudioIcon.svelte";
 
   let packs = $state<FileList>();
   let proofs = $state<FileList>();
-  let rnBuild = $state<Awaited<ReturnType<typeof inspectReactNativePackage>> | null>(null);
+  let inspection = $state.raw<{account: string; report: Awaited<ReturnType<typeof inspectReactNativePackage>>} | null>(null);
+  const rnBuild = $derived(inspection && inspection.account === session.snapshot.account?.accountId ? inspection.report : null);
   let rnError = $state("");
   let rnFile: HTMLInputElement;
   let pair = $state<Awaited<ReturnType<typeof inspectPair>> | null>(null);
@@ -24,10 +26,14 @@
 
   async function checkNative(file?: File) {
     if (active) return;
-    rnBuild = null; rnError = "";
+    inspection = null; rnError = "";
     if (!file) return;
     active = "native";
-    try { rnBuild = await inspectReactNativePackage(file); }
+    const account = session.snapshot.account?.accountId;
+    try {
+      const current = await inspectReactNativePackage(file);
+      if (!closed && account && account === session.snapshot.account?.accountId) inspection = { account, report: current };
+    }
     catch (e) { rnError = e instanceof Error ? e.message : "The package could not be checked."; }
     finally { active = ""; }
   }
@@ -88,7 +94,7 @@
       <Icon name="box"/>{rnBuild ? "Check another package" : "Choose package"}
     </button>
     {#if rnBuild}
-      <button type="button" class="button-secondary" disabled={!!active} onclick={() => { rnBuild = null; }}>Clear package result</button>
+      <button type="button" class="button-secondary" disabled={!!active} onclick={() => { inspection = null; }}>Clear package result</button>
     {:else}
       <span class="small muted">Up to 50 MiB</span>
     {/if}
@@ -116,6 +122,7 @@
       <dt>Package SHA-256</dt><dd><code>{rnBuild.packageSha256}</code></dd>
       <dt>Bundle set SHA-256</dt><dd><code>{rnBuild.frontendSha256}</code></dd>
     </dl>
+    <StudioDevice report={rnBuild.device} disabled={!!active}/>
     <p>Keep this build private. This comparison checks file consistency only. The publisher, signature and installation remain unverified.</p>
     <a href={guide}>See private testing steps <Icon name="arrow" size={16}/></a>
   {/if}

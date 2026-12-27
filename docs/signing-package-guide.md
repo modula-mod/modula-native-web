@@ -18,8 +18,16 @@ Start at [sign.modula.digital](https://sign.modula.digital/). The [interactive g
 1. In **My publishing**, select the generator's `modula.product.json`. Check the publisher and product ID. A React Native import must show MPS 1.1, the SDK version, surface and declared sizes. A declarative edition uses a different runtime. Rebuild from RN source under a new version instead of relabelling it.
 2. In **Packages → Check a React Native package**, choose one original `.modula` or `.tgz` file. No account data, keys or sidecar are needed for this local comparison. The checker reads the generator's regular-file ustar format in memory, up to 50 MiB compressed and 64 MiB expanded.
 3. Check all three sizes and compare the package SHA-256 with an independently obtained build digest. A successful comparison alone cannot establish publisher identity, a trusted signature or eligibility for installation.
-4. For a trusted iOS test build, unzip its separate Debug import pair in Files. Open **Settings → Developer → Diagnostics → Local RN import** in a signed-in Debug app. Choose **Import bundle and descriptor**, select `ios.js` and `local-import.json` together, then choose **Open**. Change a setting, reopen and check persistence. Choose **Uninstall** after testing.
+4. For a trusted development package, choose **Download iPhone test ZIP**. In Files expand the ZIP. Open **Settings → Developer → Runtime → Local RN import** in a signed-in Debug build. Select **Module** or **Panel** to match the product. Choose both `ios.jsbundle` and `ios-local-import.json` from one folder and tap **Open**. Check the first interaction, switch away and reopen. Check persistence if it uses its own settings. Choose **Uninstall** after testing. If your app offers **Developer Studio → Check a package → Test on this iPhone**, you can instead select the original `.modula` and confirm the iOS digest and permissions in the app.
 5. Stop here for private RN builds. Public installation requires registry storage and a production host that accepts verified RN releases. A local import creates no Product Hub installation. Standalone tabs can be checked locally while the developer API lacks a tab product kind.
+
+### Build directly from main
+
+After account and product setup, use **My publishing → select product → Build from main** for an active private or beta product on a verified and configured GitHub repository. The server packages prebuilt bundles at one commit. No repository code runs on the signer. No tag or GitHub release is created.
+
+1. Choose **Build private copy** and check the commit and SHA-256. Save the `.modula`. When available, use **Download iPhone test ZIP** for an unsigned test. This export supports private development modules and panels with a three-part numeric version, no backend and at most their own settings. It cannot export a release archive or grant additional permissions.
+2. Expand **Beta from main**. Resolve each issue in the source repository and commit a new beta version. Preserve required capabilities. The current direct adapter cannot promote packages requiring additional permissions.
+3. For an eligible beta, use **Check beta from main**. Verify the digest and audience, confirm identity, submit for review and follow the governed release job. A changed commit needs fresh review. Follow the separate GitHub release instructions below only for products using that source.
 
 ## 1. Prepare the account
 

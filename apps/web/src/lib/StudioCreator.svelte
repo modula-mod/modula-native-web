@@ -2,6 +2,7 @@
   import ConfirmIdentity from "./ConfirmIdentity.svelte";
   import { tick } from "svelte";
   import { session } from "./session.svelte";
+  import StudioDevice from "./StudioDevice.svelte";
   import { inspectPrepared, type Prepared, type Recipe } from "./studio-creator";
   import { repositoryName } from "./package-intake";
   import { link } from "./studio.svelte";
@@ -29,7 +30,7 @@
   let work = $state(false);
   let acknowledged = $state(false);
   let error = $state("");
-  let review = $state.raw<{file: File; input: Recipe; actor: string; result: Prepared; beta: boolean} | null>(null);
+  let review = $state.raw<{file: File; device: Awaited<ReturnType<typeof inspectPrepared>>["device"]; input: Recipe; actor: string; result: Prepared; beta: boolean} | null>(null);
   let busy = $derived(work || locked);
 
   function clear() { review = null; acknowledged = false; error = ""; }
@@ -47,9 +48,9 @@
       const result = await session.authedFetch("/v1/publisher/studio/prepare", {
         method: "POST", body: JSON.stringify({recipe: input, beta}),
       }) as Prepared;
-      const file = await inspectPrepared(input, result, beta);
+      const { file, device } = await inspectPrepared(input, result, beta);
       if (actor !== session.snapshot.account?.accountId) return;
-      review = {file, input, actor, result, beta};
+      review = {file, device, input, actor, result, beta};
       await tick();
       document.getElementById("studio-review")?.focus();
     } catch (e) { error = e instanceof Error ? e.message : "Could not check the package."; }
@@ -119,7 +120,7 @@
       </form>
       {#if work}<p role="status">Checking your package…</p>{/if}
       {#if error}<p class="banner banner-error" role="alert">{error}</p>{/if}
-      {#if review}
+      {#if review && review.actor === session.snapshot.account?.accountId}
         <div class="workbench-detail stack" role="group" id="studio-review" aria-label="Checked package" tabindex="-1">
           <div class="row-between">
             <h3>{review.input.title}</h3>
@@ -133,6 +134,7 @@
             <button type="button" class="button-secondary" disabled={busy} onclick={download}>Download .modula</button>
             {#if !review.beta}<button class="button-primary" type="button" disabled={busy} onclick={() => review && setup(review.input)}>Set up this product</button>{/if}
           </div>
+          <StudioDevice report={review.device} disabled={busy}/>
           {#if review.beta}
             <div class="build-facts">
               <span class="overline">Private GitHub prerelease</span>

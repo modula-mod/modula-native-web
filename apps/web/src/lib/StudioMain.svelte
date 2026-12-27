@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import ConfirmIdentity from "./ConfirmIdentity.svelte";
   import { session } from "./session.svelte";
+  import StudioDevice from "./StudioDevice.svelte";
   import { inspectMain, type MainBuild } from "./studio-creator";
 
   let { product, sources, locked, follow }: {
@@ -16,8 +17,11 @@
   let error = $state("");
   let busy = $derived(locked || !!work);
   let acknowledged = $state(false);
-  let checked = $state.raw<{ result: MainBuild; file: File; beta: boolean; actor: string } | null>(null);
-  let review = $derived(checked?.actor === session.snapshot.account?.accountId ? checked : null);
+  let checked = $state.raw<{ result: MainBuild; file: File; device: Awaited<ReturnType<typeof inspectMain>>["device"]; beta: boolean; actor: string } | null>(null);
+  const repositoryName = (url: string) => url.replace(/^https:\/\/github\.com\//, "").replace(/(?:\.git)?\/?$/, "");
+  let review = $derived(checked && checked.actor === session.snapshot.account?.accountId &&
+    checked.result.productId === product.productId && product.state === "ACTIVE" &&
+    verified.some(source => repositoryName(source.repository) === checked?.result.repository) ? checked : null);
 
   async function prepare(beta: boolean) {
     const actor = session.snapshot.account?.accountId;
@@ -30,9 +34,9 @@
       const result = await session.authedFetch("/v1/publisher/studio/prepare", {
         method: "POST", body: JSON.stringify({ mainProductId: product.productId, beta }),
       }) as MainBuild;
-      const file = await inspectMain(product, verified, result, beta);
+      const { file, device } = await inspectMain(product, verified, result, beta);
       if (actor !== session.snapshot.account?.accountId) return;
-      checked = { result, file, beta, actor };
+      checked = { result, file, device, beta, actor };
       await tick();
       document.getElementById("main-review")?.focus();
     } catch (e) { error = e instanceof Error ? e.message : "Could not read the verified repository."; }
@@ -89,6 +93,7 @@
           <span class="overline">Private download SHA-256</span><code>{review.result.sha256}</code>
         </div>
         <div class="row-wrap"><button type="button" class="button-secondary" disabled={busy} onclick={download}>Download unsigned .modula</button></div>
+        <StudioDevice report={review.device} disabled={busy}/>
         {#if review.beta}
           <div class="build-facts">
             <span class="overline">Release archive SHA-256</span><code>{review.result.packageSha256}</code>
