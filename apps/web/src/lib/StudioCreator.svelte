@@ -20,6 +20,7 @@
   let kind = $state<"module" | "panel">("module");
   let identifier = $state("");
   let version = $state("0.1.0-beta.1");
+  let deviceTest = $state(false);
   let repository = $state("");
   let rows = $state("");
   let contact = $state("");
@@ -36,15 +37,15 @@
   function clear() { review = null; acknowledged = false; error = ""; }
 
   async function prepare(beta: boolean) {
-    if (busy || !owner) return;
+    if (busy || !owner || (beta && (deviceTest || version.trim() === "0.0.0"))) return;
     clear();
     work = true;
     try {
       const actor = session.snapshot.account?.accountId;
       if (!actor) throw new Error("Sign in again.");
       const input: Recipe = { kind, productId: (identifier || suggestion).trim(), publisherId: owner.publisherId,
-        title: title.trim(), version: version.trim(), repository: repositoryName(repository), items,
-        contact: contact.trim(), notes: notes.trim() };
+        title: title.trim(), version: deviceTest ? "0.0.0" : version.trim(), repository: repositoryName(repository), items,
+        contact: deviceTest ? "" : contact.trim(), notes: deviceTest ? "" : notes.trim() };
       const result = await session.authedFetch("/v1/publisher/studio/prepare", {
         method: "POST", body: JSON.stringify({recipe: input, beta}),
       }) as Prepared;
@@ -97,7 +98,15 @@
           <div class="field"><label for="studio-title">Checklist title</label><input id="studio-title" required maxlength="72" placeholder="Weekend packing" bind:value={title}/></div>
           <div class="field"><label for="studio-id">Product ID</label><input id="studio-id" value={identifier || suggestion} oninput={event => identifier = event.currentTarget.value} placeholder="your.namespace.packing" required /></div>
           <div class="field"><label for="studio-repo">GitHub repository</label><input id="studio-repo" placeholder="owner/repository" required bind:value={repository}/></div>
-          <div class="field"><label for="studio-version">Beta version</label><input id="studio-version" required bind:value={version}/></div>
+          <div class="field">
+            <label class="check-row"><input type="checkbox" bind:checked={deviceTest}/> iPhone test build</label>
+            {#if deviceTest}
+              <p class="small muted">Build a private 0.0.0 copy for the Debug app. Switch this off to return to your beta version.</p>
+            {:else}
+              <label for="studio-version">Beta version</label>
+              <input id="studio-version" required pattern={"(0|[1-9][0-9]{0,6})([.](0|[1-9][0-9]{0,6})){2}-beta[.](0|[1-9][0-9]{0,6})"} title="Use a beta version like 0.1.0-beta.1" bind:value={version}/>
+            {/if}
+          </div>
           <div class="field"><label for="studio-rows">One item per line · {items.length}/32</label><textarea id="studio-rows" rows="5" required placeholder={"Pack charger\nCheck tickets"} bind:value={rows}></textarea></div>
           <div class="workbench-detail stack">
             <span class="pill">{kind === "panel" ? "Panel" : "Module"} preview</span>
@@ -108,6 +117,7 @@
         </fieldset>
         <p>Use content you can share under MIT. Keep personal information out of your package. A private build stays off GitHub.</p>
         <button type="submit" class="button-secondary" disabled={busy || !items.length || items.length > 32}>Build private package</button>
+        {#if !deviceTest}
         <details>
           <summary>Prepare a beta release</summary>
           <p>Choose Private for your team or Beta for testers with an install code. Verify the private repository and obtain activation and a grant first. The server checks GitHub again when you submit.</p>
@@ -117,6 +127,7 @@
             <textarea id="studio-notes" maxlength="500" rows="3" placeholder="At least 20 characters" bind:value={notes} disabled={busy}></textarea></div>
           <button type="button" class="button-secondary" disabled={busy || !title.trim() || !repository.trim() || !items.length || !contact || notes.trim().length < 20} onclick={() => prepare(true)}>Check beta candidate</button>
         </details>
+        {/if}
       </form>
       {#if work}<p role="status">Checking your package…</p>{/if}
       {#if error}<p class="banner banner-error" role="alert">{error}</p>{/if}
@@ -132,7 +143,7 @@
           </div>
           <div class="row-wrap">
             <button type="button" class="button-secondary" disabled={busy} onclick={download}>Download .modula</button>
-            {#if !review.beta}<button class="button-primary" type="button" disabled={busy} onclick={() => review && setup(review.input)}>Set up this product</button>{/if}
+            {#if !review.beta && !deviceTest}<button class="button-primary" type="button" disabled={busy} onclick={() => review && setup(review.input)}>Set up this product</button>{/if}
           </div>
           <StudioDevice report={review.device} disabled={busy}/>
           {#if review.beta}

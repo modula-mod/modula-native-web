@@ -651,6 +651,16 @@ for (const width of [390, 1440]) test("Studio prepares a private panel and block
   assert.equal(writes.length, 1);
   assert.deepEqual(writes[0], {recipe: {kind: "panel", productId: "test.sample", publisherId: "example",
     title: "My list", version: "0.1.0-beta.1", repository: "example/sample", items: ["One", "Two"], contact: "", notes: ""}, beta: false});
+  await page.fill("#studio-version", "0.2.0-beta.5");
+  const device = page.getByRole("checkbox", { name: "iPhone test build" });
+  await device.check();
+  assert.equal(await button("Check beta candidate").count(), 0);
+  await button("Build private package").click();
+  await page.locator(".creator [role=alert]").waitFor();
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1], {recipe: {...writes[0].recipe, version: "0.0.0"}, beta: false});
+  await device.uncheck();
+  assert.equal(await page.inputValue("#studio-version"), "0.2.0-beta.5");
   assert.equal(await button("Submit for review").count(), 0);
   assert.equal(await button("Download .modula").count(), 0);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

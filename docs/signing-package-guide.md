@@ -15,6 +15,8 @@ Start at [sign.modula.digital](https://sign.modula.digital/). The [interactive g
 
 ## Check a private React Native build
 
+For a new checklist in **My publishing → Create a module or panel**, select **iPhone test build** and then **Build private package**. This creates a private 0.0.0 preview. Download the ZIP directly from the checked result and follow step 4 below. Switch off the option to restore your original beta version and release notes. The test copy cannot be submitted for release.
+
 1. In **My publishing**, select the generator's `modula.product.json`. Check the publisher and product ID. A React Native import must show MPS 1.1, the SDK version, surface and declared sizes. A declarative edition uses a different runtime. Rebuild from RN source under a new version instead of relabelling it.
 2. In **Packages → Check a React Native package**, choose one original `.modula` or `.tgz` file. No account data, keys or sidecar are needed for this local comparison. The checker reads the generator's regular-file ustar format in memory, up to 50 MiB compressed and 64 MiB expanded.
 3. Check all three sizes and compare the package SHA-256 with an independently obtained build digest. A successful comparison alone cannot establish publisher identity, a trusted signature or eligibility for installation.

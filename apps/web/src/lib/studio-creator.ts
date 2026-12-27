@@ -10,6 +10,10 @@ export type Prepared = {
 };
 
 export async function inspectPrepared(input: Recipe, result: Prepared, beta: boolean) {
+  if (input.version === "0.0.0" && (beta || result.reviewSha256 !== undefined || result.commit !== undefined ||
+      result.releaseTag !== undefined || result.packageSha256 !== undefined)) {
+    throw new Error("iPhone test builds must stay private. Select a beta version and prepare a new package.");
+  }
   const digest = /^[a-f0-9]{64}$/;
   if (typeof result.archive !== "string" || result.archive.length > 10_000_000 ||
     !digest.test(result.sha256) || (beta && (!digest.test(result.reviewSha256 ?? "") ||
@@ -18,6 +22,7 @@ export async function inspectPrepared(input: Recipe, result: Prepared, beta: boo
   const bytes = Uint8Array.from(atob(result.archive), c => c.charCodeAt(0));
   const file = new File([bytes], input.productId + "-" + input.version + ".modula", {type: "application/gzip"});
   const checked = await inspectReactNativePackage(file);
+  if (input.version === "0.0.0" && !checked.device.kit) throw new Error("This build cannot be tested on iPhone.");
   if (checked.packageSha256 !== result.sha256 || checked.id !== input.productId ||
       checked.version !== input.version || checked.name !== input.title || checked.repository !== input.repository ||
       checked.surface !== input.kind || checked.publisher !== input.publisherId) throw new Error("The returned archive differs from this project.");
