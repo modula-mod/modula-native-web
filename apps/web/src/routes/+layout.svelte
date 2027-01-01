@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { page } from "$app/state";
   import { session } from "../lib/session.svelte";
   import "../app.css";
   import "../studio.css";
@@ -26,18 +27,18 @@
 <div class="shell">
   <header class="shell-header">
     <div class="shell-header-inner">
-      <a class="brand" href="/" aria-label="Modula home">
+      <a class="brand" href="/" aria-label="modula home">
         <span class="brand-mark" aria-hidden="true"></span>
-        <span class="brand-name">Modula</span>
+        <span class="brand-name">modula</span>
       </a>
       <nav class="shell-nav" aria-label="Shell">
-        <a href="/">Home</a>
+        <a href="/" aria-current={page.url.pathname === "/" ? "page" : undefined}>Home</a>
         {#if snapshot.status === "signed-in" && snapshot.account}
-          <a href="/signing">Signing</a>
+          <a href="/signing" aria-current={page.url.pathname === "/signing" ? "page" : undefined}>Signing</a>
           <span class="muted small">@{snapshot.account.primaryHandle}</span>
           <button type="button" onclick={signOut} disabled={snapshot.busy}>Sign out</button>
         {:else}
-          <a href="/sign-in">Sign in</a>
+          <a href="/sign-in" aria-current={page.url.pathname === "/sign-in" ? "page" : undefined}>Sign in</a>
         {/if}
       </nav>
     </div>
@@ -48,7 +49,7 @@
   </main>
 
   <footer class="shell-footer">
-    Modula on the web · API api.modula.digital
+    modula on the web · API api.modula.digital
   </footer>
 </div>
 {/if}

@@ -12,10 +12,14 @@
 //   - Sign-out refreshes first when the access token has expired, revokes
 //     server-side (up to 3 attempts, iOS rule) and always clears locally.
 //
-// Token storage is a seam (D-W3 is still open). The M1 default is in-memory
-// only: closing the tab ends the session. That is the conservative default
-// until Andrei answers where tokens live in the browser — no token ever
-// touches localStorage, sessionStorage, or a cookie in M1.
+// Token storage is a seam. The manager's own default stays in-memory
+// (below), but the web shell singleton passes the persistent storage from
+// session-storage.ts (D-W3): tokens are kept in sessionStorage, so a
+// reload in the same tab restores the session through the refresh flow,
+// and closing the tab ends it. No token ever touches localStorage or a
+// cookie. sessionStorage is readable by any script on this origin, so
+// this is not a claim of XSS safety — see session-storage.ts for the
+// trade-off stated in full.
 
 import {
   ApiError,
@@ -36,7 +40,8 @@ export interface TokenStorage {
   clear(): void;
 }
 
-/** In-memory token storage — the M1 default (D-W3 interim). */
+/** In-memory token storage — the SessionManager default and the
+ *  fallback when no Web Storage is available. */
 export function memoryTokenStorage(): TokenStorage {
   let stored: SessionTokens | null = null;
   return {

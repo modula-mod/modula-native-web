@@ -83,7 +83,7 @@
 </script>
 
 <svelte:head>
-  <title>Modula — your digital world, your way</title>
+  <title>modula — your digital world, your way</title>
 </svelte:head>
 
 {#if snapshot.status === "restoring"}
@@ -94,7 +94,7 @@
 {:else if snapshot.status === "signed-in" && snapshot.account}
   <div class="page-wide">
     <h1>Welcome back, {snapshot.account.displayName ?? snapshot.account.primaryHandle}</h1>
-    <p class="subtitle">You're signed in to Modula on the web.</p>
+    <p class="subtitle">You're signed in to modula on the web.</p>
 
     <section class="card" aria-label="Your Moliboo">
       <h2>Your Moliboo</h2>
@@ -265,13 +265,13 @@
       <p class="banner banner-notice" role="status">{snapshot.error}</p>
     {/if}
     <section class="card">
-      <h2>Modula on the web</h2>
+      <h2>modula on the web</h2>
       <p>
         The same platform, the same account, in a browser tab. The shell owns
         the platform; the Greenfield backend owns product truth.
       </p>
       <a class="button-primary button-block" href="/sign-in">Sign in</a>
     </section>
-    <p class="muted small center">New to Modula? Account creation arrives with a later milestone.</p>
+    <p class="muted small center">New to modula? Account creation arrives with a later milestone.</p>
   </div>
 {/if}

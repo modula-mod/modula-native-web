@@ -9,7 +9,7 @@ export const sections = [
   { id: "overview", label: "Overview", icon: "grid", hint: "See your publishing activity and next steps." },
   { id: "programme", label: "Builder Programme", icon: "people", hint: "Set up your developer profile, enrol and check your membership." },
   { id: "publishing", label: "My publishing", icon: "box", hint: "Prepare products, connect a repository and manage release jobs." },
-  { id: "packages", label: "Packages", icon: "box", hint: "Check local release files or download the verified version you installed." },
+  { id: "packages", label: "Packages", icon: "box", hint: "Check files, review device requirements or download an installed package." },
   { id: "codes", label: "Install codes", icon: "ticket", hint: "Give testers limited access or redeem an invitation." },
   { id: "accounts", label: "Accounts", icon: "user", hint: "Find a handle, create a developer profile and manage access." },
   { id: "builders", label: "Builder governance", icon: "people", hint: "Review memberships, sources and product requests." },

@@ -1,0 +1,136 @@
+{
+  "comment": "RN bridge v1 shared vectors. Swift runs the same cases in RNContributionHostTests; a host that accepts an invalid case or refuses a valid one is wrong.",
+  "actions": [
+    "records.query",
+    "function.invoke",
+    "settings.own",
+    "surface.close",
+    "surface.resizeRequest",
+    "share.host",
+    "diagnostics.log"
+  ],
+  "valid": [
+    {
+      "action": "records.query",
+      "params": {
+        "collection": "chapter",
+        "limit": 20,
+        "sort": "episode",
+        "direction": "asc",
+        "filters": {
+          "storyId": "story-1",
+          "published": true
+        },
+        "mediaRoles": [
+          "poster"
+        ]
+      }
+    },
+    {
+      "action": "function.invoke",
+      "params": {
+        "functionId": "create-daily",
+        "functionVersion": "1.0.0",
+        "input": {
+          "date": "2026-12-15"
+        }
+      }
+    },
+    {
+      "action": "settings.own",
+      "params": {
+        "operation": "set",
+        "values": {
+          "sort": "title"
+        }
+      }
+    },
+    {
+      "action": "surface.close",
+      "params": {}
+    },
+    {
+      "action": "surface.resizeRequest",
+      "params": {
+        "height": 320
+      }
+    },
+    {
+      "action": "share.host",
+      "params": {
+        "text": "A note"
+      }
+    },
+    {
+      "action": "diagnostics.log",
+      "params": {
+        "level": "warning",
+        "code": "cache.miss"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "action": "records.query",
+      "params": {
+        "collection": "note",
+        "url": "https://example.com"
+      }
+    },
+    {
+      "action": "records.query",
+      "params": {
+        "collection": "note",
+        "mediaRoles": [
+          "a",
+          "b",
+          "c",
+          "d",
+          "e"
+        ]
+      }
+    },
+    {
+      "action": "records.query",
+      "params": {
+        "collection": "note",
+        "limit": 10000
+      }
+    },
+    {
+      "action": "function.invoke",
+      "params": {
+        "functionId": "create-daily",
+        "functionVersion": "latest",
+        "input": {}
+      }
+    },
+    {
+      "action": "settings.own",
+      "params": {
+        "operation": "get",
+        "moduleID": "b.mod"
+      }
+    },
+    {
+      "action": "share.host",
+      "params": {
+        "text": "hi",
+        "url": "https://example.com"
+      }
+    },
+    {
+      "action": "diagnostics.log",
+      "params": {
+        "level": "info",
+        "code": "free text secret"
+      }
+    },
+    {
+      "action": "surface.resizeRequest",
+      "params": {
+        "height": true
+      }
+    }
+  ]
+}

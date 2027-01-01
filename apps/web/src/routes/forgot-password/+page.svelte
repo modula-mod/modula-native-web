@@ -22,7 +22,7 @@
 </script>
 
 <svelte:head>
-  <title>Forgot password — Modula</title>
+  <title>Forgot password — modula</title>
 </svelte:head>
 
 <div class="page">

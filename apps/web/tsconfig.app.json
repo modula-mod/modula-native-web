@@ -36,6 +36,7 @@
     "src/lib/app/**/*.svelte",
     "src/lib/session.svelte.ts",
     "src/lib/session-manager.ts",
+    "src/lib/session-storage.ts",
     "src/lib/auth-errors.ts"
   ],
   "exclude": ["node_modules/**"]

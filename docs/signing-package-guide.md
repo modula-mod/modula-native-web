@@ -13,6 +13,14 @@ Start at [sign.modula.digital](https://sign.modula.digital/). The [interactive g
 | An install code | [Install codes](https://sign.modula.digital/?tab=codes) | Redeem access with the product ID. |
 | A verified installation | [Packages](https://sign.modula.digital/?tab=packages) → **Load installations** | Save the exact installed archive as a .tgz file. |
 
+## Check a private React Native build
+
+1. In **My publishing**, select the generator's `modula.product.json`. Check the publisher and product ID. A React Native import must show MPS 1.1, the SDK version, surface and declared sizes. A declarative edition uses a different runtime. Rebuild from RN source under a new version instead of relabelling it.
+2. In **Packages → Check a React Native package**, choose one original `.modula` or `.tgz` file. No account data, keys or sidecar are needed for this local comparison. The checker reads the generator's regular-file ustar format in memory, up to 50 MiB compressed and 64 MiB expanded.
+3. Check all three sizes and compare the package SHA-256 with an independently obtained build digest. A successful comparison alone cannot establish publisher identity, a trusted signature or eligibility for installation.
+4. For a trusted iOS test build, unzip its separate Debug import pair in Files. Open **Settings → Developer → Diagnostics → Local RN import** in a signed-in Debug app. Choose **Import bundle and descriptor**, select `ios.js` and `local-import.json` together, then choose **Open**. Change a setting, reopen and check persistence. Choose **Uninstall** after testing.
+5. Stop here for private RN builds. Public installation requires registry storage and a production host that accepts verified RN releases. A local import creates no Product Hub installation. Standalone tabs can be checked locally while the developer API lacks a tab product kind.
+
 ## 1. Prepare the account
 
 1. Open **Security** and set up your authenticator. Save account recovery codes privately. A confirmation code goes only into the authenticator field.
@@ -22,11 +30,23 @@ Start at [sign.modula.digital](https://sign.modula.digital/). The [interactive g
 
 ## 2. Load a project
 
-1. In **My publishing** choose **Fill from modula.product.json**. Select the root manifest from your local project. Import only fills a form or selects an existing product.
-2. Check the publisher, product ID, display name, kind and visibility. Leave visibility private while testing. Pick the kind declared by the manifest. For a new product choose **Create draft product** once.
+1. In **My publishing**, choose **Fill from modula.product.json or a product list**. Select one manifest or a JSON list of up to 20. The page checks the entire list before filling a form. No files are uploaded. An existing product opens under its original publisher.
+2. Check the ID, publisher, display name, kind and visibility. Select **Public** explicitly for a public listing. Keep **Private** for internal testing. Choose **Create draft product** once per new product. For multiple products use **Release list** to change the selection. Save before switching. Each new draft starts private and reloading clears the list.
 3. Under **Selected product**, select the correct ID. Enter the GitHub repository as `owner/repository` and the default branch. Choose **Connect source**.
-4. Choose **Show proof** if needed. Commit the exact JSON shown to `.well-known/modula-signing-source.json` on that branch. Keep the product ID and source connection ID. Share these identifiers with the authorized operator.
+4. Choose **Show proof** if needed and **Download proof file**. Commit the exact JSON to `.well-known/modula-signing-source.json` on that branch. Keep the product ID and source connection ID. Share these identifiers with the authorized operator.
 5. Under **Product request**, choose **Activate**, enter a reason and select **Submit owner request**. Wait for source verification and independent activation. **Suspend** requests a pause. **Transfer ownership** requires the recipient to accept the request ID, a separate operator decision, fresh repository proof and reactivation.
+
+### Create a list from manifests
+
+For example, from a directory with two product folders, run the following command and choose the resulting file in **My publishing**. The combined file must fit within 512 KB. Each ID must occur once. Only identity, publisher, version and GitHub repository hints are read. The list cannot approve a release or change permissions.
+
+```sh
+jq -s '{schema:"modula.product-list.1",products:.}' notes/modula.product.json board/modula.product.json > products.json
+```
+
+### Merge the source
+
+Review the package PR, repository rules and checks, including any required independent review. Merge the reviewed head into the intended branch using the ordinary GitHub controls. Rebuild and validate against the exact final commit after merging or adding the source proof. A change to the commit can change the archive and provenance even when the version label stays the same. Never move a released tag or reuse an existing release version for changed bytes.
 
 ## 3. Check both release files
 
@@ -48,7 +68,15 @@ Build and test the project using its own reviewed build instructions. A GitHub U
 
 The current founder exception covers another builder’s eligible first-party release. A founder building their own package still needs a different grantor and an independent reviewer. A proposed change has no effect on these rules.
 
-## 5. Install, download and test
+## 5. Check the device before installation
+
+1. Open [Packages](https://sign.modula.digital/?tab=packages). If you checked the original files, keep them selected to compare the archive, repository, commit and tag with the release. Otherwise enter the product ID and exact version under **Check a device**.
+2. Select iOS, Android or Web. Enter the version of Modula on that device, such as `1.1.0`. Choose **Check package plan**. The browser sends the product ID, versions and platform. Files stay local.
+3. Check the requested version and the dependencies. **Full download** assumes an empty cache. Expand **Plan and file checksums** to see the plan hash and each inner file digest. The archive hash at the top identifies the outer .tgz.
+4. For a game, check the exact engine version in `distribution.dependencies`. Publish a required runtime through its own reviewed job first. For example, a game requiring Phaser `=4.2.1` needs the signed `digital.modula.runtime.phaser` release at that exact version. Register the game in Gubic and obtain catalogue review. A registry signature alone cannot make the game available.
+5. A plan describes available packages for this account and host. Product Hub still checks permissions, device capabilities and entitlements during installation. A private GitHub draft or a legacy release without a package contract has no public package plan.
+
+## 6. Install, download and test
 
 1. For a private test, choose **Install codes**, select the product and optionally its developer release ID. Set 1–90 days and 1–1,000 uses, then choose **Create install code**. Copy it once. Share the product ID and code privately with the tester. Revocation stops new redemptions.
 2. Use a second eligible account on a supported device. For invitations, choose **Redeem code** with the product ID. In Modula, open Product Hub. Verify the publisher and exact version, review permissions and install and enable the product if offered.

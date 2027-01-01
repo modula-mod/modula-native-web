@@ -558,6 +558,28 @@ export interface Discover {
   topics: TrendingTopic[];
 }
 
+/** The Discover mosaic is a layout view of one explore page, nothing
+ *  more: media posts and text posts are grouped for the grid, server order
+ *  is kept inside each group, id-less posts are dropped and a repeated
+ *  cursor page never shows a post twice. No ranking is invented here —
+ *  the order inside each group is exactly the order the server returned. */
+export interface DiscoverMosaic {
+  media: Post[];
+  posts: Post[];
+}
+
+export function discoverMosaic(posts: Post[]): DiscoverMosaic {
+  const seen = new Set<string>();
+  const media: Post[] = [];
+  const text: Post[] = [];
+  for (const post of posts) {
+    if (!post.id || seen.has(post.id)) continue;
+    seen.add(post.id);
+    (post.media.length ? media : text).push(post);
+  }
+  return { media, posts: text };
+}
+
 export interface SearchCard {
   entityType: string;
   entityId: string;

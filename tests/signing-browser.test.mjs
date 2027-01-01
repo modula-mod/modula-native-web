@@ -14,7 +14,7 @@ const build = resolve("apps/web/build");
 const product = { productId: "test.sample", publisherId: "example", displayName: "Sample", state: "ACTIVE" };
 const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
 
-async function openSite(t, width, operator = true, { programmeEntry = false, noHistory = false } = {}) {
+async function openSite(t, width, operator = true, { programmeEntry = false, noHistory = false, changeCandidate = false, proofPending = false } = {}) {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || "/usr/bin/google-chrome" });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 900 } });
@@ -25,6 +25,7 @@ async function openSite(t, width, operator = true, { programmeEntry = false, noH
   let confirmed = false;
   let approved = false;
   let jobState = "ready_for_signing";
+  let jobReads = 0;
   let samples = 0;
   const account = {
     account: { accountId: "target", handle: "builder", status: "active" },
@@ -57,6 +58,35 @@ async function openSite(t, width, operator = true, { programmeEntry = false, noH
       case "/v1/sessions":
         return ok({ accessToken: "fixture", refreshToken: "fixture", sessionId: "session",
           accessExpiresAt: expiresAt, refreshExpiresAt: expiresAt });
+      case "/v1/modules/test.sample/package-install-plan": {
+        const input = request.postDataJSON();
+        assert.equal(request.method(), "POST");
+        assert.deepEqual(Object.keys(input).sort(), ["hostVersion", "platform", "version"]);
+        assert.equal(input.version, "1.0.0");
+        assert.equal(input.hostVersion, "1.1.0");
+        if (input.platform === "android") return route.fulfill({ status: 409,
+          json: { ok: false, error: { code: "CONFLICT", message: "No compatible package for this platform" } } });
+        const packages = ["test.engine", "test.sample"].map(packageId => ({
+          packageId, version: "1.0.0", platforms: ["ios"], releaseId: "module-release:" + packageId + ":1.0.0",
+          schemaVersion: "modula.package.1", dependencies: packageId === "test.sample" ? [{ packageId: "test.engine" }] : [],
+          trust: {verified: true, publisherVerified: true, revoked: false},
+          signature: {algorithm: "Ed25519", keyId: "key", signature: "test"},
+          artifact: {compressedSizeBytes: 120, sha256: packageId === "test.engine" ? "b".repeat(64) : "c".repeat(64)},
+        }));
+        const lock = {schemaVersion: "modula.package-lock.1", requested: ["test.sample"], packages,
+          aggregateCompressedBytes: 240, aggregateInstalledEstimateBytes: 510};
+        const canonical = JSON.stringify(lock, (_, v) => v && typeof v === "object" && !Array.isArray(v)
+          ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
+        return ok({lock, lockSha256: createHash("sha256").update(canonical).digest("hex")});
+      }
+      case "/v1/registry/releases/module-release%3Atest.sample%3A1.0.0/descriptor":
+        return ok({
+          moduleId: "test.sample", version: "1.0.0", releaseId: "module-release:test.sample:1.0.0", revoked: false,
+          trust: {verified: true, signatureState: "verified", publisherVerified: true, signerRevoked: false},
+          packageDigest: packHash, signature: {algorithm: "Ed25519", keyId: "key", signature: "test"},
+          artifacts: [{digest: "c".repeat(64), size: 120, immutable: true}],
+          provenance: {repository: "test/sample", commit: "a".repeat(40), releaseTag: "sample-v1"},
+        });
       case "/v1/accounts/me":
         return ok({ accountId: "signed-in", primaryHandle: operator ? "modula.digital" : "member", status: "active" });
       case "/v1/developer/board":
@@ -125,16 +155,22 @@ async function openSite(t, width, operator = true, { programmeEntry = false, noH
           jobState = path.endsWith("/sign") ? "ready_for_review" : "published";
         }
         const signed = jobState !== "ready_for_signing";
-        return ok({jobId:"test-job", moduleId: "test.sample", sourceRepository:"example/sample", state:jobState,
-          releaseTag:"sample-v1", artifactSha256: packHash, validation:{passed:true},
-          signature:{state:signed ? "verified" : "unsigned"}, signing:{approval:{sha256:packHash},
-            receipt:signed ? {provider:"fixture",identityId:"example",statementSha256:packHash} : null},
+        if (request.method() === "GET") jobReads++;
+        return ok({jobId:"test-job", publisherId:"example", moduleId: "test.sample", sourceRepository:"example/sample", state:jobState,
+          releaseTag:"sample-v1", sourceCommit:"a".repeat(40), version:"1.0.0", channel:"beta", revision:1,
+          artifactSha256: changeCandidate && jobReads > 1 ? "0".repeat(64) : packHash, validation:{passed:true},
+          preview:{permissions:[{permission:"records.read", reason:"Show saved records", risk:"low"}]},
+          signature:{state:signed ? "verified" : "unsigned"}, signing:{requestId:signed ? "request" : null, approval:{sha256:packHash},
+            receipt:signed ? {provider:"fixture",identityId:"example",statementSha256:packHash,approvalSha256:packHash,verifiedAt:expiresAt} : null},
           logSummary:[], actions:{canRequestSigning:!signed,canPublish:jobState==="ready_for_review"}});
       }
       case "/v1/developer/signing-grants":
         if (noHistory) return route.fulfill({ status: 503, json: { ok: false, error: { code: "UNAVAILABLE", message: "Unavailable" } } });
         return ok([]);
-      case "/v1/developer/products/test.sample": return ok({ product, sources: [] });
+      case "/v1/developer/products/test.sample": return ok({ product, sources: proofPending ? [
+        {source_connection_id:"src1", product_id:product.productId, state:"ACTIVE", repository:"example/sample",
+          signing_challenge:"fixture-challenge", signing_verified_at:null, default_branch:"main"},
+      ] : [] });
       case "/v1/publisher/modules/test.sample/github-releases":
         return ok([
           { releaseTag: "draft-v1", repository: "example/sample", draft: true, valid: false, invalidReason: "Draft releases cannot be ingested" },
@@ -299,6 +335,19 @@ test("ordinary account receives no operator actions on direct navigation", async
   const { page, errors, lookups } = await openSite(t, 1280, false);
   assert.equal(await page.getByRole("link", { name: "Accounts", exact: true }).count(), 0);
   assert.equal(await page.getByRole("link", { name: "Vault recovery", exact: true }).count(), 0);
+  // Restored session: sessionStorage survives this navigation, so restore()
+  // brings the ordinary session back on /accounts — it must still receive
+  // no operator actions (no sign-in form, no account lookup controls).
+  await page.goto(origin + "/accounts", { waitUntil: "networkidle" });
+  await page.getByText(/Only the configured founder/).waitFor();
+  assert.equal(await page.locator("#auth-email").count(), 0);
+  assert.equal(await page.locator("#account-handle").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Find account" }).count(), 0);
+  assert.equal(lookups(), 0);
+  // Cleared session: with the persisted session removed, direct navigation
+  // to /accounts starts signed out, so the sign-in form appears; signing in
+  // as the ordinary account still receives no operator actions.
+  await page.evaluate(() => sessionStorage.clear());
   await page.goto(origin + "/accounts", { waitUntil: "networkidle" });
   await page.fill("#auth-email", "sample@example.invalid");
   await page.fill("#auth-password", "fixture");
@@ -324,6 +373,8 @@ test("import a game manifest locally and select only a non-draft GitHub release"
   assert.equal(await page.inputValue("#new-product-kind"), "game");
   assert.equal(await page.inputValue("#new-product-id"), "org.example.game");
   assert.equal(await page.inputValue("#new-product-visibility"), "PRIVATE");
+  assert.equal(await button("Find GitHub releases").count(), 0);
+  await page.selectOption("#product-select", "test.sample");
   await button("Find GitHub releases").click();
   await page.getByText("Draft releases cannot be ingested").waitFor();
   assert.equal(await button("Use release").count(), 1);
@@ -422,6 +473,7 @@ test("builder acknowledges signing and publication separately", async t => {
   await button("Refresh job").click();
   const review = page.getByLabel(/I reviewed this exact release/);
   await review.waitFor();
+  await page.getByText("Show saved records", {exact: true}).waitFor();
   assert.ok(await button("Request online signature").isDisabled());
   await review.check();
   await button("Request online signature").click();
@@ -433,3 +485,148 @@ test("builder acknowledges signing and publication separately", async t => {
   assert.deepEqual(writes, ["sign","publish"].map(action => ["/v1/publisher/release-jobs/test-job/" + action, {permissionChangeAcknowledged:true}]));
   assert.deepEqual(errors, []);
 });
+
+for (const width of [390, 1440]) {
+  test("device plan and dependencies match local bytes and clear on target change at " + width + "px", async t => {
+    const { page, open, button, errors, writes } = await openSite(t, width, false);
+    await open("Packages");
+    await page.fill("#plan-product", "test.sample");
+    await page.fill("#plan-version", "1.0.0");
+    await page.selectOption("#plan-platform", "ios");
+    await page.fill("#plan-host", "1.1.0");
+    await button("Check package plan").click();
+    await page.getByText(/Package plan found/).waitFor();
+    await page.getByText("test.engine", {exact: true}).first().waitFor();
+    await page.selectOption("#plan-platform", "android");
+    assert.equal(await page.getByText(/Package plan found/).count(), 0);
+    await button("Check package plan").click();
+    await page.getByText(/No compatible package/).waitFor();
+    assert.equal(await page.getByText("Dependency", {exact: true}).count(), 0);
+    await page.setInputFiles("#package-tgz", { name: "sample.tgz", mimeType: "application/gzip", buffer: Buffer.from("sample") });
+    await page.setInputFiles("#package-proof", { name: "sample-v1.provenance.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ productId: "test.sample", version: "1.0.0", repository: "test/sample",
+        releaseCommit: "a".repeat(40), releaseTag: "sample-v1", packageFile: "sample.tgz", packageChecksum: packHash })) });
+    await button("Check files").click();
+    await page.getByText(/Package and provenance match/).waitFor();
+    await page.selectOption("#plan-platform", "ios");
+    await page.fill("#plan-host", "1.1.0");
+    await button("Check package plan").click();
+    await page.getByText(/Published archive and source match/).waitFor();
+    await page.getByText("Plan and file checksums", {exact: true}).click();
+    await page.getByText("c".repeat(64), {exact: true}).waitFor();
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth));
+    await button("Clear files").click();
+    assert.equal(await page.inputValue("#package-tgz"), "");
+    assert.equal(await page.inputValue("#package-proof"), "");
+    await page.locator("#plan-product").waitFor();
+    assert.equal(await page.getByText(/Published archive and source match/).count(), 0);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(writes, []);
+  });
+}
+
+for (const width of [390, 1280]) {
+  test("load a product list without writes and isolate drafts, products and proofs at " + width, async t => {
+    const { page, open, button, errors, writes } = await openSite(t, width, true, { proofPending: true });
+    await open("My publishing");
+    const hint = id => ({
+      schema: "modula.product.1.0", publisher: { id: "example" }, visibility: "PUBLIC",
+      identity: { id, kind: "game", displayName: "Game " + id, version: "2.0.1" },
+      source: { provider: "github", repository: "example/my-game" },
+    });
+    const load = products => page.locator("#import-product").setInputFiles({
+      name: "products.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ schema: "modula.product-list.1", products })),
+    });
+    await load([hint("test.first"), hint("test.second"), hint("test.sample")]);
+    await page.getByText("Review the draft", {exact:true}).waitFor();
+    assert.equal(await page.inputValue("#new-product-id"), "test.first");
+    assert.equal(await page.inputValue("#new-product-visibility"), "PRIVATE");
+    await page.selectOption("#new-product-visibility", "PUBLIC");
+    await page.selectOption("#queue-item", "test.second");
+    assert.equal(await page.inputValue("#new-product-id"), "test.second");
+    assert.equal(await page.inputValue("#new-product-visibility"), "PRIVATE");
+    await load([hint("test.first"), { ...hint("test.other"), publisher: { id: "unlinked" } }]);
+    await page.getByText(/This publisher is not linked/).waitFor();
+    assert.equal(await page.inputValue("#new-product-id"), "test.second");
+    await page.selectOption("#queue-item", "test.sample");
+    await button("Show proof").click();
+    const [download] = await Promise.all([page.waitForEvent("download"), button("Download proof file").click()]);
+    assert.equal(download.suggestedFilename(), "modula-signing-source.json");
+    assert.deepEqual(JSON.parse(await readFile(await download.path(), "utf8")),
+      { productId: "test.sample", sourceConnectionId: "src1", challenge: "fixture-challenge" });
+    await page.selectOption("#queue-item", "test.first");
+    assert.equal(await button("Download proof file").count(), 0);
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth));
+    assert.deepEqual(writes, []);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test("a package change during review invalidates consent and sends no signature request", async t => {
+  const { page, open, button, errors, writes } = await openSite(t, 390, false, { changeCandidate: true });
+  await open("My publishing");
+  await page.fill("#job-id-input", "test-job");
+  await button("Refresh job").click();
+  await page.getByLabel(/I reviewed this exact release/).check();
+  await button("Request online signature").click();
+  await page.getByText(/Release or access changed/).waitFor();
+  assert.equal(await button("Request online signature").count(), 0);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(errors, []);
+});
+
+for (const width of [390, 1440]) {
+  test("runtime hints keep development builds private at " + width + "px", async t => {
+    const { page, open, button, errors, writes } = await openSite(t, width, false);
+    await open("My publishing");
+    const declared = platform => ({
+      path: "frontend/react-native/bundles/" + platform + ".js",
+      sha256: "a".repeat(64), sizeBytes: 12345,
+      mediaType: "application/vnd.modula.react-native" + (platform === "web" ? "-web" : "") + "+javascript",
+    });
+    const data = {
+      schema: "modula.product.1.1", productStandard: "1.1", publisher: { id: "example" },
+      identity: { id: "test.clock", version: "3.1.0", kind: "module", displayName: "Clock", visibility: "PUBLIC" },
+      source: { provider: "github", repository: "example/clock" },
+      frontend: { mode: "react-native", reactNative: {
+        contractVersion: "1.0.0", kind: "module", network: "none", nativeCode: "none",
+        entry: { rootComponent: "ModulaContributionRoot" },
+        versions: { bridge: "0.1.0", react: "19.2.3", reactNative: "0.87.1", reactNativeWeb: "0.22.0", moduleSdk: "0.2.0" },
+        bundles: { ios: declared("ios"), android: declared("android"), web: declared("web") },
+      } },
+    };
+    const load = manifest => page.setInputFiles("#import-product", {
+      name: "modula.product.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(manifest)),
+    });
+    await load(data);
+    await page.getByText("React Native · MPS 1.1").waitFor();
+    await page.getByText("module · SDK 0.2.0").waitFor();
+    assert.equal(await page.inputValue("#new-product-visibility"), "PRIVATE");
+    assert.equal(await page.isDisabled("#new-product-visibility"), true);
+    assert.equal(await page.locator("#release-jobs").count(), 0);
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth));
+    data.identity.kind = data.frontend.reactNative.kind = "tab";
+    await load(data);
+    await page.getByText(/standalone tab/).waitFor();
+    assert.equal(await button("Create draft product").count(), 0);
+    await load({ ...data, identity: { ...data.identity, kind: "game" }, schema: "modula.product.1.0",
+      productStandard: "1.0", frontend: {mode: "declarative"} });
+    await page.getByText(/Declarative · MPS 1.0/).waitFor();
+    assert.equal(await page.isDisabled("#new-product-visibility"), true);
+    await load({ ...data, identity: { ...data.identity, kind: "engine" }, schema: "modula.product.1.0",
+      productStandard: "1.0", frontend: {mode: "none"} });
+    await page.getByText(/Engine · MPS 1.0/).waitFor();
+    assert.equal(await page.isDisabled("#new-product-visibility"), true);
+    await button("Clear import").click();
+    assert.equal(await page.isDisabled("#new-product-visibility"), false);
+    assert.equal(await page.inputValue("#new-product-id"), "");
+    await open("Packages");
+    await page.setInputFiles("#rn-package", {name: "clock.modula", mimeType: "application/gzip", buffer: Buffer.from("invalid")});
+    await page.getByText(/Unreadable gzip archive/).waitFor();
+    assert.equal(await page.getByText(/All three bundles match/).count(), 0);
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth));
+    assert.deepEqual(errors, []);
+    assert.deepEqual(writes, []);
+  });
+}
