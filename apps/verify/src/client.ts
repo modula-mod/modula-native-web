@@ -24,12 +24,8 @@
 //     step-up from a dead session can never overwrite, wipe or paint over
 //     the session that replaced it. The console must never act under a
 //     different identity than it displays.
-//   - Step-up: the server has exactly one step-up endpoint,
-//     POST /v1/auth/step-up/totp (checked live 2026-12-16 in
-//     register-routes.ts at the #550 head — there is no password step-up).
-//     So a closed decision window is reopened either with an authenticator
-//     code, when the account has one, or by signing in again. No endpoint
-//     is invented here.
+//   - A password opens a read session. Only a confirmed strong TOTP
+//     step-up opens the decision window. Server policy applies on every write.
 //
 // Every request is `credentials: "omit"`, `cache: "no-store"` and
 // `referrerPolicy: "no-referrer"`: applicant statements are not cached by
@@ -281,7 +277,7 @@ export class VerifyClient {
     });
   }
 
-  /** Fresh sign-in. Also the password route back into the decision window.
+  /** Fresh sign-in starts a read session.
    *  Starting an attempt bumps the generation, so anything still in
    *  flight under the previous session — or a previous attempt — is
    *  stale and can never adopt tokens over this one. A new session is
@@ -309,7 +305,7 @@ export class VerifyClient {
     const reviewer = { accountId: account.accountId, primaryHandle: account.primaryHandle, displayName: account.displayName };
     this.tokens = issued;
     this.reviewer = reviewer;
-    this.clock = { signedInAt: at, lastActivityAt: at, recentAuthenticationAt: at };
+    this.clock = { signedInAt: at, lastActivityAt: at, recentAuthenticationAt: null };
     this.refreshPromise = null;
     if (previous && previous.sessionId !== issued.sessionId) {
       // Best effort, on the captured old tokens only: the reviewer should
@@ -531,12 +527,15 @@ export class VerifyClient {
   async stepUpWithTotp(code: string): Promise<void> {
     const generation = this.generation;
     const token = await this.accessToken(generation);
-    await this.request(
+    const proof = record(await this.request(
       "/v1/auth/step-up/totp",
       { method: "POST", token, body: { code: code.replace(/\s+/g, "") } },
       generation,
-    );
+    ));
     this.assertLiveSession(generation);
+    if (proof?.stepUp !== true || proof.authenticationStrength !== "strong") {
+      throw new ContractError("a strong authentication result");
+    }
     if (this.clock) {
       const at = this.now();
       this.clock.recentAuthenticationAt = at;

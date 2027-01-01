@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig, type Plugin } from "vite";
 
@@ -12,8 +13,8 @@ import { defineConfig, type Plugin } from "vite";
 //
 // The brand assets are the web app's own static tree — the real flower and
 // traced lowercase wordmarks, one copy in the repo. The build assertion
-// lists exactly which files may come out, so a future asset added there
-// fails this build instead of quietly shipping to the console.
+// independently checks the allowlist. Other targets also have app icons
+// and a manifest which must never ship with the review console.
 
 const API_ORIGIN = "https://api.modula.digital";
 
@@ -53,8 +54,17 @@ function contentSecurityPolicy(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [svelte(), contentSecurityPolicy()],
-  publicDir: "../web/static",
+  plugins: [svelte(), contentSecurityPolicy(), {
+    name: "verify-brand-assets",
+    apply: "build",
+    buildStart() {
+      for (const fileName of ["modula-flower.png", "modula-wordmark.svg", "modula-wordmark-dark.svg"]) {
+        const source = readFileSync(new URL(`../web/static/${fileName}`, import.meta.url));
+        this.emitFile({ type: "asset", fileName, source });
+      }
+    },
+  }],
+  publicDir: false,
   build: {
     outDir: "build",
     emptyOutDir: true,

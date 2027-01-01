@@ -10,7 +10,7 @@
 //     (TRANSITIONS, presentReviewApplication, the queue projection, the
 //     history projection, reason/revision rules)
 //   services/greenfield-api/src/auth/step-up/policy.ts
-//     (verification_review: recent medium authentication, 15 minutes)
+//     (verification_review: recent strong authentication, 15 minutes)
 //
 // The server is the authority on every rule below. This file mirrors it so
 // the console only ever offers a decision the server could accept, and so a
@@ -274,7 +274,7 @@ export const DECISION_WINDOW_MS = 15 * 60 * 1000;
 export interface SessionClock {
   signedInAt: number;
   lastActivityAt: number;
-  recentAuthenticationAt: number;
+  recentAuthenticationAt: number | null;
 }
 
 export function sessionExpiry(clock: SessionClock, now: number): "idle" | "absolute" | null {
@@ -287,6 +287,7 @@ export function sessionExpiry(clock: SessionClock, now: number): "idle" | "absol
  *  browser's clock. The server's own answer always wins — this only tells
  *  the reviewer what to expect. */
 export function decisionWindowRemainingMs(clock: SessionClock, now: number): number {
+  if (clock.recentAuthenticationAt === null || now < clock.recentAuthenticationAt) return 0;
   return Math.max(0, DECISION_WINDOW_MS - (now - clock.recentAuthenticationAt));
 }
 
@@ -579,14 +580,14 @@ export function classifyError(error: unknown): VerifyError {
   if (error.code === "AUTH_METHOD_UNAVAILABLE") {
     return {
       kind: "method-unavailable",
-      message: "This account has no authenticator app set up, so sign in again with your password instead.",
+      message: "Set up an authenticator app in your account security settings before making a decision.",
       wipesSession: false,
     };
   }
   if (error.code === "INVALID_CREDENTIALS") {
     return {
       kind: "invalid-credentials",
-      message: "That code didn't work. Check the authenticator app and try again, or sign in again with your password.",
+      message: "That code didn't work. Check your authenticator app and try a fresh code.",
       wipesSession: false,
     };
   }

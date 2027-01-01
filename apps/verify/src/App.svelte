@@ -80,7 +80,6 @@
   let stepUpOpen = $state(false);
   let stepUpError = $state("");
   let totpCode = $state("");
-  let reauthPassword = $state("");
   let steppingUp = $state(false);
 
   // Late answers must not paint over a newer queue, a newer application, a
@@ -106,7 +105,7 @@
     return reviewer && clock ? decisionWindowRemainingMs(clock, nowMs) : 0;
   });
   let windowLabel = $derived.by(() => {
-    if (windowMs <= 0) return "Decision window closed — authenticate again to decide";
+    if (windowMs <= 0) return "Read only · Authenticator required to decide";
     const total = Math.ceil(windowMs / 1000);
     const minutes = Math.floor(total / 60);
     const seconds = String(total % 60).padStart(2, "0");
@@ -128,7 +127,6 @@
     stepUpOpen = false;
     stepUpError = "";
     totpCode = "";
-    reauthPassword = "";
   }
 
   function clearData() {
@@ -243,7 +241,7 @@
       const next = await client.signIn(email, password);
       if (!stepUpSignIn.isSignInCurrent(seq) || !sessionSequence.isCurrent(session)) return;
       reviewer = next;
-      signInEmail = email;
+      signInEmail = "";
       nowMs = Date.now();
       await loadQueue(0);
     } catch (error) {
@@ -387,6 +385,12 @@
 
   async function confirmDecision() {
     if (!view || !pendingAction || deciding || steppingUp) return;
+    const clock = client.sessionClock;
+    if (stepUpOpen || !clock || !decisionWindowRemainingMs(clock, Date.now())) {
+      stepUpOpen = true;
+      selfReviewConfirmed = false;
+      return;
+    }
     const application = view.application;
     const action = pendingAction;
     const problem = transitionProblem({
@@ -476,9 +480,9 @@
 
   function stepUpDone() {
     stepUpOpen = false;
+    selfReviewConfirmed = false;
     stepUpError = "";
     totpCode = "";
-    reauthPassword = "";
     decisionError = "";
     nowMs = Date.now();
     notice = "Authentication refreshed. Read the decision again and confirm it yourself — nothing was sent automatically.";
@@ -514,53 +518,6 @@
     }
   }
 
-  async function submitReauth(event: SubmitEvent) {
-    event.preventDefault();
-    if (steppingUp || deciding || !reviewer) return;
-    const password = reauthPassword;
-    reauthPassword = "";
-    if (!password) {
-      stepUpError = "Enter your password to sign in again.";
-      return;
-    }
-    const before = reviewer;
-    const detail = queueDetail.captureDetail();
-    const seq = stepUpSignIn.beginStepUp();
-    // A re-authentication is a new session, so anything still in flight
-    // under the old one — queue, detail, decision — is finished here too.
-    const session = sessionSequence.advance();
-    steppingUp = true;
-    stepUpError = "";
-    try {
-      const next = await client.signIn(signInEmail, password);
-      if (!sessionSequence.isCurrent(session)) return;
-      if (next.accountId !== before.accountId) {
-        // A different reviewer never inherits the last one's screen.
-        clearData();
-        reviewer = next;
-        notice = "Signed in as a different account, so the console was cleared first.";
-        await loadQueue(0);
-        return;
-      }
-      reviewer = next;
-      if (!queueDetail.isDetailCurrent(detail)) return;
-      stepUpDone();
-    } catch (error) {
-      if (isStaleSessionError(error) || !sessionSequence.isCurrent(session)) return;
-      // No decision can be in flight here (the guards refuse it), but a
-      // wiping answer goes through the same classifier as every other
-      // session ending, so no path can drop an unsettled warning.
-      const classified = decisionOutcome.consoleError(error);
-      if (classified.wipesSession && !client.signedIn) {
-        clearScreen(classified.message);
-        return;
-      }
-      if (!queueDetail.isDetailCurrent(detail)) return;
-      stepUpError = signInProblem(error);
-    } finally {
-      if (stepUpSignIn.isStepUpCurrent(seq)) steppingUp = false;
-    }
-  }
 </script>
 
 {#if !reviewer}
@@ -568,11 +525,10 @@
     <section class="door-card" aria-labelledby="door-title">
       <Brand flower={44} />
       <p class="eyebrow">Verification review</p>
-      <h1 id="door-title">Review statements, honestly.</h1>
+      <h1 id="door-title">Review applications</h1>
       <p class="lede">
-        This console decides verification applications from the applicant's statement alone.
-        <strong>No documents or evidence are collected or checked in v1</strong> — never treat a
-        decision here as document-checked.
+        Read the applicant’s statement and review their history.
+        <strong>No identity documents are collected or checked.</strong>
       </p>
       <form onsubmit={submitSignIn} novalidate>
         <div class="field">
@@ -606,9 +562,9 @@
         </button>
       </form>
       <ul class="door-notes">
-        <li>Access is decided by the server on every request, not by this page.</li>
-        <li>Sign in fresh on every visit. A reload signs you out; nothing is stored in this browser.</li>
-        <li>The session ends after 10 idle minutes or 60 minutes, and decisions need authentication within 15 minutes.</li>
+        <li>Only the designated reviewer can access applications.</li>
+        <li>Sign in on each visit. Reloading clears your session here.</li>
+        <li>Sessions end after 10 minutes of inactivity or one hour. Decisions require your authenticator.</li>
       </ul>
     </section>
   </main>
@@ -854,13 +810,12 @@
                 <p class="alert" role="alert">{decisionError}</p>
               {/if}
 
-              {#if stepUpOpen}
+              {#if stepUpOpen || windowMs <= 0}
                 <div class="step-up" role="group" aria-labelledby="step-up-title">
-                  <h5 id="step-up-title">Authenticate again to decide</h5>
+                  <h5 id="step-up-title">Confirm your identity</h5>
                   <p>
-                    modula has no password step-up endpoint, so there are exactly two honest routes: an
-                    authenticator code, if this account has one, or signing in again. Your decision is
-                    not replayed for you either way.
+                    Enter a six-digit code to open a 15-minute decision window.
+                    You’ll still review and confirm the decision yourself.
                   </p>
                   <form onsubmit={submitTotp} novalidate>
                     <div class="field">
@@ -877,20 +832,6 @@
                       {steppingUp ? "Checking…" : "Use authenticator code"}
                     </button>
                   </form>
-                  <form onsubmit={submitReauth} novalidate>
-                    <div class="field">
-                      <label for="step-up-password">Password for {signInEmail}</label>
-                      <input
-                        id="step-up-password"
-                        type="password"
-                        autocomplete="current-password"
-                        bind:value={reauthPassword}
-                      />
-                    </div>
-                    <button class="button secondary" type="submit" disabled={steppingUp}>
-                      {steppingUp ? "Signing in…" : "Sign in again"}
-                    </button>
-                  </form>
                   {#if stepUpError}
                     <p class="alert" role="alert">{stepUpError}</p>
                   {/if}
@@ -903,7 +844,7 @@
                   class:primary={meta.tone !== "danger"}
                   class:danger-filled={meta.tone === "danger"}
                   type="button"
-                  disabled={deciding || steppingUp}
+                  disabled={deciding || steppingUp || stepUpOpen || windowMs <= 0}
                   onclick={confirmDecision}
                 >
                   {deciding ? "Applying…" : meta.confirmLabel}

@@ -1,8 +1,5 @@
 # Verification review console — verify.modula.digital
 
-PR-only. Nothing here is deployed, and no DNS, TLS or production change is
-part of this work.
-
 ## What it is
 
 A third static target in this repo (`apps/verify`), one page, no router, for
@@ -16,9 +13,10 @@ to `https://api.modula.digital` and to nothing else:
 - `GET /v1/admin/verification/applications/:applicationId`
 - `POST /v1/admin/verification/applications/:applicationId/transitions`
 
-The review contract is server draft PR `modula-mod/modula-latest#550`, read
-live on 2026-12-16 at `b44a2cff`. Until that merges and deploys, the three
-review routes do not exist in production and this console can only say so.
+The review API comes from Greenfield #550 with strong authentication for
+decisions in #695. Signing shows a separate review link to the founder on
+Overview and Builder governance. No session or application data travels
+with that link. The server authorizes each request independently.
 
 ## Why it has no router
 
@@ -34,9 +32,8 @@ enter the URL, the history or a referrer.
 The cost is a second Vite config and a declared
 `@sveltejs/vite-plugin-svelte` dev dependency (already in the lockfile as a
 SvelteKit dependency, same version). The brand assets are the web app's own
-static tree, so the flower and traced lowercase wordmarks exist once; the
-build assertion names every file allowed out, so a future static asset fails
-this build rather than shipping to the console.
+static tree. The build copies only the flower and two traced wordmarks.
+The artifact assertion checks the result against a separate allowlist.
 
 ## Security properties
 
@@ -61,13 +58,11 @@ this build rather than shipping to the console.
   slow refresh, revocation, read, decision or step-up from a dead session
   can never overwrite, wipe or paint over the session that replaced it.
   Selection is disabled while a decision or step-up is in flight.
-- **Decisions need recent authentication.** The server wants medium
-  authentication within 15 minutes (`verification_review`). It has exactly
-  one step-up endpoint, `POST /v1/auth/step-up/totp` — there is no password
-  step-up — so a closed window offers an authenticator code when the account
-  has one, or signing in again. A decision is never replayed automatically:
-  after step-up the reviewer reads it and confirms it themselves, and the
-  self-review tick is cleared.
+- **Decisions need recent strong authentication.** Password sign-in opens
+  the queue. An authenticator code must return a strong result from
+  `POST /v1/auth/step-up/totp` before the page enables a decision for
+  up to 15 minutes. A fresh confirmation is always required. The server
+  enforces the window. An expired decision is never retried automatically.
 - **No replay, no stale writes.** Reads retry once after a refresh; a
   transition is sent once with `expectedRevision`. A 409 reloads the
   application and says nothing was applied. An ambiguous decision failure
@@ -138,23 +133,20 @@ npm test               # includes tests/verify-console.test.ts
 
 CI runs both, between the app-only build and the default web check.
 
-## Deploy gates still owed (none done here)
+## Deployment and acceptance
 
-1. Server #550 merged after the server merge hold lifts, deployed, and the
-   `verification:review` capability granted to the reviewer account.
-2. `https://verify.modula.digital` added to the API's allowed origins
-   (`MODULA_ALLOWED_ORIGINS`), or every request fails CORS.
-3. DNS and TLS for the hostname, and a static host serving only
-   `apps/verify/build` with no SPA fallback to anything else.
-4. Hosting headers: the CSP in `apps/verify/vite.config.ts` **plus**
-   `frame-ancestors 'none'` (a meta tag cannot set it), `Referrer-Policy:
-   no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
-   HSTS, and `Cache-Control: no-store` on `index.html`. Hashed assets may be
-   cached; the page may not.
-5. A real sign-in by an authorised reviewer against production, a queue read,
-   and one decision on a real application — including the step-up path after
-   15 minutes. Fixture screenshots prove layout only.
-6. Decisions for Andrei: whether the reviewer account should hold TOTP so
-   `verification_review` can rise from recent-medium to strong; whether
-   self-review stays allowed once a second reviewer exists; and what
-   applicants are told, since notifications are not in v1.
+1. Deploy Greenfield #695 or newer. Keep the dedicated reviewer list limited
+   to the founder. Leave broad administrator and QA review routes disabled.
+2. Install a dedicated certificate and serve only `apps/verify/build` at
+   `https://verify.modula.digital`. Serve its root and exact static assets.
+   Return 404 for unrelated paths. Apply the CSP in `apps/verify/vite.config.ts`
+   with `frame-ancestors 'none'`, no-referrer, nosniff, DENY, HSTS and no-store.
+3. Add exactly that HTTPS origin to `MODULA_ALLOWED_ORIGINS`. Check preflight
+   for session, list, transition and sign-out. Verify denial for unrelated origins,
+   anonymous visitors and a signed-in non-reviewer.
+4. Sign in as the designated reviewer. Check the queue, open a statement and
+   check history. Only make a decision for a real review with explicit intent.
+   Confirm the six-digit code, read the action and confirm separately. On a
+   stale revision, reload and read again. Sign out after use.
+5. Check browser history, reload, sign-out, expiry, an incorrect code and a
+   stale decision with fixtures. No production decision belongs in a smoke test.

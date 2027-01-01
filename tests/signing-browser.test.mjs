@@ -227,6 +227,15 @@ async function openSite(t, width, operator = true, { programmeEntry = false, noH
   await button("Sign in").click();
   await page.getByRole("heading", { name: programmeEntry ? "Builder Programme" : "Overview", level: 1 }).waitFor();
   assert.equal(page.url(), origin + (programmeEntry ? "/?tab=programme" : "/"));
+  if (!programmeEntry) {
+    const review = page.getByRole("link", { name: "Open verification review" });
+    if (operator) {
+      assert.equal(await review.getAttribute("href"), "https://verify.modula.digital/");
+      assert.equal(await review.getAttribute("rel"), "noopener noreferrer");
+    } else {
+      assert.equal(await review.count(), 0);
+    }
+  }
   return { page, open, button, writes, errors, lookups: () => lookups };
 }
 

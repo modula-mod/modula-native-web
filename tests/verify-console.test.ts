@@ -597,6 +597,17 @@ test("a read refreshes once and retries; a decision never replays itself", async
   assert.equal(h.calls.length, before + 1, "one decision request, no replay");
 });
 
+test("password and incomplete step-up results never open the decision window", async () => {
+  for (const result of [{}, { stepUp: true }, { stepUp: true, authenticationStrength: "medium" },
+    { stepUp: false, authenticationStrength: "strong" }]) {
+    const h = await signedIn(() => envelope(result));
+    assert.equal(decisionWindowRemainingMs(h.client.sessionClock!, h.at()), 0);
+    await assert.rejects(() => h.client.stepUpWithTotp("123456"), ContractError);
+    assert.equal(decisionWindowRemainingMs(h.client.sessionClock!, h.at()), 0);
+    assert.ok(!h.calls.some(call => call.url.includes("/transitions")));
+  }
+});
+
 test("step-up: a good code reopens the window, a wrong one keeps the session", async () => {
   let good = false;
   const h = await signedIn((call) => {
@@ -720,7 +731,7 @@ function raceHarness(handler: (call: Call) => Promise<unknown> | unknown = () =>
     if (call.url.includes("/transitions")) {
       return envelope({ application: { ...detailRow, state: "under_review", revision: 2 } }) as never;
     }
-    if (call.url.endsWith("/v1/auth/step-up/totp")) return envelope({ stepUp: true }) as never;
+    if (call.url.endsWith("/v1/auth/step-up/totp")) return envelope({ stepUp: true, authenticationStrength: "strong" }) as never;
     return envelope({ applications: [], nextCursor: null }) as never;
   };
   const client = new VerifyClient({ fetchFn, now: () => at });

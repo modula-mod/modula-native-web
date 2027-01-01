@@ -34,6 +34,7 @@ jobs:
       # other surface in it.
       - run: npm run check:verify
       - run: npm run build:verify
+      - run: node --test tests/verification-browser.test.mjs
       - run: npm run check:web
       - run: npm run build
       - run: npm run build:diagnostic
