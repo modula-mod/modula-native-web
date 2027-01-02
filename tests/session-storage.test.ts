@@ -274,8 +274,9 @@ test("persistentTokenStorage falls back to memory outside a browser", () => {
   // Node has no sessionStorage: the fallback keeps tokens in memory only.
   const storage = persistentTokenStorage();
   assert.equal(storage.load(), null);
-  storage.save(makeTokens());
-  assert.deepEqual(storage.load(), makeTokens());
+  const tokens = makeTokens();
+  storage.save(tokens);
+  assert.deepEqual(storage.load(), tokens);
   storage.clear();
   assert.equal(storage.load(), null);
 });

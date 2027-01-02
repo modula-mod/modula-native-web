@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import StudioMain from "./StudioMain.svelte";
+  import StudioCreator from "./StudioCreator.svelte";
+  import { onMount, tick } from "svelte";
   import { kinds, readProductList, type readProductManifest, repositoryName, type SourceRelease } from "./package-intake";
   import { session } from "./session.svelte";
   import { guide, link } from "./studio.svelte";
@@ -90,7 +92,7 @@
     if (detail.product.state !== "ACTIVE")
       return ["Request activation", "Submit an owner request with a reason. Refresh after an operator approves it.", "#activation", "View request form"];
     if (!job || job.moduleId !== productId)
-      return ["Select the exact release", "Choose the published GitHub tag with both the package and provenance. Open an existing job if available.", "#release-jobs", "View releases"];
+      return ["Select the exact release", "Build from a verified main branch, choose a GitHub release or open an existing job.", "#release-jobs", "View releases"];
     if (job.state === "published")
       return ["Check the published release", "Look up the version in Product Hub and confirm the download from another eligible account.", link("packages"), "Check packages"];
     if (job.state === "awaiting_approval")
@@ -209,6 +211,37 @@
     if (busy) return;
     imported = null; queue = []; notice = ""; error = "";
     newProductName = ""; newProductId = ""; newProductVisibility = "PRIVATE"; newProductKind = "module";
+  }
+
+  async function showStudioProduct(input: import("./studio-creator").Recipe) {
+    clearImport();
+    await operation(async () => {
+      const exists = board?.products.some(row => row.productId === input.productId);
+      productId = exists ? input.productId : "";
+      await loadProduct();
+      newPublisherId = input.publisherId; newProductId = exists ? "" : input.productId;
+      newProductName = exists ? "" : input.title; newProductKind = input.kind;
+      newProductVisibility = "PRIVATE"; repository = input.repository;
+      await tick();
+      document.getElementById(exists ? "source-repo" : "new-product")?.scrollIntoView();
+    });
+  }
+
+  function referenceLabel(ref: string) {
+    return /^modula-main-[a-f0-9]{40}-[a-f0-9]{64}$/.test(ref) ? "main · " + ref.slice(12, 24) : ref;
+  }
+
+  async function followStudioJob(id: string, selected: string) {
+    clearImport();
+    await operation(async () => {
+      productId = id;
+      await loadProduct();
+      jobId = selected; acknowledged = false;
+      job = await session.authedJson<Job>("/v1/publisher/release-jobs/" + encodeURIComponent(selected));
+      notice = "Review the validation result before requesting a signature.";
+      await tick();
+      document.getElementById("job-status")?.scrollIntoView();
+    });
   }
 
   async function loadReleases() {
@@ -387,6 +420,8 @@
 {#if error}<p class="banner banner-error" role="alert">{error}</p>{/if}
 {#if notice}<p class="banner banner-success" role="status">{notice}</p>{/if}
 
+{#if board}<StudioCreator publishers={ownPublishers} locked={busy} setup={showStudioProduct} follow={followStudioJob} />{/if}
+
 {#if next}
   <section class="card stack" aria-label="Next step">
     <div class="row-between">
@@ -499,7 +534,12 @@
       </div>
     </details>
   {/if}
-  <p>Submit an immutable GitHub release, validate its bytes, obtain independent approval, then request the Vault runner and publication. A grant and all product checks are still required.</p>
+  {#if detail && detail.product.productId === productId}
+    {#key JSON.stringify([session.snapshot.account?.accountId, detail.product, detail.sources])}
+      <StudioMain product={detail.product} sources={detail.sources} locked={busy} follow={followStudioJob} />
+    {/key}
+  {/if}
+  <p>Already have a GitHub release? Select it below. Both paths require independent approval, a signing grant and verified publication.</p>
   {#if productId}
     <div class="row-wrap">
       <button type="button" class="button-secondary" onclick={loadReleases} disabled={busy}>Find GitHub releases</button>
@@ -526,12 +566,12 @@
       </ul>
       <p class="small muted">This list checks for package and provenance files. Validate a release job to verify their contents before review.</p>
     {/if}
-    {#if jobs.length}<ul class="list">{#each jobs as item (item.jobId)}<li class="list-row"><div><strong>{item.releaseTag}</strong><div class="small muted">{item.state} · {item.jobId}</div></div><button type="button" class="button-secondary" onclick={() => { jobId = item.jobId; void loadJob(); }} disabled={busy}>Open</button></li>{/each}</ul>{/if}
+    {#if jobs.length}<ul class="list">{#each jobs as item (item.jobId)}<li class="list-row"><div><strong>{referenceLabel(item.releaseTag)}</strong><div class="small muted">{item.state} · {item.jobId}</div></div><button type="button" class="button-secondary" onclick={() => { jobId = item.jobId; void loadJob(); }} disabled={busy}>Open</button></li>{/each}</ul>{/if}
     <form class="workbench-form-grid" onsubmit={createJob}><div class="field"><label for="release-repository">Registered GitHub repository</label><input id="release-repository" bind:value={releaseRepository} required /></div><div class="field"><label for="release-tag">Immutable release tag</label><input id="release-tag" bind:value={releaseTag} required /></div><button type="submit" class="button-secondary" disabled={busy || !releaseRepository.trim() || !releaseTag.trim()}>Create release job</button></form>
   {/if}
   <div id="job-status" class="row-wrap"><div class="field field-compact"><label for="job-id-input">Job ID</label><input id="job-id-input" bind:value={jobId} disabled={busy} oninput={() => { job = null; acknowledged = false; }} placeholder="prj_…" /></div><button type="button" class="button-secondary" onclick={loadJob} disabled={busy || !jobId.trim()}>Refresh job</button></div>
   {#if job}
-    <div class="workbench-detail"><div class="row-between"><h3>{job.moduleId} · {job.releaseTag}</h3><span class="pill">{job.state}</span></div><dl class="kv"><dt>Version</dt><dd>{job.version ?? "Pending"} · {job.channel ?? "Pending"}</dd><dt>Repository</dt><dd>{job.sourceRepository}</dd><dt>Source commit</dt><dd><code>{job.sourceCommit ?? "Pending"}</code></dd><dt>Artifact SHA-256</dt><dd><code>{job.artifactSha256 ?? "Pending"}</code></dd><dt>Validation</dt><dd>{job.validation.passed ? "Passed" : "Pending or failed"}</dd><dt>Signature</dt><dd>{job.signature.state}</dd><dt>Approval</dt><dd><code>{job.signing.approval?.sha256 ?? "Pending independent review"}</code></dd></dl>
+    <div class="workbench-detail"><div class="row-between"><h3>{job.moduleId} · {referenceLabel(job.releaseTag)}</h3><span class="pill">{job.state}</span></div><dl class="kv"><dt>Version</dt><dd>{job.version ?? "Pending"} · {job.channel ?? "Pending"}</dd><dt>Repository</dt><dd>{job.sourceRepository}</dd><dt>Source commit</dt><dd><code>{job.sourceCommit ?? "Pending"}</code></dd><dt>Artifact SHA-256</dt><dd><code>{job.artifactSha256 ?? "Pending"}</code></dd><dt>Validation</dt><dd>{job.validation.passed ? "Passed" : "Pending or failed"}</dd><dt>Signature</dt><dd>{job.signature.state}</dd><dt>Approval</dt><dd><code>{job.signing.approval?.sha256 ?? "Pending independent review"}</code></dd></dl>
       {#if job.preview?.permissions}
         <h3>Package permissions</h3>
         <ul class="list">

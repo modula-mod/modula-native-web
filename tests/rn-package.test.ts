@@ -1,3 +1,4 @@
+import { inspectPrepared } from "../apps/web/src/lib/studio-creator";
 // Unit tests for the React Native package inspector
 // (apps/web/src/lib/rn-package.ts): the browser-side reader for
 // .modula / .tgz contribution packages. It hand-rolls a bounded ustar
@@ -25,7 +26,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { gzipSync } from "node:zlib";
+import { crc32, gzipSync } from "node:zlib";
 import { inspectReactNativePackage } from "../apps/web/src/lib/rn-package";
 import {
   NATIVE_RN_MEDIA_TYPE,
@@ -211,6 +212,15 @@ const replaceEntry = (entries: Entry[], path: string, content: string) =>
 // ---------------------------------------------------------------------------
 // Archive-level refusals (before any manifest is read)
 // ---------------------------------------------------------------------------
+
+test("checks installation tarballs without changing the release digest or mixing roots", async () => {
+  const members = validEntries().map(e => ({...e, path: "package/" + e.path}));
+  const pack = archive(members, "release.tgz");
+  assert.equal((await inspectReactNativePackage(pack)).packageSha256, sha(new Uint8Array(await pack.arrayBuffer())));
+  await assert.rejects(inspectReactNativePackage(archive([...members, entry("modula.product.json", "{}")], "mixed.tgz")));
+  const corrupted = members.map(e => e.path.endsWith("/src/index.tsx") ? entry(e.path, "changed") : e);
+  await assert.rejects(inspectReactNativePackage(archive(corrupted, "corrupt.tgz")));
+});
 
 test("refuses a wrong extension, an empty file and an archive over 50 MiB", async () => {
   const good = validEntries();
@@ -406,4 +416,106 @@ test("refuses native bundles without the Metro prelude, the root, or with a NUL"
     contents[`${ROOT}/bundles/ios.js`] = new Uint8Array([...ios, 0]);
   });
   await assert.rejects(inspectReactNativePackage(withNul), /Rebuild the ios bundle/);
+});
+
+test("Studio review binds the identity, publisher, platform, version and archive to the submitted recipe", async () => {
+  const input = {kind: "module" as const, productId: "com.example.notes", version: "1.0.0", title: "Notes",
+    repository: "example/notes", publisherId: "example", items: ["One"], notes: "", contact: ""};
+  const data = Buffer.from(await validFile().arrayBuffer());
+  const result = {archive: data.toString("base64"), sha256: createHash("sha256").update(data).digest("hex"),
+    releaseTag: "com.example.notes-v1.0.0", commit: "a".repeat(40),
+    packageSha256: "b".repeat(64), reviewSha256: "c".repeat(64)};
+  assert.equal((await inspectPrepared(input, result, true)).file.name, "com.example.notes-1.0.0.modula");
+  await assert.rejects(inspectPrepared({...input, publisherId: "other"}, result, true));
+  await assert.rejects(inspectPrepared({...input, kind: "panel"}, result, false));
+  await assert.rejects(inspectPrepared({...input, version: "2.0.0"}, result, true));
+  await assert.rejects(inspectPrepared(input, {...result, sha256: "e".repeat(64)}, true));
+  await assert.rejects(inspectPrepared(input, {...result, reviewSha256: ""}, true));
+});
+
+// The descriptor is generated from verified bytes, never copied from the package.
+function developmentCopy(settings: boolean, mutate: (manifest: Manifest) => void = () => {}) {
+  return validEntries(undefined, (_entries, contents, manifest) => {
+    Object.assign(manifest.identity, {visibility: "private", status: "development"});
+    manifest.release.channel = "development";
+    const requires = settings ? ["settings.own@1"] : [];
+    manifest.capabilities = {requires, provides: [], requests: []};
+    manifest.permissions = [];
+    manifest.network = {class: "none"};
+    manifest.backend = {mode: "none"};
+    manifest.frontend.reactNative.collections = [];
+    manifest.frontend.reactNative.capabilities.required = requires;
+    mutate(manifest);
+    contents["modula.product.json"] = JSON.stringify(manifest);
+    const files = Object.entries(contents).filter(([k]) => k !== "hashes.json");
+    contents["hashes.json"] = JSON.stringify({
+      algorithm: "sha256", files: Object.fromEntries(files.map(([k, v]) => [k, sha(v)])),
+    });
+    return Object.entries(contents).map(([k, v]) => entry(k, v));
+  });
+}
+
+test("iPhone ZIP has two fixed regular files and grants only the declared settings permission", async () => {
+  for (const settings of [false, true]) {
+    const entries = developmentCopy(settings);
+    const {device} = await inspectReactNativePackage(archive(entries));
+    assert.ok(device.kit);
+    assert.equal(device.kit.placement, "Module");
+    const zip = Buffer.from(await device.kit.archive().arrayBuffer());
+    let offset = 0;
+    const offsets: number[] = [];
+    const read = (name: string) => {
+      offsets.push(offset);
+      assert.equal(zip.readUInt32LE(offset), 0x04034b50);
+      assert.equal(zip.readUInt16LE(offset + 8), 0);
+      assert.equal(zip.readUInt16LE(offset + 26), name.length);
+      const crc = zip.readUInt32LE(offset + 14), length = zip.readUInt32LE(offset + 18);
+      assert.equal(zip.readUInt32LE(offset + 22), length);
+      offset += 30;
+      assert.equal(zip.toString("utf8", offset, offset + name.length), name);
+      offset += name.length;
+      const bytes = zip.subarray(offset, offset + length);
+      assert.equal(crc32(bytes), crc);
+      offset += length;
+      return bytes;
+    };
+    const bundle = read("ios.jsbundle");
+    assert.equal(sha(bundle), sha(entries.find(e => e.path.endsWith("bundles/ios.js"))!.content));
+    const descriptor = JSON.parse(read("ios-local-import.json").toString("utf8"));
+    assert.deepEqual(descriptor, {
+      contract: "modula.rn-local-import", contractVersion: "1", bridgeVersion: "0.1.0", platform: "ios",
+      id: "com.example.notes", name: "Notes", version: "1.0.0", bundleSha256: sha(bundle),
+      permissions: settings ? ["diagnostics.ready", "settings.own"] : ["diagnostics.ready"], collections: [],
+    });
+    assert.equal(zip.readUInt32LE(zip.length - 6), offset);
+    for (const start of offsets) {
+      assert.equal(zip.readUInt32LE(offset), 0x02014b50);
+      assert.equal(zip.readUInt32LE(offset + 42), start);
+      offset += 46 + zip.readUInt16LE(offset + 28);
+    }
+    assert.equal(offset, zip.length - 22);
+    assert.equal(zip.readUInt32LE(offset), 0x06054b50);
+    assert.equal(zip.readUInt16LE(offset + 10), 2);
+    assert.ok(device.issues.some(x => x.includes("screenshot")));
+    assert.equal(device.issues.some(x => x.includes("frontend-only")), settings);
+  }
+});
+
+test("no iOS export for a release, a wrapped install or an unsupported capability", async () => {
+  for (const alter of [
+    (m: Manifest) => { m.source.releaseTag = "release-v1"; },
+    (m: Manifest) => { m.release.channel = "beta"; },
+    (m: Manifest) => { m.identity.visibility = "public"; },
+    (m: Manifest) => { m.identity.version = "1.0.0-beta.1"; },
+    (m: Manifest) => { m.permissions = ["records.write"]; },
+    (m: Manifest) => { m.jobs = ["background"]; },
+    (m: Manifest) => { m.capabilities.requests = ["settings.own@1"]; },
+    (m: Manifest) => { m.network.class = "outbound"; },
+  ]) {
+    const file = archive(developmentCopy(false, alter));
+    assert.equal((await inspectReactNativePackage(file)).device.kit, null);
+  }
+  assert.equal((await inspectReactNativePackage(archive(developmentCopy(false), "product.tgz"))).device.kit, null);
+  const wrapped = developmentCopy(false).map(e => ({...e, path: "package/" + e.path}));
+  assert.equal((await inspectReactNativePackage(archive(wrapped))).device.kit, null);
 });
