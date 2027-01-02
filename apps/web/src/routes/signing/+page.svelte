@@ -250,6 +250,13 @@
     {#if error}<p class="banner banner-error" role="alert">{error}</p>{/if}
     {#if notice}<p class="banner banner-success" role="status">{notice}</p>{/if}
     {#if activeTab === "overview"}<SigningOverview {handle} />{/if}
+    {#if handle === "modula.digital" && (activeTab === "overview" || activeTab === "builders")}
+      <section class="card stack" aria-label="Identity verification">
+        <h2>Identity verification</h2>
+        <p>Review applicant statements and decision history. Sign in separately and confirm decisions with your authenticator.</p>
+        <a class="button-secondary" href="https://verify.modula.digital/" target="_blank" rel="noopener noreferrer">Open verification review</a>
+      </section>
+    {/if}
     {#if activeTab === "recovery" && handle === "modula.digital"}<SigningRecovery />{/if}
     {#if activeTab === "packages"}<SigningPackages />{/if}
     {#if activeTab === "codes"}<InstallCodes />{/if}

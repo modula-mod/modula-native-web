@@ -1,0 +1,13 @@
+{
+  "name": "@modula/verify-console",
+  "description": "modula verification review console — router-free static target for verify.modula.digital",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json"
+  }
+}
